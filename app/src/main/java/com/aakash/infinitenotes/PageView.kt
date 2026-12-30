@@ -69,7 +69,8 @@ class PageView(context: Context, private val store: Store) :
     private val wet = InProgressStrokesView(context)
     private val predictor by lazy { MotionEventPredictor.newInstance(this) }
     private var nextZ = 1.0
-    private var loaded = false
+    var loaded = false
+        private set
 
     // ---------------------------------------------------------------- sheets
 

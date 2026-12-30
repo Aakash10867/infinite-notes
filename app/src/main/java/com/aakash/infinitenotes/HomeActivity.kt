@@ -50,6 +50,7 @@ class HomeActivity : Activity() {
     private val chosen = LinkedHashSet<String>()
     private var selecting = false
     private val pictures = LruCache<String, Bitmap>(80)
+    private val decoder = java.util.concurrent.Executors.newFixedThreadPool(2)
     private var sort = Sort.MODIFIED
     private var favFirst = false
     private var small = false
@@ -503,8 +504,9 @@ class HomeActivity : Activity() {
             val had = pictures.get(key)
             if (picture.tag != key) { picture.tag = key; picture.setImageDrawable(null) }
             if (had != null) { put(had); return }
-            store.background {
-                val b = BitmapFactory.decodeFile(file.path) ?: return@background
+            // Not on the save queue: opening a note must never wait for thumbnails.
+            decoder.execute {
+                val b = BitmapFactory.decodeFile(file.path) ?: return@execute
                 runOnUiThread { pictures.put(key, b); if (picture.tag == key) put(b) }
             }
         }
