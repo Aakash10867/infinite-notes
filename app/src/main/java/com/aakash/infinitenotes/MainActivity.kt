@@ -336,7 +336,7 @@ class MainActivity : Activity(), PenDesk {
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
         fun fill() {
             grid.removeAllViews(); row.removeAllViews()
-            for (n in if (sheets == null) listOf(Papers.DOTS, Papers.GRID, Papers.BLANK) else (0 until Papers.COUNT).toList())
+            for (n in if (sheets == null) listOf(Papers.DOTS, Papers.GRID, Papers.BLANK) else Papers.order)
                 grid.addView(LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL; contentDescription = Papers.names[n]; springy(.94f)
                     addView(PaperSwatch(this@MainActivity, n, tint, n == paper), LinearLayout.LayoutParams(px(72), px(96)))

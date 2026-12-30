@@ -386,7 +386,7 @@ class HomeActivity : Activity() {
         val folder = (where as? Where.In)?.folder?.id
         turn(R.drawable.ic_close)
         Panel.menu(root, add, listOf(
-            Choice("Note", R.drawable.ic_notes) { open(store.create(PAGED, now(), folder, listOf(Page(UUID.randomUUID().toString(), paper = 1))), add) },
+            Choice("Note", R.drawable.ic_notes) { open(store.create(PAGED, now(), folder, listOf(Page(UUID.randomUUID().toString(), paper = Papers.LINED))), add) },
             Choice("Infinite page", R.drawable.ic_infinite) { open(store.create(INFINITE, now(), folder, emptyList()), add) },
             Choice("Import PDF", R.drawable.ic_pdf_add) { pickPdf() }), above = true) { turn(R.drawable.ic_compose) }
     }

@@ -1038,7 +1038,7 @@ class PageView(context: Context, private val store: Store) :
             if (budget == 0) postInvalidateOnAnimation()
             if (st == null) drawDots(canvas)
             drawChoice(canvas)
-            val t = depth(); if (t.isNotEmpty()) {
+            if (st == null) { val t = depth()
                 small.color = 0xFF9A9AA0.toInt()
                 canvas.drawText(t, width - 18 * dp, height - 14 * dp, small)
             }
@@ -1077,6 +1077,9 @@ class PageView(context: Context, private val store: Store) :
                 }
                 drawInk(canvas, p.id)
                 canvas.restore()
+                // Every page carries its number in its bottom right corner. While that corner is below the screen, the number waits at the screen's edge.
+                val foot = min(y + p.h.toFloat() * s, height + pull) - 14 * dp
+                if (foot > y + 34 * dp) { small.color = 0xFF9A9AA0.toInt(); canvas.drawText("${n + 1}/${st.pages.size}", min(x + PAGE_W.toFloat() * s, width.toFloat()) - 18 * dp, foot, small) }
                 plus(canvas, plusX(), plusY(st, n), min(13 * dp, (st.gap * camera.scale * 0.38).toFloat()), 0xFF8A929E.toInt(), Color.WHITE)
             }
             canvas.restore()

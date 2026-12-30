@@ -9,9 +9,19 @@ import com.aakash.infinitenotes.core.*
 /** The printed paper under the ink, and quick small drawings of strokes for thumbnails. */
 object Papers {
     const val BLANK = 0; const val GRID = 3; const val DOTS = 5
-    const val COUNT = 12
-    val names = listOf("Blank", "Lined", "Narrow lines", "Grid", "Small grid", "Dots", "Cornell", "To-do",
-        "Two columns", "Graph paper", "Music", "Day planner")
+    const val LINED = 12
+    /** Numbers are saved with each page, so they never change meaning; new papers go at the end. */
+    val names = listOf("Blank", "College ruled", "College (narrow)", "Grid (small)", "Grid (fine)", "Dots (small)", "Cornell", "To-do",
+        "Two columns", "Graph paper", "Music", "Day planner",
+        "Lined", "Lined (narrow)", "Lined (wide)", "Grid", "Grid (narrow)", "Grid (wide)", "Dot", "Dot (narrow)", "Dot (wide)")
+    /** As offered: Samsung's basic papers in Samsung's order, then our own. */
+    val order = listOf(0, 12, 13, 14, 15, 16, 17, 18, 19, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+
+    // Measured from Samsung Notes: the first line, then the space between lines. A page is 1000 wide.
+    private const val FIRST = 28f
+    private const val GREY = 0xFFCACACA.toInt()
+    private fun step(paper: Int) = when (paper) { 12, 15 -> 63.75f; 13, 16 -> 44.4f; 14, 17 -> 105.6f; 18 -> 74.2f; 19 -> 59.3f; else -> 104f }
+    private fun first(paper: Int) = if (step(paper) > 80) 66f else FIRST
     val tints = intArrayOf(-1, 0xFFFFF8E7.toInt(), 0xFFF1F8EE.toInt(), 0xFFEEF5FD.toInt(), 0xFFFCF0F3.toInt(), 0xFFF1F1F1.toInt())
 
     private const val LINE = 0xFFC9D3E2.toInt()
@@ -19,7 +29,7 @@ object Papers {
     private const val RED = 0xFFF0B4B0.toInt()
 
     /** The first ruled line and the space between lines, in page units, for papers you can type on the lines of. */
-    fun ruled(paper: Int): Pair<Float, Float>? = when (paper) { 1 -> 120f to 40f; 2 -> 100f to 28f; 3, 5 -> 40f to 40f; 4 -> 25f to 25f; 6 -> 170f to 40f; 8 -> 150f to 40f; else -> null }
+    fun ruled(paper: Int): Pair<Float, Float>? = when (paper) { 1 -> 120f to 40f; 2 -> 100f to 28f; 3, 5 -> 40f to 40f; 4 -> 25f to 25f; 6 -> 170f to 40f; 8 -> 150f to 40f; in 12..20 -> first(paper) to step(paper); else -> null }
     /** Where typing starts on this paper. */
     fun margin(paper: Int) = when (paper) { 1, 2 -> 124f; 6 -> 294f; else -> 48f }
 
@@ -38,6 +48,15 @@ object Papers {
             q = step; while (q < h) { hl(q, col = col); q += step }
         }
         when (p.paper) {
+            in 12..17 -> {
+                paint.strokeWidth = maxOf(1f, 1.25f * s); val gap = step(p.paper)
+                var q = first(p.paper); while (q < h - 8) { hl(q, col = GREY); q += gap }
+                if (p.paper > 14) { q = w % gap / 2; while (q < w) { vl(q, col = GREY); q += gap } }
+            }
+            in 18..20 -> {
+                val gap = step(p.paper); val side = w % gap / 2; paint.color = 0xFFB0B0B0.toInt()
+                var b = first(p.paper); while (b < h - 8) { var a = side; while (a < w) { c.drawCircle(x + a * s, y + b * s, maxOf(.7f, 2.2f * s), paint); a += gap }; b += gap }
+            }
             1 -> { lines(120f, 40f); vl(110f, col = RED) }
             2 -> { lines(100f, 28f); vl(110f, col = RED) }
             3 -> grid(40f, LINE)
