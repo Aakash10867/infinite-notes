@@ -236,13 +236,13 @@ class Panel private constructor(private val host: FrameLayout, content: View, pr
 
         /** Opens next to [anchor]: over it for menus, or just below it for tool panels. */
         fun at(host: FrameLayout, anchor: View, content: View, width: Int = 0, over: Boolean = false, above: Boolean = false,
-               color: Int = Ui.PANEL, closed: () -> Unit = {}): Panel {
+               color: Int = Ui.PANEL, dim: Boolean = false, closed: () -> Unit = {}): Panel {
             val a = IntArray(2); val h = IntArray(2)
             val dp = host.dp
             anchor.getLocationInWindow(a); host.getLocationInWindow(h)
             val x = (a[0] - h[0] - host.paddingLeft).toFloat(); val y = (a[1] - h[1] - host.paddingTop).toFloat()
-            return Panel(host, content, 0, closed).apply {
-                if (!over && !above) through = y + anchor.height
+            return Panel(host, content, if (dim) 0x99000000.toInt() else 0, closed).apply {
+                if (!over && !above && !dim) through = y + anchor.height
                 open(host.px(width), color) { w, hh, roomW, _ ->
                     val right = x + anchor.width / 2 > roomW / 2f
                     val left = if (right) x + anchor.width - w else x

@@ -118,3 +118,56 @@ class CoreTest {
         assertEquals(-500.0, st.bound(Camera(Big.ZERO, Big.ZERO, 1.0), 2000.0, 1200.0).x - Big.ZERO, 1e-9)
     }
 }
+
+class ShapesTest {
+    private val r = java.util.Random(4)
+    private fun shake(amount: Double, n: Int = 90, f: (Double) -> Pair<Double, Double>): Pair<FloatArray, FloatArray> {
+        var ox = 0.0; var oy = 0.0
+        val p = (0..n).map { i -> ox = ox * .9 + r.nextGaussian() * amount * .4; oy = oy * .9 + r.nextGaussian() * amount * .4; val (x, y) = f(i / n.toDouble()); (x + ox).toFloat() to (y + oy).toFloat() }
+        return FloatArray(p.size) { p[it].first } to FloatArray(p.size) { p[it].second }
+    }
+    private fun poly(vararg c: Pair<Double, Double>): (Double) -> Pair<Double, Double> = { t ->
+        val k = (t * (c.size - 1)).coerceAtMost(c.size - 1 - 1e-9); val i = k.toInt(); val f = k - i
+        c[i].first + (c[i + 1].first - c[i].first) * f to c[i].second + (c[i + 1].second - c[i].second) * f }
+    private fun find(p: Pair<FloatArray, FloatArray>, held: Boolean = true) = com.aakash.infinitenotes.core.Shapes.find(p.first, p.second, p.first.size, held, 2f)
+
+    @org.junit.Test fun shapesAreRecognised() {
+        for (round in 1..40) for (held in listOf(true, false)) {
+            val circle = find(shake(3.0) { t -> 400 + 150 * Math.cos(t * 6.35) to 400 + 150 * Math.sin(t * 6.35) }, held)
+            org.junit.Assert.assertEquals("circle $round $held", "ELLIPSE", circle?.kind.toString())
+            val oval = find(shake(3.0) { t -> 400 + 200 * Math.cos(t * 6.3) to 400 + 90 * Math.sin(t * 6.3) }, held)
+            org.junit.Assert.assertEquals("oval $round $held", "ELLIPSE", oval?.kind.toString())
+            val box = find(shake(3.0, f = poly(100.0 to 100.0, 400.0 to 108.0, 396.0 to 300.0, 104.0 to 297.0, 100.0 to 103.0)), held)
+            org.junit.Assert.assertEquals("box $round $held", "POLYGON", box?.kind.toString())
+            org.junit.Assert.assertEquals("a true rectangle has 2 different x at its sides", 2, box!!.x.toList().let { x -> listOf(x.min(), x.max()) }.distinct().size)
+            org.junit.Assert.assertTrue("top is level", box.y.count { Math.abs(it - box.y.min()) < .5f } > 10)
+            val tri = find(shake(3.0, f = poly(250.0 to 100.0, 400.0 to 350.0, 100.0 to 345.0, 250.0 to 102.0)), held)
+            org.junit.Assert.assertEquals("triangle $round $held", "POLYGON", tri?.kind.toString())
+            val line = find(shake(1.5, f = poly(100.0 to 100.0, 500.0 to 110.0)), held)
+            org.junit.Assert.assertEquals("line $round $held", "LINE", line?.kind.toString())
+            org.junit.Assert.assertEquals(line!!.y.first(), line.y.last(), .01f)
+        }
+        val arc = find(shake(2.0) { t -> 400 + 200 * Math.cos(t * 2.4) to 400 + 200 * Math.sin(t * 2.4) })
+        org.junit.Assert.assertEquals("ARC", arc?.kind.toString())
+        val corner = find(shake(2.0, f = poly(100.0 to 100.0, 100.0 to 400.0, 420.0 to 400.0)))
+        org.junit.Assert.assertEquals("PATH", corner?.kind.toString())
+    }
+
+    @org.junit.Test fun handwritingIsLeftAlone() {
+        // A small round letter, a wave and a spring, without holding the pen.
+        org.junit.Assert.assertNull(find(shake(.5) { t -> 100 + 14 * Math.cos(t * 6.3) to 100 + 14 * Math.sin(t * 6.3) }, false))
+        org.junit.Assert.assertNull(find(shake(1.0) { t -> 100 + 300 * t to 100 + 40 * Math.sin(t * 20) }, false))
+        org.junit.Assert.assertNull(find(shake(1.0) { t -> 100 + 200 * t + 40 * Math.cos(t * 30) to 100 + 40 * Math.sin(t * 30) }))
+    }
+
+    @org.junit.Test fun kindsKeepTheirMeaning() {
+        val k = com.aakash.infinitenotes.core.kindOf(com.aakash.infinitenotes.core.PENCIL, com.aakash.infinitenotes.core.DOTTED, true)
+        org.junit.Assert.assertEquals(listOf(4, 3), listOf(with(com.aakash.infinitenotes.core.Shapes) { k and 15 }, (k shr 4) and 3))
+    }
+
+    @org.junit.Test fun highlighterCoversTheWords() {
+        val words = listOf(floatArrayOf(10f, 90f, 60f, 130f), floatArrayOf(70f, 95f, 120f, 128f), floatArrayOf(10f, 170f, 60f, 210f))
+        val c = com.aakash.infinitenotes.core.Shapes.cover(0f, 130f, 105f, 115f, words, 2f)!!
+        org.junit.Assert.assertEquals(110f, c.first, .1f); org.junit.Assert.assertEquals(50f, c.second, .1f)
+    }
+}

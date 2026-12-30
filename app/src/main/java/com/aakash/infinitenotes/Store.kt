@@ -110,14 +110,6 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         Counts(n("deleted=0"), n("deleted=0 AND imported>0"), n("deleted=1"), db.rawQuery("$folderSql ORDER BY name COLLATE NOCASE", null).all(::folder))
     }, done)
 
-    fun allFolders(done: (List<Pair<String, String>>) -> Unit) = ask({ db ->
-        val rows = db.rawQuery("SELECT id,IFNULL(parent,''),name FROM folder WHERE deleted=0 ORDER BY name COLLATE NOCASE", null)
-            .all { Triple(it.getString(0), it.getString(1), it.getString(2)) }
-        val out = ArrayList<Pair<String, String>>()
-        fun walk(parent: String, path: String) { for (r in rows) if (r.second == parent) { out.add(r.first to path + r.third); walk(r.first, path + r.third + " / ") } }
-        walk("", ""); out as List<Pair<String, String>>
-    }, done)
-
     fun create(kind: Int, title: String, folder: String?, pages: List<Page>, imported: Boolean = false): String {
         val id = UUID.randomUUID().toString(); val now = System.currentTimeMillis()
         run("INSERT INTO note(id,title,folder,kind,created,updated,imported) VALUES(?,?,?,?,?,?,?)", id, title, folder, kind, now, now, if (imported) now else 0)
@@ -129,13 +121,17 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun move(id: String, folder: String?) = run("UPDATE note SET folder=? WHERE id=?", folder, id)
     fun trash(id: String, gone: Boolean) = run("UPDATE note SET deleted=? WHERE id=?", if (gone) 1 else 0, id)
     fun favourite(id: String, on: Boolean) = run("UPDATE note SET fav=? WHERE id=?", if (on) 1 else 0, id)
-    fun addFolder(name: String, parent: String?, color: Int = Ui.FOLDERS[0]) =
-        run("INSERT INTO folder(id,parent,name,deleted,updated,color) VALUES(?,?,?,0,?,?)", UUID.randomUUID().toString(), parent, name, System.currentTimeMillis(), color)
+    fun addFolder(name: String, parent: String?, color: Int = Ui.FOLDERS[0]): String {
+        val id = UUID.randomUUID().toString()
+        run("INSERT INTO folder(id,parent,name,deleted,updated,color) VALUES(?,?,?,0,?,?)", id, parent, name, System.currentTimeMillis(), color)
+        return id
+    }
     fun editFolder(id: String, name: String, color: Int) = run("UPDATE folder SET name=?, color=? WHERE id=?", name, color, id)
 
-    fun title(id: String, done: (String, Boolean) -> Unit) = ask({ db ->
-        db.rawQuery("SELECT title,fav FROM note WHERE id=?", arrayOf(id)).use { if (it.moveToFirst()) it.getString(0) to (it.getInt(1) == 1) else "" to false }
-    }) { (t, f) -> done(t, f) }
+    /** Title, favourite, folder. */
+    fun title(id: String, done: (String, Boolean, String?) -> Unit) = ask({ db ->
+        db.rawQuery("SELECT title,fav,folder FROM note WHERE id=?", arrayOf(id)).use { if (it.moveToFirst()) Triple(it.getString(0), it.getInt(1) == 1, it.getString(2)) else Triple("", false, null) }
+    }) { (t, f, d) -> done(t, f, d) }
 
     fun duplicate(id: String) = io.execute {
         val db = writableDatabase; val to = UUID.randomUUID().toString(); val now = System.currentTimeMillis()

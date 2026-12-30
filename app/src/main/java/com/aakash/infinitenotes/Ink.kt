@@ -1,8 +1,19 @@
 package com.aakash.infinitenotes
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.ink.brush.Brush
+import androidx.ink.brush.BrushBehavior
+import androidx.ink.brush.BrushBehavior.Source
+import androidx.ink.brush.BrushBehavior.Target
+import androidx.ink.brush.BrushFamily
+import androidx.ink.brush.BrushPaint
+import androidx.ink.brush.BrushTip
+import androidx.ink.brush.ExperimentalInkCustomBrushApi
 import androidx.ink.brush.InputToolType
+import androidx.ink.brush.SelfOverlap
 import androidx.ink.brush.StockBrushes
+import androidx.ink.brush.TextureBitmapStore
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
@@ -11,16 +22,72 @@ import com.aakash.infinitenotes.core.*
 import kotlin.math.ceil
 import kotlin.math.ln
 
-/** Translates between our saved strokes and Google's ink engine. */
+/** Translates between our saved strokes and Google's ink engine, and defines how each pen writes. */
+@OptIn(ExperimentalInkCustomBrushApi::class)
+@Suppress("RestrictedApi")
 object Ink {
-    private val pen by lazy { StockBrushes.pressurePen() }
-    private val highlighter by lazy { StockBrushes.highlighter() }
+    private val families = HashMap<Int, BrushFamily>()
+
+    @Synchronized private fun family(kind: Int): BrushFamily = families.getOrPut(kind) { make(kind) }
 
     fun brush(kind: Int, color: Int, width: Float, detail: Int = 0): Brush {
         var eps = 0.1f
         repeat(detail) { eps /= 4 }
-        return Brush.createWithColorIntArgb(if (kind == HIGHLIGHTER) highlighter else pen, color, width, eps)
+        return Brush.createWithColorIntArgb(family(kind), color, width, eps)
     }
+
+    /** As [from] goes from a to b, the tip's [to] goes from x to y. [lag] softens sudden changes. */
+    private fun b(from: Source, a: Float, b: Float, to: Target, x: Float, y: Float, lag: Long = 0) =
+        BrushBehavior(source = from, target = to, sourceValueRangeStart = a, sourceValueRangeEnd = b,
+            targetModifierRangeStart = x, targetModifierRangeEnd = y, responseTimeMillis = lag)
+
+    private fun make(kind: Int): BrushFamily {
+        // A straightened line or tidied shape has the same thickness all along.
+        val line = if (kind.exact && kind.line == TAPERED) SOLID else kind.line
+        val size = Target.SIZE_MULTIPLIER
+        val turn = b(Source.DIRECTION_ABOUT_ZERO_IN_RADIANS, -3.14159f, 3.14159f, Target.ROTATION_OFFSET_IN_RADIANS, -3.14159f, 3.14159f)
+        val plain = BrushPaint()
+        val paint = if (kind.tip == PENCIL) BrushPaint(textureLayers = listOf(BrushPaint.TextureLayer("grain", 220f, 220f))) else plain
+        // Lines that thin out at both ends, over this many widths.
+        fun ends(start: Float, end: Float, thin: Float) = if (line != TAPERED) emptyList() else listOf(
+            b(Source.DISTANCE_TRAVELED_IN_MULTIPLES_OF_BRUSH_SIZE, 0f, start, size, thin, 1f),
+            b(Source.DISTANCE_REMAINING_IN_MULTIPLES_OF_BRUSH_SIZE, 0f, end, size, thin, 1f))
+        val press = Source.NORMALIZED_PRESSURE
+        val speed = Source.SPEED_IN_MULTIPLES_OF_BRUSH_SIZE_PER_SECOND
+        val f = when {
+            kind.tip == HIGHLIGHTER -> StockBrushes.highlighter(SelfOverlap.DISCARD)
+            kind.tip == ROUND_HIGHLIGHTER -> BrushFamily(tip = BrushTip(), paint = BrushPaint(selfOverlap = SelfOverlap.DISCARD))
+            line == DASHED -> BrushFamily(tip = BrushTip(scaleX = 4f, scaleY = 1f, particleGapDistanceScale = 6.5f, behaviors = listOf(turn)), paint = paint)
+            line == DOTTED -> BrushFamily(tip = BrushTip(particleGapDistanceScale = 2.1f), paint = paint)
+            kind.tip == FOUNTAIN -> BrushFamily(tip = BrushTip(behaviors = listOf(
+                b(press, .05f, .95f, size, .5f, 1.5f, 40), b(speed, 60f, 500f, size, 1f, .72f, 60)) + ends(2.5f, 5f, .25f)), paint = plain)
+            // A flat nib held at 45 degrees: thick one way, thin the other.
+            kind.tip == CALLIGRAPHY -> BrushFamily(tip = BrushTip(scaleX = 1.7f, scaleY = .32f, cornerRounding = .5f, rotationDegrees = -45f, behaviors = listOf(
+                b(press, .05f, .95f, size, .75f, 1.25f, 40))), paint = plain)
+            kind.tip == PENCIL -> BrushFamily(tip = BrushTip(behaviors = listOf(
+                b(press, 0f, .8f, Target.OPACITY_MULTIPLIER, .3f, 1f, 30), b(press, .05f, .95f, size, .85f, 1.2f, 40),
+                // Laid on its side it shades instead of writing.
+                b(Source.TILT_IN_RADIANS, .85f, 1.25f, size, 1f, 5f, 60), b(Source.TILT_IN_RADIANS, .85f, 1.25f, Target.OPACITY_MULTIPLIER, 1f, .5f, 60))), paint = paint)
+            kind.tip == BRUSH -> BrushFamily(tip = BrushTip(behaviors = listOf(
+                b(press, .03f, .9f, size, .2f, 2f, 50), b(speed, 40f, 400f, size, 1.1f, .75f, 80)) + ends(2f, 7f, .08f)), paint = plain)
+            line == SOLID -> StockBrushes.marker()
+            else -> StockBrushes.pressurePen()
+        }
+        return if (kind.exact) f.copy(inputModel = BrushFamily.EXPERIMENTAL_NAIVE_MODEL) else f
+    }
+
+    /** Paper grain for the pencil: mostly solid, with flecks of paper showing through. */
+    private val grain: Bitmap by lazy {
+        val n = 256; val r = java.util.Random(7)
+        val a = FloatArray(n * n) { r.nextFloat() }
+        fun at(x: Int, y: Int) = a[(y and 255) * n + (x and 255)]
+        Bitmap.createBitmap(IntArray(n * n) { i ->
+            val x = i % n; val y = i / n
+            val soft = (at(x, y) * 2 + at(x + 1, y) + at(x, y + 1) + at(x - 1, y) + at(x, y - 1)) / 6
+            Color.argb((((soft - .22f) * 2.6f).coerceIn(.12f, 1f) * 255).toInt(), 255, 255, 255)
+        }, n, n, Bitmap.Config.ARGB_8888)
+    }
+    val textures = TextureBitmapStore { if (it == "grain") grain else null }
 
     /** Curves are re-cut finer as you zoom into them, so edges never look faceted. */
     fun detailFor(k: Double) = if (k <= 2.5) 0 else ceil(ln(k / 2.5) / ln(4.0)).toInt().coerceIn(1, 3)

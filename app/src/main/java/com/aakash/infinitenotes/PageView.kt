@@ -32,12 +32,15 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
+/** How long the pen must rest before a stroke is straightened. */
+private const val HOLD = 600L
+private const val EXACT = 64
 /** How far to pull up, in dp, before letting go adds a sheet. */
 private const val PULL = 90f
 private const val MIN_ZOOM = 0.75
 private const val MAX_ZOOM = 6.0
 
-enum class Tool { PEN, HIGHLIGHTER, ERASER }
+enum class Tool { PEN, HIGHLIGHTER, ERASER, LASER }
 
 /** An open note: one infinite page, or a stack of sheets. The pen writes, fingers move and zoom. */
 @SuppressLint("ViewConstructor")
@@ -45,10 +48,18 @@ class PageView(context: Context, private val store: Store) :
     FrameLayout(context), InProgressStrokesFinishedListener {
 
     var tool = Tool.PEN
-    var penColor = Color.BLACK
-    var penWidth = 4f
-    var highlighterColor = Color.YELLOW
-    var highlighterWidth = 30f
+    /** What the pen or highlighter in hand writes with; see [kindOf]. */
+    var kind = PEN
+    var color = Color.BLACK
+    var thickness = 4f
+    /** Every stroke becomes a straight line. */
+    var straight = false
+    /** Highlighter lines cover the writing they cross, exactly. */
+    var fitText = false
+    /** Rough circles, boxes, triangles and lines are tidied when the pen lifts. */
+    var fixShapes = false
+    /** Fingers neither move nor zoom the page. */
+    var locked = false
     var eraserRadius = 20f
     var eraseWhole = false
     var eraseHighlighterOnly = false
@@ -66,7 +77,8 @@ class PageView(context: Context, private val store: Store) :
 
     private val dp = resources.displayMetrics.density
     private val dry = Dry(context)
-    private val wet = InProgressStrokesView(context)
+    private val wet = InProgressStrokesView(context).apply { textureBitmapStore = Ink.textures }
+    val laser = Laser(context)
     private val predictor by lazy { MotionEventPredictor.newInstance(this) }
     private var nextZ = 1.0
     var loaded = false
@@ -112,6 +124,7 @@ class PageView(context: Context, private val store: Store) :
         setBackgroundColor(Color.WHITE)
         addView(dry, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(wet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(laser, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         wet.addFinishedStrokesListener(this)
         wet.eagerInit()
     }
@@ -125,6 +138,7 @@ class PageView(context: Context, private val store: Store) :
         stopMotion(); removeCallbacks(sharpen)
         wet.cancelUnfinishedStrokes(); pending.clear()
         inkId = null; erasing = false; penTap = -1; fingers = 0; pull = 0f
+        dropGuide(); removeCallbacks(stillness); laser.clear(); lasing = false
         pdfs.close(); pdfs = newPdfs()
         note = id; loaded = false; scene = Scene(); stack = null; nextZ = 1.0
         paper = Papers.DOTS; tint = -1
@@ -262,10 +276,11 @@ class PageView(context: Context, private val store: Store) :
     // ---------------------------------------------------------------- pen
 
     private class Pending(val camera: Camera, val page: Page?, val top: Double, val kind: Int, val color: Int, val width: Float)
+    private var lasing = false
     private val pending = HashMap<InProgressStrokeId, Pending>()
     private var inkId: InProgressStrokeId? = null
     /** Live ink not yet handed over to the page. */
-    val busy get() = pending.isNotEmpty()
+    val busy get() = pending.isNotEmpty() || guide != null
     private var erasing = false
     private var penUpAt = 0L
     private var penTap = -1
@@ -287,10 +302,14 @@ class PageView(context: Context, private val store: Store) :
                 predictor.record(ev)
                 penTap = plusAt(ev.x, ev.y)
                 if (penTap >= 0) return
-                if (wantsErase(ev)) startErase(ev) else startInk(ev, id)
+                if (wantsErase(ev)) startErase(ev)
+                else if (tool == Tool.LASER) { lasing = true; laser.down(ev.x, ev.y) }
+                else startInk(ev, id)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (penTap >= 0) return
+                if (lasing) { for (h in 0 until ev.historySize) laser.move(ev.getHistoricalX(h), ev.getHistoricalY(h)); laser.move(ev.x, ev.y); return }
+                guide?.let { it.to(ev.x, ev.y); return }
                 predictor.record(ev)
                 val erase = wantsErase(ev)
                 // The S Pen button can be pressed in the middle of a stroke. Once it has made the pen
@@ -298,6 +317,7 @@ class PageView(context: Context, private val store: Store) :
                 if (erase && inkId != null) { finishInk(ev, id); startErase(ev) }
                 else if (erasing) moveErase(ev)
                 else inkId?.let {
+                    follow(ev)
                     val guess = predictor.predict()
                     wet.addToStroke(ev, id, it, guess)
                     guess?.recycle()
@@ -305,10 +325,15 @@ class PageView(context: Context, private val store: Store) :
             }
             MotionEvent.ACTION_UP -> {
                 if (penTap >= 0) { if (plusAt(ev.x, ev.y) == penTap) addPage(penTap + 1); penTap = -1 }
+                else if (lasing) { lasing = false; laser.up() }
+                else if (guide != null) guide!!.finish()
                 else if (erasing) { moveErase(ev); endErase() } else finishInk(ev, id)
             }
             MotionEvent.ACTION_CANCEL -> {
                 penTap = -1
+                removeCallbacks(stillness)
+                if (lasing) { lasing = false; laser.up() }
+                dropGuide()
                 if (erasing) endErase()
                 inkId?.let { pending.remove(it); wet.cancelStroke(it, ev) }
                 inkId = null
@@ -317,36 +342,132 @@ class PageView(context: Context, private val store: Store) :
     }
 
     private fun startInk(ev: MotionEvent, id: Int) {
-        val high = tool == Tool.HIGHLIGHTER
         val st = stack
         val n = st?.at((camera.y - Big.ZERO) + ev.y / camera.scale) ?: 0
         // On sheets a line has a real thickness, so it looks thicker when zoomed in, as on paper.
         val grow = if (st == null) 1f else (camera.scale / fitScale).toFloat()
-        val p = Pending(camera, st?.pages?.get(n), st?.tops?.get(n) ?: 0.0, if (high) HIGHLIGHTER else PEN,
-            if (high) highlighterColor else penColor, (if (high) highlighterWidth else penWidth) * grow)
+        val p = Pending(camera, st?.pages?.get(n), st?.tops?.get(n) ?: 0.0, kind, color, thickness * grow)
+        if (straight) { guide = Line(p, ev.x, ev.y, ev.pressure); return }
         inkId = wet.startStroke(ev, id, Ink.brush(p.kind, p.color, p.width)).also { pending[it] = p }
+        traceX.clear(); traceY.clear(); press = ev.pressure
+        restX = ev.x; restY = ev.y
+        follow(ev)
+        if (!kind.high) postDelayed(stillness, HOLD)
     }
 
     private fun finishInk(ev: MotionEvent, id: Int) {
+        removeCallbacks(stillness)
         inkId?.let { wet.finishStroke(ev, id, it) }
         inkId = null
     }
+
+    private fun item(p: Pending, kind: Int, pts: Points, width: Float = p.width) =
+        Item(UUID.randomUUID().toString(), p.camera.x, if (p.page == null) p.camera.y else p.camera.y.plus(-p.top, p.camera.scale),
+            p.camera.scale, nextZ++, kind, p.color, width, pts, p.page?.id)
 
     /** Live ink is done: hand it to the page in the same frame, so nothing flickers. */
     override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
         for ((id, s) in strokes) {
             val p = pending.remove(id) ?: continue
             if (s.inputs.size == 0) continue
-            val item = Item(UUID.randomUUID().toString(), p.camera.x, if (p.page == null) p.camera.y else p.camera.y.plus(-p.top, p.camera.scale),
-                p.camera.scale, nextZ++, p.kind, p.color, p.width, Ink.points(s.inputs), p.page?.id)
+            val item = item(p, p.kind, Ink.points(s.inputs))
             item.mesh = s; item.detail = 0
-            scene.add(item)
-            store.apply(note, emptyList(), listOf(item))
-            remember(Edit(emptyList(), listOf(item)))
+            val covered = if (fitText && p.kind.high) cover(p, item.pts) else null
+            if (covered != null) { commit(covered); continue }
+            commit(item)
+            if (fixShapes && !p.kind.high) Shapes.find(item.pts.x, item.pts.y, item.pts.size, false, dp)?.let {
+                // A step of its own, so Undo gives the rough drawing back.
+                val e = Edit(listOf(item), listOf(item(p, p.kind or EXACT, outline(it, press)).also(Ink::shape)))
+                swap(e.removed, e.added, null); remember(e)
+            }
         }
         dry.invalidate()
         wet.removeFinishedStrokes(strokes.keys)
     }
+
+    private fun commit(item: Item) {
+        if (item.mesh == null) Ink.shape(item)
+        scene.add(item)
+        store.apply(note, emptyList(), listOf(item))
+        remember(Edit(emptyList(), listOf(item)))
+    }
+
+    /** A highlighter line moved and sized to cover the writing under it, or null if there is none. */
+    private fun cover(p: Pending, pts: Points): Item? {
+        val l = pts.x.min(); val r = pts.x.max(); val t = pts.y.min(); val b = pts.y.max()
+        if (r - l < 12 * dp || b - t > (r - l) * .5f && b - t > 24 * dp) return null
+        val boxes = scene.items.filter { !it.kind.high && it.page == p.page?.id }.map { i ->
+            val k = scene.k(i).toFloat(); val x = scene.ox(i).toFloat(); val y = scene.oy(i).toFloat(); val w = i.width / 2
+            floatArrayOf(x + (i.left + w) * k, y + (i.top + w) * k, x + (i.right - w) * k, y + (i.bottom - w) * k)
+        }
+        val (y, w) = Shapes.cover(l, r, t, b, boxes, dp) ?: return null
+        return item(p, p.kind or EXACT, outline(Shapes.line(l, y, r, y, dp), .5f), w)
+    }
+
+    // ---------------------------------------------------------------- straight lines and shapes
+
+    private fun outline(s: Shapes.Shape, pressure: Float): Points {
+        val n = s.x.size
+        return Points(s.x, s.y, IntArray(n) { it * 5 }, FloatArray(n) { pressure.coerceIn(.3f, .8f) }, FloatArray(n) { -1f }, FloatArray(n) { -1f })
+    }
+
+    private val traceX = ArrayList<Float>()
+    private val traceY = ArrayList<Float>()
+    private var press = .5f
+    private var restX = 0f
+    private var restY = 0f
+
+    /** Remembers the stroke so far, and notices when the pen is held still. */
+    private fun follow(ev: MotionEvent) {
+        for (h in 0 until ev.historySize) { traceX.add(ev.getHistoricalX(h)); traceY.add(ev.getHistoricalY(h)) }
+        traceX.add(ev.x); traceY.add(ev.y)
+        press += (ev.pressure - press) * .1f
+        if (hypot(ev.x - restX, ev.y - restY) < 3.5f * dp) return
+        restX = ev.x; restY = ev.y
+        if (!kind.high) { removeCallbacks(stillness); postDelayed(stillness, HOLD) }
+    }
+
+    /** Held still: the rough stroke becomes a clean line or shape, which then follows the pen until it lifts. */
+    private val stillness = Runnable {
+        val id = inkId ?: return@Runnable
+        val p = pending[id] ?: return@Runnable
+        val s = Shapes.find(traceX.toFloatArray(), traceY.toFloatArray(), traceX.size, true, dp) ?: return@Runnable
+        pending.remove(id); inkId = null
+        wet.cancelStroke(id)
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        guide = if (s.kind == Shapes.Kind.LINE) Line(p, s.x[0], s.y[0], press).also { it.to(s.x.last(), s.y.last()) }
+            else Sized(p, s, restX, restY, press)
+    }
+
+    /** A line or shape still under the pen, drawn as it will be when the pen lifts. */
+    private abstract inner class Guide(val p: Pending, val pressure: Float) {
+        var ghost: Item? = null
+        abstract fun to(x: Float, y: Float)
+        fun show(s: Shapes.Shape) {
+            ghost = item(p, p.kind or EXACT, outline(s, pressure)).also { Ink.shape(it); scene.place(it) }
+            dry.invalidate()
+        }
+        fun finish() { guide = null; ghost?.let { g -> commit(if (p.kind.high && fitText) cover(p, g.pts) ?: g else g) }; dry.invalidate() }
+    }
+    private inner class Line(p: Pending, val x0: Float, val y0: Float, pressure: Float) : Guide(p, pressure) {
+        override fun to(x: Float, y: Float) {
+            if (hypot(x - x0, y - y0) < 2 * dp) return
+            val (a, b) = Shapes.level(x0.toDouble(), y0.toDouble(), x.toDouble(), y.toDouble())
+            show(Shapes.line(x0, y0, a.toFloat(), b.toFloat(), dp))
+        }
+    }
+    private inner class Sized(p: Pending, val s: Shapes.Shape, x: Float, y: Float, pressure: Float) : Guide(p, pressure) {
+        private val cx = (s.x.min() + s.x.max()) / 2; private val cy = (s.y.min() + s.y.max()) / 2
+        private val reach = max(hypot(x - cx, y - cy), 12 * dp); private val hx = x; private val hy = y
+        init { show(s) }
+        override fun to(x: Float, y: Float) {
+            // Small trembles do not count; pulling away or towards the middle resizes.
+            val f = if (hypot(x - hx, y - hy) < 6 * dp) 1f else max(hypot(x - cx, y - cy) / reach, .1f)
+            show(Shapes.Shape(s.kind, FloatArray(s.x.size) { cx + (s.x[it] - cx) * f }, FloatArray(s.y.size) { cy + (s.y[it] - cy) * f }))
+        }
+    }
+    private var guide: Guide? = null
+    private fun dropGuide() { if (guide != null) { guide = null; dry.invalidate() } }
 
     // ---------------------------------------------------------------- eraser
 
@@ -369,7 +490,7 @@ class PageView(context: Context, private val store: Store) :
 
     private fun rub(x: Float, y: Float) {
         for (i in scene.items.toTypedArray()) {
-            if (eraseHighlighterOnly && i.kind != HIGHLIGHTER) continue
+            if (eraseHighlighterOnly && !i.kind.high) continue
             val k = scene.k(i)
             // Leave alone ink from far deeper or far shallower levels: you cannot see it here.
             if (k < 0.02 || k > 400 || !scene.visible(i, width.toFloat(), height.toFloat(), eraserRadius)) continue
@@ -398,7 +519,7 @@ class PageView(context: Context, private val store: Store) :
     /** Clears the ink on this page, or on the whole infinite page. Undo brings it back. */
     fun eraseAll() {
         val on = stack?.let { it.pages[current].id }
-        val gone = scene.items.filter { it.page == on && (!eraseHighlighterOnly || it.kind == HIGHLIGHTER) }
+        val gone = scene.items.filter { it.page == on && (!eraseHighlighterOnly || it.kind.high) }
         if (gone.isEmpty()) return
         val e = Edit(gone, emptyList())
         swap(e.removed, e.added, null); remember(e)
@@ -432,8 +553,9 @@ class PageView(context: Context, private val store: Store) :
         if (a == MotionEvent.ACTION_DOWN) {
             stopMotion()
             fingers = 0
+            if (locked) return
             // A touch right after the pen lifts is the side of the hand.
-            if (inkId != null || erasing || ev.eventTime - penUpAt < 200) return
+            if (guide != null || lasing || inkId != null || erasing || ev.eventTime - penUpAt < 200) return
             before = camera; moved = false; zoomed = false
             downX = ev.x; downY = ev.y
             speed?.recycle(); speed = VelocityTracker.obtain()
@@ -589,7 +711,7 @@ class PageView(context: Context, private val store: Store) :
     // ---------------------------------------------------------------- finished ink
 
     private inner class Dry(context: Context) : View(context) {
-        private val renderer = CanvasStrokeRenderer.create()
+        private val renderer = CanvasStrokeRenderer.create(Ink.textures)
         private val matrix = Matrix()
         private val grid = Paint().apply { strokeCap = Paint.Cap.ROUND; strokeWidth = 1.6f * dp }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -666,8 +788,8 @@ class PageView(context: Context, private val store: Store) :
 
         private fun drawInk(canvas: Canvas, page: String?) {
             // Highlighter goes under the pen, so writing stays dark.
-            for (kind in intArrayOf(HIGHLIGHTER, PEN)) for (i in scene.items) {
-                if (i.kind != kind || i.page != page || !scene.visible(i, width.toFloat(), height.toFloat())) continue
+            for (high in booleanArrayOf(true, false)) for (i in scene.items) {
+                if (i.kind.high != high || i.page != page || !scene.visible(i, width.toFloat(), height.toFloat())) continue
                 val k = scene.k(i)
                 if (max(i.right - i.left, i.bottom - i.top) * k < 0.7) continue
                 // Diving into the line itself: fade it out, or the screen would just be ink.
@@ -685,6 +807,17 @@ class PageView(context: Context, private val store: Store) :
                 canvas.restore()
                 if (thick > 0.4) canvas.restore()
             }
+            drawGuide(canvas, page)
+        }
+
+        /** A line or shape that is still being drawn. */
+        private fun drawGuide(canvas: Canvas, page: String?) {
+            val i = guide?.ghost ?: return
+            if (i.page != page) return
+            val stroke = i.mesh as? Stroke ?: return
+            val k = scene.k(i).toFloat()
+            matrix.setScale(k, k); matrix.postTranslate(scene.ox(i).toFloat(), scene.oy(i).toFloat())
+            canvas.save(); canvas.concat(matrix); renderer.draw(canvas, stroke, matrix); canvas.restore()
         }
 
         private fun drawDots(canvas: Canvas) {

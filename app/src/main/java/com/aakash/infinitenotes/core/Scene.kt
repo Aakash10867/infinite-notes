@@ -31,7 +31,8 @@ class Scene {
 
     fun remove(i: Item) { items.remove(i) }
 
-    private fun place(i: Item) { i.rx = i.x - refX; i.ry = i.y - refY + (tops[i.page] ?: 0.0) }
+    /** Works out where an item goes; also for ink that is only being previewed. */
+    fun place(i: Item) { i.rx = i.x - refX; i.ry = i.y - refY + (tops[i.page] ?: 0.0) }
 
     fun look(c: Camera) {
         scale = c.scale

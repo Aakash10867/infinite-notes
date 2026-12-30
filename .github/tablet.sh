@@ -7,7 +7,7 @@ $A logcat -c; $A logcat -G 16M
 $A install -r app/build/outputs/apk/debug/app-debug.apk
 $A install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 (adb logcat > shots/log.txt 2>/dev/null &)
-timeout -k 5 620 adb shell am instrument -w $APP.test/androidx.test.runner.AndroidJUnitRunner > result.txt 2>&1
+timeout -k 5 760 adb shell am instrument -w $APP.test/androidx.test.runner.AndroidJUnitRunner > result.txt 2>&1
 cat result.txt
 if ! grep -qE "^(OK|FAILURES|INSTRUMENTATION_CODE)" result.txt; then
   echo "HUNG" >> result.txt

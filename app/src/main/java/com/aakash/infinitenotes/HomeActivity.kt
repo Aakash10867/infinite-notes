@@ -337,10 +337,7 @@ class HomeActivity : Activity() {
             act(R.drawable.ic_trash, "Delete") { confirm(if (ids.size == 1) "Delete this note for good?" else "Delete ${ids.size} notes for good?") { ids.forEach(store::purge); done() } }
             return
         }
-        act(R.drawable.ic_move, "Move") { v -> store.allFolders { all ->
-            Panel.menu(root, v, (listOf(null to "No folder") + all.map { it.first as String? to it.second }).map { (id, n) ->
-                Choice(n, R.drawable.ic_folder_line) { ids.forEach { store.move(it, id) }; done() } }, above = true)
-        } }
+        act(R.drawable.ic_move, "Move") { v -> pickFolder(root, v, store, (where as? Where.In)?.folder?.id, above = true) { f -> ids.forEach { store.move(it, f?.id) }; done() } }
         act(R.drawable.ic_trash, "Delete") { ids.forEach { store.trash(it, true) }; done() }
         act(R.drawable.ic_more, "More") { v ->
             val notes = items.filterIsInstance<NoteInfo>().filter { it.id in chosen }

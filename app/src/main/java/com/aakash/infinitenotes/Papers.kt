@@ -72,7 +72,7 @@ object Papers {
     /** A plain version of a stroke. Unlike the real ink it can be drawn on any thread. */
     fun sketch(c: Canvas, i: Item, ox: Float, oy: Float, k: Float, paint: Paint) {
         paint.style = Paint.Style.STROKE; paint.strokeJoin = Paint.Join.ROUND
-        paint.strokeCap = if (i.kind == HIGHLIGHTER) Paint.Cap.BUTT else Paint.Cap.ROUND
+        paint.strokeCap = if (i.kind.tip == HIGHLIGHTER) Paint.Cap.BUTT else Paint.Cap.ROUND
         paint.color = i.color
         paint.strokeWidth = maxOf(i.width * k, .9f)
         val path = Path()
@@ -85,7 +85,7 @@ object Papers {
 
     /** Ink of one page, drawn small. */
     fun inkOf(c: Canvas, items: List<Item>, x: Float, y: Float, s: Float, paint: Paint) {
-        for (kind in intArrayOf(HIGHLIGHTER, PEN)) for (i in items) if (i.kind == kind)
+        for (high in booleanArrayOf(true, false)) for (i in items) if (i.kind.high == high)
             sketch(c, i, x + ((i.x - Big.ZERO) * s).toFloat(), y + ((i.y - Big.ZERO) * s).toFloat(), (s / i.scale).toFloat(), paint)
         paint.style = Paint.Style.FILL
     }

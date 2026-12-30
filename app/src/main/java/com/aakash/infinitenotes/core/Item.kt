@@ -8,8 +8,26 @@ class Points(
     val size get() = x.size
 }
 
-const val PEN = 0
-const val HIGHLIGHTER = 1
+// What wrote a stroke. The kind saved with it is the tip, plus the line type, plus whether it is an exact shape.
+const val PEN = 0                  // ballpoint
+const val HIGHLIGHTER = 1          // flat tip
+const val FOUNTAIN = 2
+const val CALLIGRAPHY = 3
+const val PENCIL = 4
+const val BRUSH = 5
+const val ROUND_HIGHLIGHTER = 6
+
+const val TAPERED = 0
+const val SOLID = 1
+const val DASHED = 2
+const val DOTTED = 3
+
+fun kindOf(tip: Int, line: Int = TAPERED, exact: Boolean = false) = tip or (line shl 4) or (if (exact) 64 else 0)
+val Int.tip get() = this and 15
+val Int.line get() = (this shr 4) and 3
+/** Straightened lines and tidied shapes: drawn through their points as they are, with sharp corners. */
+val Int.exact get() = this and 64 != 0
+val Int.high get() = tip == HIGHLIGHTER || tip == ROUND_HIGHLIGHTER
 
 /** One stroke. Never modified: erasing part of it replaces it with new pieces. */
 class Item(
