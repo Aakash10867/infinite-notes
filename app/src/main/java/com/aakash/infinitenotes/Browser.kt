@@ -83,6 +83,8 @@ if(form&&form.post&&form.url.split('#')[0]===u.split('#')[0])fetch(u,{method:'PO
         act.runOnUiThread { end(got, "") }
     }
     private var busy = false
+    /** An address that looks like a PDF but turned out to be a page. */
+    private var asPage = ""
 
     init {
         orientation = VERTICAL; setBackgroundColor(Color.WHITE); isClickable = true; elevation = 40 * dp; contentDescription = "Template browser"
@@ -109,7 +111,7 @@ if(form&&form.post&&form.url.split('#')[0]===u.split('#')[0])fetch(u,{method:'PO
                 val u = r.url
                 if (u.scheme == "blob" || u.scheme == "data") { take(u.toString(), "My style.pdf"); return true }
                 if (u.scheme != "https" && u.scheme != "http") return true
-                if (u.path?.endsWith(".pdf", true) == true) { take(u.toString(), URLUtil.guessFileName(u.toString(), null, "application/pdf")); return true }
+                if (u.path?.endsWith(".pdf", true) == true && u.toString() != asPage) { take(u.toString(), URLUtil.guessFileName(u.toString(), null, "application/pdf")); return true }
                 return false
             }
             override fun onPageStarted(v: WebView, u: String?, i: android.graphics.Bitmap?) { bar.visibility = View.VISIBLE; if (!early) v.evaluateJavascript(KEEP, null) }
@@ -133,14 +135,16 @@ if(form&&form.post&&form.url.split('#')[0]===u.split('#')[0])fetch(u,{method:'PO
          val agent = web.settings.userAgentString; val cookie = CookieManager.getInstance().getCookie(url); val from = web.url
         kotlin.concurrent.thread {
             val f = File(act.cacheDir, "style.tmp")
+            var html = false
             val got = runCatching {
                 val c = URL(url).openConnection() as HttpURLConnection; c.connectTimeout = 15000; c.readTimeout = 30000; c.setRequestProperty("User-Agent", agent); if (cookie != null) c.setRequestProperty("Cookie", cookie); if (from != null) c.setRequestProperty("Referer", from)
                 c.inputStream.use { i -> f.outputStream().use { o -> val b = ByteArray(1 shl 16); var all = 0L; while (true) { val n = i.read(b); if (n < 0) break; all += n; if (all > 80L shl 20) error("too large"); o.write(b, 0, n) } } }
+                android.util.Log.i("INK", "download ${c.responseCode} ${c.contentType} ${f.length()}"); html = c.contentType?.startsWith("text/html") == true
                 Styles.add(act.applicationContext, f, name)
-            }.getOrNull()
+            }.onFailure { android.util.Log.i("INK", "download failed: $it") }.getOrNull()
             f.delete()
             // Some sites only answer the form that was filled in, so the page has to ask again itself.
-            act.runOnUiThread { if (got != null) { busy = false; say("Added to your styles"); added(got) } else fromPage(url, name) }
+            act.runOnUiThread { if (got != null) { busy = false; say("Added to your styles"); added(got) } else if (html && url.substringBefore('?').endsWith(".pdf", true) && url != asPage) { busy = false; asPage = url; web.loadUrl(url) } else fromPage(url, name) }
         }
     }
     /** Back goes through the pages visited first. */
