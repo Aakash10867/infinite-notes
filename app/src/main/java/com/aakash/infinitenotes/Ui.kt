@@ -135,6 +135,16 @@ class Panel private constructor(private val host: FrameLayout, content: View, pr
 
     init { setBackgroundColor(if (scrim == 0) 0 else Color.BLACK); background.alpha = 0; elevation = 20 * dp }
 
+    /** Below this height a touch outside closes the panel and still reaches the page, so no stroke is lost. */
+    private var through = Float.MAX_VALUE
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (closing) return false
+        if (e.actionMasked == MotionEvent.ACTION_DOWN && e.y > through &&
+            (e.x < card.x || e.x > card.x + card.width || e.y < card.y || e.y > card.y + card.height)) { close(); return false }
+        return super.dispatchTouchEvent(e)
+    }
+
     private fun open(width: Int, color: Int, place: (Int, Int, Int, Int) -> FloatArray) {
         card.setBackgroundColor(color)
         host.addView(this, LayoutParams(-1, -1))
@@ -232,6 +242,7 @@ class Panel private constructor(private val host: FrameLayout, content: View, pr
             anchor.getLocationInWindow(a); host.getLocationInWindow(h)
             val x = (a[0] - h[0] - host.paddingLeft).toFloat(); val y = (a[1] - h[1] - host.paddingTop).toFloat()
             return Panel(host, content, 0, closed).apply {
+                if (!over && !above) through = y + anchor.height
                 open(host.px(width), color) { w, hh, roomW, _ ->
                     val right = x + anchor.width / 2 > roomW / 2f
                     val left = if (right) x + anchor.width - w else x
