@@ -434,7 +434,17 @@ class HomeActivity : Activity() {
             setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); folderMenu(this, i); true }
         }
 
+        // Painted once into a picture: the clipping and gradients are heavy work for a graphics chip.
+        private var done: Bitmap? = null
+        private var key = ""
         override fun onDraw(c: Canvas) {
+            if (width == 0 || height == 0) return
+            val want = "${f.name}/${f.count}/${f.color}/$width"
+            if (want != key) { key = want; done = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { paint(Canvas(it)) } }
+            c.drawBitmap(done!!, 0f, 0f, null)
+        }
+
+        private fun paint(c: Canvas) {
             val s = min(width - 12 * dp, 80 * dp); val x = (width - s) / 2; val y = 6 * dp; val u = s / 80
             p.shader = null; p.style = Paint.Style.FILL
             path.reset(); r.set(x, y, x + s, y + s); path.addRoundRect(r, 9 * u, 9 * u, Path.Direction.CW)
