@@ -88,6 +88,7 @@ class MainActivity : Activity() {
         root.addView(area, LinearLayout.LayoutParams(-1, 0, 1f))
         frame.addView(root)
         setContentView(frame)
+        onBack(::goBack)
         page.onChange = ::refresh
         page.onPicture = { pages?.redraw() }
         show(state?.getString("note") ?: intent.getStringExtra("note") ?: "")
@@ -154,12 +155,16 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     @Suppress("MissingSuperCall")
-    override fun onBackPressed() {
+    override fun onBackPressed() = goBack()
+
+    /** One step at a time: whatever opened last closes first, and only then the note itself. */
+    fun goBack() {
         val top = Panel.top(frame)
         when {
             top != null -> top.close()
             title.hasFocus() -> saveTitle()
             pages != null -> pages!!.close()
+            page.reading -> read(false)
             full -> fullScreen(false)
             else -> leave()
         }
@@ -484,4 +489,9 @@ fun View.keepClearOfBars() = setOnApplyWindowInsetsListener { v, i ->
         v.setPadding(b.left, b.top, b.right, b.bottom)
     } else @Suppress("DEPRECATION") v.setPadding(i.systemWindowInsetLeft, i.systemWindowInsetTop, i.systemWindowInsetRight, i.systemWindowInsetBottom)
     i
+}
+
+/** Android 13 and later deliver Back this way; from Android 16 the old onBackPressed is never called. */
+fun Activity.onBack(step: () -> Unit) {
+    if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { step() }
 }

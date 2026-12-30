@@ -103,6 +103,7 @@ class HomeActivity : Activity() {
         rail = Rail()
         root.addView(rail, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
+        onBack(::goBack)
         root.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ -> if (r - l != or - ol) root.post { arrange(r - l) } }
         if (state == null) incoming(intent)
     }
@@ -117,16 +118,27 @@ class HomeActivity : Activity() {
         if (uri != null) import(uri)
     }
 
+    /** Places visited before this one, so Back retraces your steps. */
+    private val trail = ArrayDeque<Where>()
+
     @Deprecated("Deprecated in Java")
     @Suppress("MissingSuperCall")
-    override fun onBackPressed() {
+    override fun onBackPressed() = goBack()
+
+    /** One step at a time: close what is open, then undo the selection, then the previous place. */
+    fun goBack() {
         val top = Panel.top(root)
         when {
             top != null -> top.close()
             selecting -> select(false)
             rail.open -> rail.toggle()
-            where is Where.In -> go(counts.folders.find { it.id == (where as Where.In).folder.parent }?.let { Where.In(it) } ?: Where.Folders)
-            where !is Where.All -> go(Where.All)
+            trail.isNotEmpty() -> {
+                val to = trail.removeLast()
+                // The folder may have been renamed or removed since.
+                val now = if (to is Where.In) counts.folders.find { it.id == to.folder.id }?.let { Where.In(it) } ?: Where.Folders else to
+                go(now, remember = false)
+            }
+            where !is Where.All -> go(Where.All, remember = false)
             else -> moveTaskToBack(true)
         }
     }
@@ -137,7 +149,9 @@ class HomeActivity : Activity() {
     private fun arrange(width: Int) {
         if (width == 0) return
         val left = if (narrow) 0 else px(84)
-        (body.layoutParams as FrameLayout.LayoutParams).marginStart = left
+        // A fresh set of margins: changing the old ones in place is sometimes ignored by Android,
+        // which left the cards sitting underneath the rail.
+        body.layoutParams = FrameLayout.LayoutParams(-1, -1).apply { setMargins(left, 0, 0, 0) }
         val room = (width - left - px(36)) / dp
         val perRow = max(2, Math.round(room / (if (small) 142f else 212f)))
         val tiles = max(3, (room / 92).toInt())
@@ -165,8 +179,12 @@ class HomeActivity : Activity() {
         bar.background = if (scrolled > rest) android.graphics.drawable.ColorDrawable(0xF0000000.toInt()) else null
     }
 
-    private fun go(to: Where) {
-        val same = where == to; where = to; selecting = false; chosen.clear()
+    private fun samePlace(a: Where, b: Where) = if (a is Where.In && b is Where.In) a.folder.id == b.folder.id else a == b
+
+    private fun go(to: Where, remember: Boolean = true) {
+        val same = samePlace(where, to)
+        if (remember && !same && where !is Where.Search) { trail.addLast(where); if (trail.size > 40) trail.removeFirst() }
+        where = to; selecting = false; chosen.clear()
         if (!same) { scrolled = 0; grid.scrollToPosition(0); moveHead() }
         // A short cross-fade, moving slightly in the direction of travel.
         if (!same) { grid.animate().cancel(); grid.alpha = 0f; grid.translationY = px(18).toFloat(); fadeIn = true }
@@ -277,7 +295,7 @@ class HomeActivity : Activity() {
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             })
         }
-        row.addView(iconButton(R.drawable.ic_back, "Close search", Ui.TEXT) { keys.hideSoftInputFromWindow(field.windowToken, 0); go(Where.All) })
+        row.addView(iconButton(R.drawable.ic_back, "Close search", Ui.TEXT) { keys.hideSoftInputFromWindow(field.windowToken, 0); goBack() })
         row.addView(field, LinearLayout.LayoutParams(0, -1, 1f))
         bar.addView(row, FrameLayout.LayoutParams(-1, px(48), Gravity.CENTER_VERTICAL).apply { marginStart = px(8); marginEnd = px(20) })
         field.requestFocus(); field.postDelayed({ keys.showSoftInput(field, 0) }, 120)
