@@ -27,7 +27,7 @@ const val BLUE = 0xFF3E7BFA.toInt()
 const val INK = 0xFF252525.toInt()
 
 /** One open note: title bar, dark tool strip, and the page. */
-class MainActivity : Activity() {
+class MainActivity : Activity(), PenDesk {
     lateinit var page: PageView
         private set
     private lateinit var store: Store
@@ -47,6 +47,10 @@ class MainActivity : Activity() {
     private lateinit var readButton: ImageView
     private lateinit var exitFull: View
     private lateinit var tail: View
+    private lateinit var pill: ZoomPill
+    private var lastZoom = 1.0
+    private var bar: PenBar? = null
+    private var wheel: Wheel? = null
     private lateinit var lock: ImageView
     private lateinit var shapes: ImageView
     private var pages: PagesPanel? = null
@@ -74,6 +78,8 @@ class MainActivity : Activity() {
         root.addView(head, LinearLayout.LayoutParams(-1, px(56)))
         root.addView(strip, LinearLayout.LayoutParams(-1, px(43)))
         area = FrameLayout(this).apply { addView(page, FrameLayout.LayoutParams(-1, -1)) }
+        pill = ZoomPill(this) { page.fit() }
+        area.addView(pill, FrameLayout.LayoutParams(px(95), px(44), Gravity.TOP or Gravity.END).apply { setMargins(0, px(10), px(12), 0) })
         root.addView(area, LinearLayout.LayoutParams(-1, 0, 1f))
         frame.addView(root)
         setContentView(frame)
@@ -84,7 +90,7 @@ class MainActivity : Activity() {
     }
 
     private fun show(note: String) {
-        page.open(note)
+        page.open(note); lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
         sheet?.close()
         store.title(note) { t, f, d -> if (page.note == note) { named(t); fav = f; folder = d } }
         read(false)
@@ -96,6 +102,11 @@ class MainActivity : Activity() {
      * the standard down/up/move/cancel. Translate them, or the button would do nothing.
      */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.action == 211) {
+            clicking = false
+            // Touching the page puts the wheel away, and the stroke still lands.
+            wheel?.let { w -> if (Panel.top(frame) == null && (ev.x < w.left || ev.x > w.right || ev.y < w.top || ev.y > w.bottom)) { w.close(); wheel = null } }
+        }
         val plain = when (ev.action) {
             211 -> MotionEvent.ACTION_DOWN
             212 -> MotionEvent.ACTION_UP
@@ -106,6 +117,67 @@ class MainActivity : Activity() {
         val copy = MotionEvent.obtain(ev)
         copy.action = plain
         return super.dispatchTouchEvent(copy).also { copy.recycle() }
+    }
+
+    private var clicking = false
+    private var pressedAt = 0L
+
+    /** A click of the S Pen button while it hovers opens the quick tools at its tip. Holding it to erase does not. */
+    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean {
+        if (e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS && e.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER)) {
+            val down = e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS || e.actionMasked != MotionEvent.ACTION_BUTTON_RELEASE && e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY) != 0
+            if (down && !clicking) { clicking = true; pressedAt = e.eventTime }
+            // The pen leaving the screen is not a click.
+            else if (!down && clicking) { clicking = false; if (e.eventTime - pressedAt < 500 && e.actionMasked != MotionEvent.ACTION_HOVER_EXIT) quickTools(e.x, e.y) }
+        }
+        return super.dispatchGenericMotionEvent(e)
+    }
+
+    private fun quickTools(x: Float, y: Float) {
+        if (wheel != null) { wheel!!.close(); wheel = null; return }
+        if (page.reading || Panel.top(frame) != null || sheet != null) return
+        if (page.tool != Tool.PEN && page.tool != Tool.HIGHLIGHTER) { page.tool = Tool.PEN; applyTools() }
+        val at = IntArray(2); frame.getLocationInWindow(at)
+        wheel = Wheel(this, this).also { it.open(frame, x - at[0], y - at[1]) }
+    }
+
+    override val current get() = inHand
+    override val saved get() = kit.favourites
+    override val undoable get() = page.canUndo
+    override val redoable get() = page.canRedo
+    override fun undoIt() = page.undo()
+    override fun redoIt() = page.redo()
+    override fun step(by: Int, among: Boolean) {
+        if (among) { val f = kit.favourites; if (f.isEmpty()) return; val at = f.indexOfFirst { it.text() == inHand.text() }; use(f[Math.floorMod(at + if (at < 0) 1 else by, f.size)]) }
+        else if (page.tool == Tool.HIGHLIGHTER) { kit.highAt = Math.floorMod(kit.highAt + by, kit.highs.size); applyTools() }
+        else { kit.penAt = Math.floorMod(kit.penAt + by, kit.pens.size); applyTools() }
+    }
+    override fun openPens(anchor: View, saved: Boolean) = penPanel(anchor, saved)
+    override fun openColours(anchor: View) {
+        lateinit var panel: Panel
+        val box = FrameLayout(this).apply { setPadding(0, px(20), 0, px(8)) }
+        box.addView(ColourPager(this, inHand.color, kit.recent.toList(), { inHand.color = it; kit.used(it); applyTools() }) { panel.close(); pickColour(colours, inHand.color) { inHand.color = it } }, FrameLayout.LayoutParams(-1, px(66)))
+        panel = Panel.at(frame, anchor, box, 300)
+    }
+    override fun openSize(anchor: View) {
+        val box = FrameLayout(this).apply { setPadding(px(10), px(20), px(10), px(20)); addView(Slider(context, inHand.size) { inHand.size = it; applyTools() }, FrameLayout.LayoutParams(-1, px(48))) }
+        Panel.at(frame, anchor, box, 320)
+    }
+
+    /** Writes with a saved pen: its settings go to the matching pen in the row. */
+    private fun use(f: Pen) {
+        val high = f.tip.high; val set = if (high) kit.highs else kit.pens; val at = set.indexOfFirst { it.tip == f.tip }
+        set[at].take(f); if (high) kit.highAt = at else kit.penAt = at; page.tool = if (high) Tool.HIGHLIGHTER else Tool.PEN; applyTools()
+    }
+
+    /** The pen panel as a small bar at the left edge. */
+    private fun shrink(on: Boolean) {
+        bar?.let { b -> bar = null; b.animate().alpha(0f).translationXBy(-px(60).toFloat()).setDuration(180).withEndAction { area.removeView(b) }.start() }
+        if (!on) return
+        bar = PenBar(this, this) { shrink(false) }.also { b ->
+            area.addView(b, FrameLayout.LayoutParams(px(52), px(264), Gravity.START or Gravity.CENTER_VERTICAL))
+            b.translationX = -px(60).toFloat(); b.animate().translationX(0f).setDuration(320).setInterpolator(Ui.EASE).start(); if (page.reading) b.visibility = View.GONE
+        }
     }
 
     private fun named(t: String) { savedTitle = t; title.text = t.ifEmpty { "Title" }; title.setTextColor(if (t.isEmpty()) 0xFF8E8E92.toInt() else INK) }
@@ -126,6 +198,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         while (true) (Panel.top(frame) ?: break).close()
+        wheel?.close(); wheel = null
         pages?.let { area.removeView(it); pages = null; pagesButton.isSelected = false }
         if (full) fullScreen(false)
         i.getStringExtra("note")?.let(::show)
@@ -155,6 +228,7 @@ class MainActivity : Activity() {
             top != null -> top.close()
             dropper != null -> dropper!!.cancel()
             sheet != null -> sheet!!.close()
+            wheel != null -> { wheel!!.close(); wheel = null }
             pages != null -> pages!!.close()
             page.reading -> read(false)
             full -> fullScreen(false)
@@ -188,6 +262,7 @@ class MainActivity : Activity() {
         page.reading = on
         readButton.background = if (on) Ui.ripple(Ui.oval(0xFFD6D6DA.toInt()), 22 * dp, false) else Ui.ripple(null, 22 * dp, false)
         slide(strip, !on, 43)
+        bar?.visibility = if (on) View.GONE else View.VISIBLE
     }
 
     private fun slide(v: View, on: Boolean, height: Int) {
@@ -291,19 +366,20 @@ class MainActivity : Activity() {
     private val inHand get() = if (page.tool == Tool.HIGHLIGHTER) kit.high else kit.pen
 
     private fun applyTools() {
+        bar?.invalidate(); wheel?.invalidate()
         val pen = inHand
         page.kind = pen.kind; page.color = pen.ink; page.thickness = pen.dp * dp
         page.straight = pen.straight; page.fitText = pen.fit; page.fixShapes = kit.fixShapes
         page.eraserRadius = eraserSizes[kit.eraserSize] * dp
         page.eraseWhole = kit.eraseWhole; page.eraseHighlighterOnly = kit.eraseHighlighterOnly
         page.laser.style = kit.laserStyle; page.laser.rainbow = kit.laserRainbow; page.laser.color = kit.laserColor
-        for ((t, v) in tools) v.show(t == page.tool, when (t) { Tool.PEN -> kit.pen.color; Tool.HIGHLIGHTER -> kit.high.color; Tool.LASER -> kit.laserColor; else -> Color.WHITE })
+        for ((t, v) in tools) { v.tip = kit.pen.tip; v.show(t == page.tool, when (t) { Tool.PEN -> kit.pen.color; Tool.HIGHLIGHTER -> kit.high.color; Tool.LASER -> kit.laserColor; else -> Color.WHITE }) }
         fun lit(v: ImageView, on: Boolean) { v.background = if (on) Ui.ripple(Ui.oval(0xFF505052.toInt()), px(17).toFloat()).let { android.graphics.drawable.InsetDrawable(it, px(5)) } else Ui.ripple(null, px(21).toFloat()); v.setPadding(px(11), px(11), px(11), px(11)) }
         lock.setImageResource(if (page.locked) R.drawable.ic_lock_page else R.drawable.ic_unlock_page); lit(lock, page.locked); lit(shapes, kit.fixShapes)
 
         val writing = page.tool == Tool.PEN || page.tool == Tool.HIGHLIGHTER
         colours.removeAllViews()
-        kit.slots.forEachIndexed { i, c -> colours.addView(ColorDot(this, c, 10.5f, writing && (c xor pen.color) and 0xFFFFFF == 0, Ui.STRIP).apply {
+        kit.slots.forEachIndexed { i, c -> colours.addView(ColorDot(this, c, 10.5f, writing && (c xor pen.color) and 0xFFFFFF == 0, 0).apply {
             contentDescription = "Colour ${i + 1}"
             setOnClickListener {
                 if (writing && (kit.slots[i] xor pen.color) and 0xFFFFFF == 0) { pickColour(colours, kit.slots[i]) { kit.slots[i] = it; pen.color = it }; return@setOnClickListener }
@@ -349,64 +425,78 @@ class MainActivity : Activity() {
     }
 
     /** Pens or highlighters, with everything that can be set for the one in use. */
-    private fun penPanel(anchor: View) {
+    private fun penPanel(anchor: View, startSaved: Boolean = false) {
         val high = page.tool == Tool.HIGHLIGHTER
         val set = if (high) kit.highs else kit.pens
+        var listing = startSaved; var deleting = false
         lateinit var panel: Panel
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, px(12)) }
         val below = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         lateinit var rack: PenRack
+        lateinit var fill: () -> Unit
+        val list = iconButton(R.drawable.ic_pen_star, "Saved pens", Ui.TEXT, 40, 8) { listing = !listing; deleting = false; fill() }
         val star = iconButton(R.drawable.ic_star, "Save this pen", Ui.TEXT, 40, 9) {}
-        fun starred() { val on = kit.favourites.any { it.text() == inHand.text() }; star.setImageResource(if (on) R.drawable.ic_star_on else R.drawable.ic_star); star.imageTintList = android.content.res.ColorStateList.valueOf(if (on) 0xFFFFC83D.toInt() else Ui.TEXT) }
+        val dots = iconButton(R.drawable.ic_more, "Saved pens menu", Ui.TEXT, 36, 8) { v -> Panel.menu(frame, v, listOf(Choice("Add") { keepPen(); deleting = false; fill() }, Choice("Delete") { deleting = true; fill() })) }
+        fun starred() { val on = kit.favourites.any { it.text() == inHand.text() }; star.setImageResource(if (on) R.drawable.ic_star_on else R.drawable.ic_star); star.imageTintList = android.content.res.ColorStateList.valueOf(if (on) 0xFFFFAE00.toInt() else Ui.TEXT) }
         fun changed() { applyTools(); rack.invalidate(); starred() }
-        star.setOnClickListener { v -> val now = inHand.text(); val had = kit.favourites.find { it.text() == now }
-            if (had != null) kit.favourites.remove(had) else kit.favourites.add(0, Pen.of(now)); kit.save(); starred() }
+        star.setOnClickListener { val now = inHand.text(); if (!kit.favourites.removeIf { it.text() == now }) keepPen(); kit.save(); starred() }
 
-        fun fill() {
-            below.removeAllViews()
-            val pen = inHand
-            below.addView(Slider(this, pen.size) { pen.size = it; changed() }.apply { contentDescription = "Thickness" }, LinearLayout.LayoutParams(-1, px(46)).apply { topMargin = px(17) })
-            if (high) below.addView(Slider(this, pen.opacity, pen.color) { pen.opacity = it; changed() }.apply { contentDescription = "Opacity" }, LinearLayout.LayoutParams(-1, px(46)))
-            else below.addView(Pills(this, intArrayOf(SOLID, TAPERED, DASHED, DOTTED), pen.line) { pen.line = it; changed() }.apply { contentDescription = "Line type" },
+        val rest = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun options() {
+            rest.removeAllViews()
+            val pen = inHand; val type = pen.lined
+            var glass: Slider? = null
+            rest.addView(Slider(this, pen.size) { pen.size = it; changed() }.apply { contentDescription = "Thickness" }, LinearLayout.LayoutParams(-1, px(46)).apply { topMargin = px(17) })
+            if (pen.clear) rest.addView(Slider(this, pen.opacity, pen.color) { pen.opacity = it; changed() }.apply { contentDescription = "Opacity"; glass = this }, LinearLayout.LayoutParams(-1, px(46)))
+            if (type) rest.addView(Pills(this, intArrayOf(SOLID, TAPERED, DASHED, DOTTED), pen.line, rough = pen.tip == PENCIL) { pen.line = it; changed() }.apply { contentDescription = "Line type" },
                 LinearLayout.LayoutParams(-1, px(32)).apply { topMargin = px(7); marginStart = px(24); marginEnd = px(24) })
-            below.addView(switchRow("Straighten lines", pen.straight) { pen.straight = it; starred() }, LinearLayout.LayoutParams(-1, px(50)).apply { topMargin = px(if (high) 0 else 11) })
-            if (high) below.addView(switchRow("Adjust thickness to text", pen.fit) { pen.fit = it; starred() }, LinearLayout.LayoutParams(-1, px(50)))
-            below.addView(ColourPager(this, pen.color, kit.recent.toList(), { pen.color = it; kit.used(it); changed(); if (high) fill() }) {
+            rest.addView(switchRow("Straighten lines", pen.straight) { pen.straight = it; starred() }, LinearLayout.LayoutParams(-1, px(50)).apply { topMargin = px(if (type) 11 else 0) })
+            if (high) rest.addView(switchRow("Adjust thickness to text", pen.fit) { pen.fit = it; starred() }, LinearLayout.LayoutParams(-1, px(50)))
+            rest.addView(ColourPager(this, pen.color, kit.recent.toList(), { pen.color = it; kit.used(it); changed(); glass?.tone(it) }) {
                 panel.close(); pickColour(anchor, pen.color) { pen.color = it }
-            }, LinearLayout.LayoutParams(-1, px(62)).apply { topMargin = px(if (high) 6 else 8) })
+            }, LinearLayout.LayoutParams(-1, px(62)).apply { topMargin = px(if (type) 8 else 6) })
+            starred()
+        }
+        fun settings() {
+            rack = PenRack(this, set, if (high) kit.highAt else kit.penAt) { if (high) kit.highAt = it else kit.penAt = it; applyTools(); options() }
+            below.addView(rack, LinearLayout.LayoutParams(-1, px(97))); below.addView(rest); options()
+        }
+
+        fun favourites() {
+            // Saved pens stand five to a row, and a plus after the last one keeps the pen in hand.
+            val all: List<Pen?> = kit.favourites.toList() + null
+            for (row in all.chunked(5)) below.addView(FrameLayout(this).apply {
+                val pens = row.map { it ?: Pen(-1, 0, 1) }.let { g -> g + List(5 - g.size) { Pen(-1, 0, 1) } }
+                addView(PenRack(context, pens, -1, allUp = true) { i -> row.getOrNull(i)?.let { f ->
+                    if (deleting) { kit.favourites.remove(f); kit.save(); if (kit.favourites.isEmpty()) deleting = false; post { fill() } } else { use(f); panel.close() } } }, FrameLayout.LayoutParams(-1, -1))
+                fun mid(i: Int) = px(52 + 49.2f * i)
+                val plus = row.indexOf(null)
+                if (plus >= 0) addView(iconButton(R.drawable.ic_plus, "Add this pen", Ui.TEXT, 40, 11) { keepPen(); fill() }.apply { background = Ui.ripple(Ui.oval(0xFF59595B.toInt()), 20 * dp) }, FrameLayout.LayoutParams(px(40), px(40), Gravity.BOTTOM).apply { marginStart = mid(plus) - px(20); bottomMargin = px(12) })
+                if (deleting) for (i in row.indices) if (row[i] != null) addView(label("–", 14f, Color.WHITE, true).apply { gravity = Gravity.CENTER; includeFontPadding = false; background = Ui.oval(0xFFE5342B.toInt()) }, FrameLayout.LayoutParams(px(18), px(18)).apply { marginStart = mid(i) - px(20); topMargin = px(18) })
+            }, LinearLayout.LayoutParams(-1, px(113)))
+        }
+
+        fill = {
+            below.removeAllViews()
+            if (listing) favourites() else settings()
+            star.visibility = if (listing) View.GONE else View.VISIBLE; dots.visibility = if (listing) View.VISIBLE else View.GONE
+            list.background = if (listing) Ui.ripple(Ui.oval(0xFF58585A.toInt()), 20 * dp) else Ui.ripple(null, 20 * dp); list.setPadding(px(8), px(8), px(8), px(8))
+            box.minimumHeight = if (listing) px(358) else 0
         }
 
         val top = FrameLayout(this)
-        val left = LinearLayout(this).apply {
-            addView(iconButton(R.drawable.ic_pen_star, "Saved pens", Ui.TEXT, 40, 8) { v -> panel.close(); savedPens(anchor) }); addView(star)
-        }
-        top.addView(left, FrameLayout.LayoutParams(-2, px(40), Gravity.CENTER_VERTICAL).apply { marginStart = px(17) })
-        top.addView(closeButton { panel }, FrameLayout.LayoutParams(px(26), px(26), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = px(24) })
+        top.addView(LinearLayout(this).apply { addView(list); addView(star) }, FrameLayout.LayoutParams(-2, px(40), Gravity.CENTER_VERTICAL).apply { marginStart = px(17) })
+        top.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; addView(dots); addView(iconButton(R.drawable.ic_shrink, "Shrink panel", Ui.TEXT, 40, 9) { panel.close(); shrink(true) })
+            addView(closeButton { panel }, LinearLayout.LayoutParams(px(26), px(26)).apply { marginStart = px(9) })
+        }, FrameLayout.LayoutParams(-2, px(40), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = px(24) })
         box.addView(top, LinearLayout.LayoutParams(-1, px(58)))
-        rack = PenRack(this, set, if (high) kit.highAt else kit.penAt) { if (high) kit.highAt = it else kit.penAt = it; applyTools(); starred(); fill() }
-        box.addView(rack, LinearLayout.LayoutParams(-1, px(97)))
-        fill(); starred(); box.addView(below)
-        panel = Panel.at(frame, anchor, box, 300)
-    }
-
-    /** Pens you starred. Tap to write with one, hold to remove it. */
-    private fun savedPens(anchor: View) {
-        lateinit var panel: Panel
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(16), 0, px(16)) }
-        box.addView(FrameLayout(this).apply { addView(label("Favourite pens", 17f, bold = true), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL)); addView(closeButton { panel }, FrameLayout.LayoutParams(px(26), px(26), Gravity.CENTER_VERTICAL or Gravity.END)) },
-            LinearLayout.LayoutParams(-1, px(38)).apply { marginStart = px(24); marginEnd = px(24); bottomMargin = px(6) })
-        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun fill() {
-            rows.removeAllViews()
-            if (kit.favourites.isEmpty()) rows.addView(label("Tap the star to keep a pen here", 14f, Ui.SOFT).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, px(70)))
-            for (group in kit.favourites.chunked(5)) rows.addView(PenRack(this, List(5) { group.getOrNull(it) }.filterNotNull().let { g -> if (g.size == 5) g else g + List(5 - g.size) { Pen(-1, 0, 1) } }, -1) { i -> group.getOrNull(i)?.let { f ->
-                val high = f.tip.high; val set = if (high) kit.highs else kit.pens; val at = set.indexOfFirst { it.tip == f.tip }
-                set[at].take(f); if (high) kit.highAt = at else kit.penAt = at; page.tool = if (high) Tool.HIGHLIGHTER else Tool.PEN; applyTools(); panel.close() } }
-                .apply { onHold = { i -> group.getOrNull(i)?.let { kit.favourites.remove(it); kit.save(); fill() } } }, LinearLayout.LayoutParams(-1, px(90)))
-        }
-        fill(); box.addView(rows)
+        box.addView(below); fill()
         panel = Panel.at(frame, anchor, android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(box) }, 300)
     }
+
+    /** Saves the pen in hand among the favourites, unless it is there already. */
+    private fun keepPen() { val now = inHand.text(); if (kit.favourites.none { it.text() == now }) { kit.favourites.add(Pen.of(now)); kit.save() } }
 
     private fun laserPanel(anchor: View) {
         lateinit var panel: Panel
@@ -458,6 +548,11 @@ class MainActivity : Activity() {
     private fun refresh() {
         if (!::fit.isInitialized) return
         val sheets = page.stack != null
+        val z = page.zoom
+        if (page.loaded && kotlin.math.abs(z / lastZoom - 1) > 1e-6) {
+            if (sheets) { if (kotlin.math.abs(z - 1) < .004) pill.hide() else pill.show("${Math.round(z * 100)}%", stay = true) } else pill.show(page.depth(), stay = false)
+        }
+        lastZoom = z; wheel?.invalidate()
         pagesButton.visibility = if (sheets) View.VISIBLE else View.GONE
         back.visibility = if (sheets) View.GONE else View.VISIBLE
         fit.visibility = back.visibility; tail.visibility = back.visibility
@@ -476,6 +571,7 @@ class MainActivity : Activity() {
     private class ToolIcon(c: Context, private val t: Tool) : View(c) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
         private val path = Path(); private var on = false; private var color = 0
+        var tip = PEN
         init { springy() }
         fun show(on: Boolean, color: Int) { this.on = on; this.color = color; isSelected = on; invalidate() }
         override fun onDraw(c: Canvas) {
@@ -488,7 +584,14 @@ class MainActivity : Activity() {
                 p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f; p.color = Color.WHITE; c.drawPath(path, p)
             }
             when (t) {
-                Tool.PEN -> { shape(color, -3.2f, -10f, 3.2f, -10f, 3.2f, 2.5f, -3.2f, 2.5f); shape(0, -3.2f, 2.5f, 3.2f, 2.5f, .6f, 10f, -.6f, 10f) }
+                Tool.PEN -> if (tip == FOUNTAIN || tip == CALLIGRAPHY) {
+                    val e = if (tip == FOUNTAIN) .3f else 1.5f
+                    shape(color, -2.9f, -11f, 2.9f, -11f, 2.9f, -2f, -2.9f, -2f); shape(0, -2.9f, -2f, 2.9f, -2f, 4f, 3f, e, 10.5f, -e, 10.5f, -4f, 3f)
+                    p.strokeWidth = 1.1f; c.drawLine(0f, 9.5f, 0f, 4.5f, p); c.drawCircle(0f, 3.4f, .9f, p)
+                } else if (tip == BRUSH) {
+                    shape(color, -2.7f, -11f, 2.7f, -11f, 2.7f, .5f, -2.7f, .5f)
+                    path.reset(); path.moveTo(-2.7f, .5f); path.cubicTo(-5f, 4f, -2.6f, 7f, -1f, 10.8f); path.cubicTo(3f, 9f, 5f, 4f, 2.7f, .5f); path.close(); c.drawPath(path, p)
+                } else { shape(color, -3.2f, -10f, 3.2f, -10f, 3.2f, 2.5f, -3.2f, 2.5f); shape(0, -3.2f, 2.5f, 3.2f, 2.5f, .6f, 10f, -.6f, 10f) }
                 Tool.HIGHLIGHTER -> { shape(color, -4f, -10f, 4f, -10f, 4f, 2f, -4f, 2f); shape(0, -4f, 2f, 4f, 2f, 2.4f, 6f, -2.4f, 6f); shape(0, -2.4f, 6f, 2.4f, 6f, 2.4f, 8.5f, -2.4f, 10.5f) }
                 Tool.LASER -> { shape(color, -4.2f, -3.5f, 4.2f, -3.5f, 4.2f, 9.5f, -4.2f, 9.5f); shape(0, -4.2f, -3.5f, 4.2f, -3.5f, 2.6f, -7f, -2.6f, -7f)
                     p.color = Color.WHITE; p.strokeWidth = 1.4f; c.drawLine(0f, -9.6f, 0f, -11.6f, p); c.drawLine(-2.6f, -9.2f, -3.8f, -10.8f, p); c.drawLine(2.6f, -9.2f, 3.8f, -10.8f, p) }

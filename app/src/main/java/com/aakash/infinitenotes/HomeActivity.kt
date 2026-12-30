@@ -73,6 +73,7 @@ class HomeActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         sort = Sort.entries[prefs.getInt("sort", 0)]; favFirst = prefs.getBoolean("fav", false); small = prefs.getBoolean("small", false)
+        home = if (prefs.getBoolean("homeFolders", false)) Where.Folders else Where.All; where = home
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); keepClearOfBars() }
         body = FrameLayout(this)
         root.addView(body, FrameLayout.LayoutParams(-1, -1))
@@ -118,27 +119,23 @@ class HomeActivity : Activity() {
         if (uri != null) import(uri)
     }
 
-    /** Places visited before this one, so Back retraces your steps. */
-    private val trail = ArrayDeque<Where>()
+    /** All notes or Folders, whichever was opened last. The app opens here, and Back leaves from here. */
+    private var home: Where = Where.All
 
     @Deprecated("Deprecated in Java")
     @Suppress("MissingSuperCall")
     override fun onBackPressed() = goBack()
 
-    /** One step at a time: close what is open, then undo the selection, then the previous place. */
+    /** One step at a time: close what is open, then undo the selection, then go home, then leave. */
     fun goBack() {
         val top = Panel.top(root)
         when {
             top != null -> top.close()
             selecting -> select(false)
             rail.open -> rail.toggle()
-            trail.isNotEmpty() -> {
-                val to = trail.removeLast()
-                // The folder may have been renamed or removed since.
-                val now = if (to is Where.In) counts.folders.find { it.id == to.folder.id }?.let { Where.In(it) } ?: Where.Folders else to
-                go(now, remember = false)
-            }
-            where !is Where.All -> go(Where.All, remember = false)
+            // A folder inside a folder goes up one level.
+            (where as? Where.In)?.folder?.parent != null -> { val up = (where as Where.In).folder.parent; go(counts.folders.find { it.id == up }?.let { Where.In(it) } ?: home) }
+            where !== home -> go(home)
             else -> moveTaskToBack(true)
         }
     }
@@ -157,9 +154,13 @@ class HomeActivity : Activity() {
         val tiles = max(3, (room / 92).toInt())
         layout.spanCount = perRow * tiles
         layout.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-            override fun getSpanSize(n: Int) = if (items.getOrNull(n) is FolderInfo) perRow else tiles
+            override fun getSpanSize(n: Int): Int {
+                if (items.getOrNull(n) !is FolderInfo) return tiles
+                // The last folder fills its row, so notes always start on a new one.
+                return if (items.getOrNull(n + 1) is NoteInfo) perRow * (tiles - n % tiles) else perRow
+            }
         }
-        cardW = (px(room)) / perRow
+        cardW = (px(room)) / perRow; tileW = px(room) / tiles
         grid.setPadding(px(18), headH, px(18), px(110))
         val short = headH < px(200)
         (title.layoutParams as FrameLayout.LayoutParams).topMargin = px(if (short) 24 else 92)
@@ -169,6 +170,7 @@ class HomeActivity : Activity() {
         rail.settle()
     }
     private var cardW = 0
+    private var tileW = 0
 
     /** The title drifts up and fades as you scroll; the buttons stop at the top. */
     private fun moveHead() {
@@ -181,9 +183,9 @@ class HomeActivity : Activity() {
 
     private fun samePlace(a: Where, b: Where) = if (a is Where.In && b is Where.In) a.folder.id == b.folder.id else a == b
 
-    private fun go(to: Where, remember: Boolean = true) {
+    private fun go(to: Where) {
         val same = samePlace(where, to)
-        if (remember && !same && where !is Where.Search) { trail.addLast(where); if (trail.size > 40) trail.removeFirst() }
+        if (to === Where.All || to === Where.Folders) { home = to; prefs.edit().putBoolean("homeFolders", to === Where.Folders).apply() }
         where = to; selecting = false; chosen.clear()
         if (!same) { scrolled = 0; grid.scrollToPosition(0); moveHead() }
         // A short cross-fade, moving slightly in the direction of travel.
@@ -228,7 +230,8 @@ class HomeActivity : Activity() {
             is Where.All -> "All notes"; is Where.Imported -> "Recently imported"; is Where.Trash -> "Recycle bin"
             is Where.Folders -> "Folders"; is Where.In -> w.folder.name; is Where.Search -> "Search"
         }
-        subtitle.text = if (selecting) "" else if (w is Where.Folders) n(items.size, "folder") else n(items.count { it is NoteInfo }, "note")
+        val fs = items.count { it is FolderInfo }; val ns = items.size - fs
+        subtitle.text = if (selecting) "" else if (fs > 0) n(fs, "folder") + (if (ns > 0) ", " + n(ns, "note") else "") else n(ns, "note")
         val kind = if (selecting) "select" + chosen.size + items.size else if (w is Where.Search) "search" else "plain" + ((w as? Where.In)?.folder?.let { it.id + it.name + it.color } ?: w)
         if (bar.tag != kind) { bar.tag = kind; bar.removeAllViews(); if (selecting) selectBar() else if (w is Where.Search) searchBar() else plainBar(w) }
         val on = selecting && chosen.isNotEmpty()
@@ -460,7 +463,7 @@ class HomeActivity : Activity() {
         }
 
         private fun paint(c: Canvas) {
-            val s = min(width - 12 * dp, 80 * dp); val x = (width - s) / 2; val y = 6 * dp; val u = s / 80
+            val cell = if (tileW > 0) min(tileW, width) else width; val s = min(cell - 12 * dp, 80 * dp); val x = (cell - s) / 2; val y = 6 * dp; val u = s / 80
             p.shader = null; p.style = Paint.Style.FILL
             path.reset(); r.set(x, y, x + s, y + s); path.addRoundRect(r, 9 * u, 9 * u, Path.Direction.CW)
             c.save(); c.clipPath(path)
@@ -510,7 +513,8 @@ class HomeActivity : Activity() {
             name.layoutParams = LayoutParams(-1, -2).apply { topMargin = side + px(11) }
             date.layoutParams = LayoutParams(-1, -2).apply { topMargin = side + px(33) }
             contentDescription = n.title; name.text = n.title.ifEmpty { "Untitled" }
-            date.text = SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(if (sort == Sort.CREATED) n.created else n.updated))
+            val at = if (sort == Sort.CREATED) n.created else n.updated
+            date.text = SimpleDateFormat(if (android.text.format.DateUtils.isToday(at)) "h:mm a" else "d MMM", Locale.getDefault()).format(Date(at)).lowercase().let { t -> if (t[0].isDigit() && ":" in t) t else SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(at)) }
             star.visibility = if (n.fav) VISIBLE else GONE
             check.set(n.id in chosen)
             if (selecting != (check.visibility == VISIBLE)) {

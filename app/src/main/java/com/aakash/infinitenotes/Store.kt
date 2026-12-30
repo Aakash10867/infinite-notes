@@ -96,7 +96,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             is Where.All -> "deleted=0"
             is Where.Imported -> "deleted=0 AND imported>0"
             is Where.Trash -> "deleted=1"
-            is Where.Folders -> "0"
+            // Notes that are in no folder, or whose folder is gone, live beside the folders.
+            is Where.Folders -> "deleted=0 AND IFNULL(folder,'') NOT IN (SELECT id FROM folder WHERE deleted=0)"
             is Where.In -> { args = arrayOf(where.folder.id); "deleted=0 AND folder=?" }
             is Where.Search -> { args = arrayOf(where.text); "deleted=0 AND instr(lower(title),lower(?))>0" }
         }

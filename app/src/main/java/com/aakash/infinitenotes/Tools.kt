@@ -5,10 +5,16 @@ import com.aakash.infinitenotes.core.*
 
 /** One pen or highlighter with its own colour, thickness and habits. */
 class Pen(val tip: Int, var color: Int, var size: Int, var line: Int = TAPERED, var straight: Boolean = false, var opacity: Int = 100, var fit: Boolean = false) {
-    val kind get() = kindOf(tip, if (tip.high) TAPERED else line)
+    /** Only the ballpoint and the pencil offer line types. */
+    val lined get() = tip == PEN || tip == PENCIL
+    val clear get() = tip.high || tip == PENCIL
+    val kind get() = kindOf(tip, if (lined) line else TAPERED)
     /** Thickness in dp for the number on the slider, 1 to 100. */
-    val dp get() = if (tip.high) .6f + size * .3f else .3f + size * .25f
-    val ink get() = if (tip.high) (color and 0xFFFFFF) or ((opacity * 255 / 100) shl 24) else color
+    val dp get() = when (tip) {     // measured from Samsung's lines at 10
+        HIGHLIGHTER, ROUND_HIGHLIGHTER -> .6f + size * .3f; CALLIGRAPHY -> .4f + size * .24f; BRUSH -> .6f + size * .42f
+        PEN -> .3f + size * .115f; FOUNTAIN -> .25f + size * .1f; else -> .3f + size * .11f
+    }
+    val ink get() = if (clear) (color and 0xFFFFFF) or ((opacity * 255 / 100) shl 24) else color
     fun text() = listOf(tip, color, size, line, if (straight) 1 else 0, opacity, if (fit) 1 else 0).joinToString(",")
     fun take(o: Pen) { color = o.color; size = o.size; line = o.line; straight = o.straight; opacity = o.opacity; fit = o.fit }
     companion object {
@@ -23,7 +29,7 @@ class Tools(c: Context) {
     private fun pens(key: String, or: List<Pen>) = prefs.getString(key, null)?.split(";")?.filter { it.isNotEmpty() }?.map(Pen::of) ?: or
 
     val pens = pens("pens", listOf(Pen(FOUNTAIN, 0xFF252525.toInt(), 6), Pen(CALLIGRAPHY, 0xFF252525.toInt(), 10), Pen(PEN, 0xFF252525.toInt(), 6),
-        Pen(PENCIL, 0xFF404040.toInt(), 6), Pen(BRUSH, 0xFF1547FF.toInt(), 14)))
+        Pen(PENCIL, 0xFF404040.toInt(), 10, opacity = 65), Pen(BRUSH, 0xFF1547FF.toInt(), 14)))
     val highs = pens("highs", listOf(Pen(HIGHLIGHTER, 0xFF9FFF67.toInt(), 50, opacity = 45), Pen(ROUND_HIGHLIGHTER, 0xFFF7EB00.toInt(), 40, opacity = 45)))
     var penAt = prefs.getInt("penAt", 2)
     var highAt = prefs.getInt("highAt", 0)

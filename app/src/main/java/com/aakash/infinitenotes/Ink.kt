@@ -60,34 +60,37 @@ object Ink {
             line == DASHED -> BrushFamily(tip = BrushTip(scaleX = 4f, scaleY = 1f, particleGapDistanceScale = 6.5f, behaviors = listOf(turn)), paint = paint)
             line == DOTTED -> BrushFamily(tip = BrushTip(particleGapDistanceScale = 2.1f), paint = paint)
             kind.tip == FOUNTAIN -> BrushFamily(tip = BrushTip(behaviors = listOf(
-                b(press, .05f, .95f, size, .5f, 1.5f, 40), b(speed, 60f, 500f, size, 1f, .72f, 60)) + ends(2.5f, 5f, .25f)), paint = plain)
+                b(press, .05f, .95f, size, .5f, 1.7f, 40), b(speed, 80f, 800f, size, 1.15f, .6f, 60)) + ends(2f, 3f, .5f)), paint = plain)
             // A flat nib held at 45 degrees: thick one way, thin the other.
-            kind.tip == CALLIGRAPHY -> BrushFamily(tip = BrushTip(scaleX = 1.7f, scaleY = .32f, cornerRounding = .5f, rotationDegrees = -45f, behaviors = listOf(
+            kind.tip == CALLIGRAPHY -> BrushFamily(tip = BrushTip(scaleX = 1.55f, scaleY = .4f, cornerRounding = .1f, rotationDegrees = -45f, behaviors = listOf(
                 b(press, .05f, .95f, size, .75f, 1.25f, 40))), paint = plain)
             kind.tip == PENCIL -> BrushFamily(tip = BrushTip(behaviors = listOf(
                 b(press, 0f, .8f, Target.OPACITY_MULTIPLIER, .3f, 1f, 30), b(press, .05f, .95f, size, .85f, 1.2f, 40),
                 // Laid on its side it shades instead of writing.
                 b(Source.TILT_IN_RADIANS, .85f, 1.25f, size, 1f, 5f, 60), b(Source.TILT_IN_RADIANS, .85f, 1.25f, Target.OPACITY_MULTIPLIER, 1f, .5f, 60))), paint = paint)
             kind.tip == BRUSH -> BrushFamily(tip = BrushTip(behaviors = listOf(
-                b(press, .03f, .9f, size, .2f, 2f, 50), b(speed, 40f, 400f, size, 1.1f, .75f, 80)) + ends(2f, 7f, .08f)), paint = plain)
+                b(press, .03f, .9f, size, .45f, 1.7f, 50)) + ends(2.5f, 1f, .3f)), paint = BrushPaint(textureLayers = listOf(BrushPaint.TextureLayer("bristle", 160f, 160f))))
             line == SOLID -> StockBrushes.marker()
-            else -> StockBrushes.pressurePen()
+            // Starts firm and thins as the hand speeds up.
+            else -> BrushFamily(tip = BrushTip(behaviors = listOf(b(press, .05f, .95f, size, .7f, 1.4f, 40), b(speed, 60f, 700f, size, 1.2f, .68f, 90))), paint = plain)
         }
         return if (kind.exact) f.copy(inputModel = BrushFamily.EXPERIMENTAL_NAIVE_MODEL) else f
     }
 
-    /** Paper grain for the pencil: mostly solid, with flecks of paper showing through. */
-    private val grain: Bitmap by lazy {
+    /** Paper grain: mostly solid, with flecks of paper showing through. [least] is how faint a fleck gets. */
+    private val grain by lazy { flecks(.12f, .22f, 2.6f) }
+    private val bristle by lazy { flecks(.72f, .0f, 3.6f) }
+    private fun flecks(least: Float, from: Float, rise: Float): Bitmap {
         val n = 256; val r = java.util.Random(7)
         val a = FloatArray(n * n) { r.nextFloat() }
         fun at(x: Int, y: Int) = a[(y and 255) * n + (x and 255)]
-        Bitmap.createBitmap(IntArray(n * n) { i ->
+        return Bitmap.createBitmap(IntArray(n * n) { i ->
             val x = i % n; val y = i / n
             val soft = (at(x, y) * 2 + at(x + 1, y) + at(x, y + 1) + at(x - 1, y) + at(x, y - 1)) / 6
-            Color.argb((((soft - .22f) * 2.6f).coerceIn(.12f, 1f) * 255).toInt(), 255, 255, 255)
+            Color.argb((((soft - from) * rise).coerceIn(least, 1f) * 255).toInt(), 255, 255, 255)
         }, n, n, Bitmap.Config.ARGB_8888)
     }
-    val textures = TextureBitmapStore { if (it == "grain") grain else null }
+    val textures = TextureBitmapStore { when (it) { "grain" -> grain; "bristle" -> bristle; else -> null } }
 
     /** Curves are re-cut finer as you zoom into them, so edges never look faceted. */
     fun detailFor(k: Double) = if (k <= 2.5) 0 else ceil(ln(k / 2.5) / ln(4.0)).toInt().coerceIn(1, 3)

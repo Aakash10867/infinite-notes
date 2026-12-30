@@ -10,6 +10,7 @@ import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
@@ -35,7 +36,8 @@ private fun View.glide(from: Float, to: Float, ms: Long = 260, step: (Float) -> 
 
 /** Minus, a track with a numbered thumb, plus. With [tint] it is an opacity slider in that colour. */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
-class Slider(c: Context, value: Int, private val tint: Int? = null, private val changed: (Int) -> Unit) : View(c) {
+class Slider(c: Context, value: Int, private var tint: Int? = null, private val changed: (Int) -> Unit) : View(c) {
+    fun tone(c: Int) { tint = c; track = null; invalidate() }
     var value = value
         private set
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
@@ -51,6 +53,7 @@ class Slider(c: Context, value: Int, private val tint: Int? = null, private val 
     private val again = object : Runnable { override fun run() { if (held != 0) { set(value + held); postDelayed(this, 60) } } }
 
     override fun onDraw(c: Canvas) {
+        val tint = tint
         val y = height / 2f
         p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * dp
         p.color = if (value > 1) Color.WHITE else 0xFF5A5A5D.toInt(); c.drawLine(15 * dp, y, 32 * dp, y, p)
@@ -99,15 +102,77 @@ class Slider(c: Context, value: Int, private val tint: Int? = null, private val 
 fun mix(a: Int, b: Int, t: Float) = Color.rgb((Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
     (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(), (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt())
 
+/** Drawings of the pens, shared by the pen panel, the small bar and the wheel. */
+object PenArt {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val path = Path()
+
+    /** Fills the current path with [color], lit from the upper left like a round barrel of half-width [w]. */
+    private fun solid(c: Canvas, color: Int, w: Float = 9.8f) {
+        p.style = Paint.Style.FILL; p.shader = null; p.color = color; c.drawPath(path, p)
+        p.color = Color.BLACK
+        p.shader = LinearGradient(-w, 0f, w, 0f, intArrayOf(0x4D000000, 0x26000000, 0x24FFFFFF, 0x0DFFFFFF, 0x2E000000), floatArrayOf(0f, .22f, .55f, .78f, 1f), Shader.TileMode.CLAMP)
+        c.drawPath(path, p); p.shader = null
+    }
+    private fun slab(c: Canvas, color: Int, top: Float, bottom: Float, a: Float, b: Float = a) {
+        path.reset(); path.moveTo(-a, top); path.lineTo(a, top); path.lineTo(b, bottom); path.lineTo(-b, bottom); path.close(); solid(c, color, maxOf(a, b))
+    }
+
+    /** [full]: the pen in use, coloured all the way down. Its tip is at 0,0 and it is about 20 wide. */
+    fun draw(c: Canvas, pen: Pen, full: Boolean) {
+        val col = pen.color or (255 shl 24); val grey = 0xFF858587.toInt(); val dark = 0xFF6D6D6F.toInt(); val low = 90f; val foot = if (full) col else grey
+        // Soft shadow to the left.
+        p.style = Paint.Style.FILL; p.shader = LinearGradient(-15f, 0f, -8f, 0f, 0, 0x40000000, Shader.TileMode.CLAMP); c.drawRect(-15f, 42f, -8f, low, p); p.shader = null
+        when (pen.tip) {
+            FOUNTAIN, CALLIGRAPHY -> {
+                path.reset()
+                if (pen.tip == FOUNTAIN) { path.moveTo(-.8f, 0f); path.cubicTo(-2f, 13f, -8.8f, 17f, -9f, 25f); path.cubicTo(-9f, 31f, -6.6f, 34f, -6.2f, 39f); path.lineTo(6.2f, 39f); path.cubicTo(6.6f, 34f, 9f, 31f, 9f, 25f); path.cubicTo(8.8f, 17f, 2f, 13f, .8f, 0f) }
+                else { path.moveTo(-2.7f, 0f); path.cubicTo(-3f, 8f, -6.6f, 12f, -9f, 15.5f); path.cubicTo(-9f, 23f, -6.8f, 30f, -6.4f, 39f); path.lineTo(6.4f, 39f); path.cubicTo(6.8f, 30f, 9f, 23f, 9f, 15.5f); path.cubicTo(6.6f, 12f, 3f, 8f, 2.7f, 0f) }
+                path.close(); solid(c, 0xFFA2A2A4.toInt(), 9f)
+                val hole = mix(0xFF1C1C1E.toInt(), col, .8f)
+                p.style = Paint.Style.STROKE; p.strokeWidth = .8f; p.color = 0xFF2C2C2E.toInt(); c.drawLine(0f, 0f, 0f, 17f, p)
+                p.style = Paint.Style.FILL; p.color = hole; c.drawRoundRect(-1.5f, 16f, 1.5f, 24.5f, 1.3f, 1.3f, p)
+                slab(c, 0xFF3A3A3C.toInt(), 38f, 40f, 7.6f, 8f); slab(c, mix(col, 0xFF2A2A2C.toInt(), .08f), 40f, 54f, 8.6f, 9.8f); slab(c, foot, 54f, low, 9.8f)
+            }
+            PEN -> {
+                path.reset(); path.moveTo(-1.6f, 4.5f); path.lineTo(-1.2f, 1f); path.quadTo(0f, -.8f, 1.2f, 1f); path.lineTo(1.6f, 4.5f); path.close(); solid(c, col, 2f)
+                slab(c, dark, 4.3f, 9f, 1.7f, 4f); slab(c, 0xFF97979A.toInt(), 9f, 28f, 4.3f, 8.8f); slab(c, grey, 28f, 39.5f, 9f, 9.2f); slab(c, col, 39.5f, 44f, 9.6f); slab(c, col, 44f, 54f, 10.2f); slab(c, foot, 54f, low, 10.2f)
+            }
+            PENCIL -> {
+                path.reset(); path.moveTo(-9.9f, 35.5f); path.lineTo(-1.2f, .8f); path.quadTo(0f, -.8f, 1.2f, .8f); path.lineTo(9.9f, 35.5f); path.lineTo(9.9f, 42f); path.lineTo(-9.9f, 42f); path.close(); solid(c, 0xFFE9CDA2.toInt())
+                path.reset(); path.moveTo(-3.1f, 11.8f); path.lineTo(-1.2f, .8f); path.quadTo(0f, -.8f, 1.2f, .8f); path.lineTo(3.1f, 11.8f); path.close(); solid(c, col, 3.2f)
+                path.reset(); path.moveTo(-10f, 35.5f); path.quadTo(-6.5f, 31.5f, -4f, 35f); path.quadTo(0f, 31.5f, 4f, 35f); path.quadTo(6.5f, 31.5f, 10f, 35.5f); path.lineTo(10f, 40f); path.lineTo(-10f, 40f); path.close(); solid(c, if (full) col else dark)
+                slab(c, col, 39.5f, 54f, 10f); slab(c, if (full) col else dark, 54f, low, 10f)
+                p.style = Paint.Style.STROKE; p.strokeWidth = .5f; p.color = 0x30000000; c.drawLine(-4f, 35f, -4f, low, p); c.drawLine(4f, 35f, 4f, low, p)
+            }
+            BRUSH -> {
+                path.reset(); path.moveTo(0f, 0f); path.cubicTo(3f, 7f, 7.6f, 15f, 7.7f, 26f); path.cubicTo(7.7f, 33f, 6f, 36f, 5.8f, 41f); path.lineTo(-5.8f, 41f); path.cubicTo(-6f, 36f, -7.7f, 33f, -7.7f, 26f); path.cubicTo(-7.6f, 15f, -3f, 7f, 0f, 0f); path.close()
+                solid(c, grey, 7.7f)
+                p.shader = LinearGradient(0f, 16f, 0f, 39f, col, col and 0xFFFFFF, Shader.TileMode.CLAMP); p.style = Paint.Style.FILL; c.drawPath(path, p); p.shader = null
+                slab(c, col, 40f, 54f, 7.4f, 9.6f); slab(c, foot, 54f, low, 9.6f, 10.4f)
+            }
+            HIGHLIGHTER -> {
+                path.reset(); path.moveTo(-3.9f, 5f); path.lineTo(3.9f, 0f); path.lineTo(3.9f, 9f); path.lineTo(-3.9f, 9f); path.close(); solid(c, mix(col, 0xFF777779.toInt(), .3f), 4f)
+                slab(c, dark, 8.5f, 16f, 4.9f); slab(c, grey, 16f, 34f, 5.2f, 9f); slab(c, dark, 34f, 40f, 10f, 11f); slab(c, mix(col, 0xFF777779.toInt(), .38f), 40f, 54f, 11f); slab(c, if (full) mix(col, 0xFF777779.toInt(), .38f) else grey, 54f, low, 11f)
+            }
+            else -> {
+                path.reset(); path.addRoundRect(-3.9f, 0f, 3.9f, 12f, 3.9f, 3.9f, Path.Direction.CW); solid(c, col, 4f)
+                slab(c, dark, 7.5f, 14.5f, 4.9f); slab(c, grey, 14.5f, 33f, 7.2f, 9f); slab(c, dark, 33f, 39f, 10f, 11f); slab(c, col, 39f, 53f, 11f); slab(c, foot, 53f, low, 11f)
+            }
+        }
+    }
+}
+
 /** The pens standing side by side. The one in use is taller and shows a sample of its line. */
 @SuppressLint("ViewConstructor")
-class PenRack(c: Context, private val pens: List<Pen>, var at: Int, private val pick: (Int) -> Unit) : View(c) {
+class PenRack(c: Context, private val pens: List<Pen>, var at: Int, allUp: Boolean = false, private val pick: (Int) -> Unit) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val path = Path()
     private val looks = arrayOfNulls<String>(pens.size)
     private val bodies = arrayOfNulls<Bitmap>(pens.size)
+    private val fulls = arrayOfNulls<Bitmap>(pens.size)
     private val samples = arrayOfNulls<Bitmap>(pens.size)
-    private val up = FloatArray(pens.size) { if (it == at) 1f else 0f }
+    private val up = FloatArray(pens.size) { if (allUp || it == at) 1f else 0f }
     private var downX = 0f
     /** Set to react to holding a pen. */
     var onHold: ((Int) -> Unit)? = null
@@ -137,68 +202,16 @@ class PenRack(c: Context, private val pens: List<Pen>, var at: Int, private val 
             val look = pens[i].text(); val top = height - (66 + 11 * up[i]) * dp
             if (looks[i] != look) {
                 looks[i] = look
-                bodies[i] = still(34 * dp, 82 * dp) { b -> b.translate(17 * dp, 2 * dp); b.scale(dp, dp); pen(b, pens[i]) }
+                bodies[i] = still(34 * dp, 82 * dp) { b -> b.translate(17 * dp, 2 * dp); b.scale(dp, dp); PenArt.draw(b, pens[i], false) }
+                fulls[i] = still(34 * dp, 82 * dp) { b -> b.translate(17 * dp, 2 * dp); b.scale(dp, dp); PenArt.draw(b, pens[i], true) }
                 samples[i] = still(36 * dp, 36 * dp) { b -> b.translate(0f, 20 * dp); b.scale(dp, dp); sample(b, pens[i]) }
             }
             p.shader = null; p.style = Paint.Style.FILL; p.color = Color.BLACK
             if (up[i] > .02f) { p.alpha = (255 * up[i]).toInt(); c.drawBitmap(samples[i]!!, x(i), top - 20 * dp, p); p.alpha = 255 }
             c.drawBitmap(bodies[i]!!, x(i) - 17 * dp, top - 2 * dp, p)
+            if (up[i] > .02f) { p.alpha = (255 * up[i]).toInt(); c.drawBitmap(fulls[i]!!, x(i) - 17 * dp, top - 2 * dp, p); p.alpha = 255 }
         }
         p.style = Paint.Style.FILL; p.shader = null; p.color = 0xFF4A4A4D.toInt(); c.drawRect(0f, height - dp, width.toFloat(), height.toFloat(), p)
-    }
-
-    /** Fills the current path with [color], lit from the upper left like a round barrel of half-width [w]. */
-    private fun solid(c: Canvas, color: Int, w: Float = 9.8f) {
-        p.style = Paint.Style.FILL; p.shader = null; p.color = color; c.drawPath(path, p)
-        p.color = Color.BLACK
-        p.shader = LinearGradient(-w, 0f, w, 0f, intArrayOf(0x4D000000, 0x26000000, 0x24FFFFFF, 0x0DFFFFFF, 0x2E000000), floatArrayOf(0f, .22f, .55f, .78f, 1f), Shader.TileMode.CLAMP)
-        c.drawPath(path, p); p.shader = null
-    }
-    private fun slab(c: Canvas, color: Int, top: Float, bottom: Float, a: Float, b: Float = a) {
-        path.reset(); path.moveTo(-a, top); path.lineTo(a, top); path.lineTo(b, bottom); path.lineTo(-b, bottom); path.close(); solid(c, color, maxOf(a, b))
-    }
-
-    private fun pen(c: Canvas, pen: Pen) {
-        val col = pen.color or (255 shl 24); val grey = 0xFF858587.toInt(); val dark = 0xFF6D6D6F.toInt(); val low = 90f
-        // Soft shadow to the left.
-        p.style = Paint.Style.FILL; p.shader = LinearGradient(-15f, 0f, -8f, 0f, 0, 0x40000000, Shader.TileMode.CLAMP); c.drawRect(-15f, 42f, -8f, low, p); p.shader = null
-        when (pen.tip) {
-            FOUNTAIN, CALLIGRAPHY -> {
-                path.reset()
-                if (pen.tip == FOUNTAIN) { path.moveTo(-.8f, 0f); path.cubicTo(-2f, 13f, -8.8f, 17f, -9f, 25f); path.cubicTo(-9f, 31f, -6.6f, 34f, -6.2f, 39f); path.lineTo(6.2f, 39f); path.cubicTo(6.6f, 34f, 9f, 31f, 9f, 25f); path.cubicTo(8.8f, 17f, 2f, 13f, .8f, 0f) }
-                else { path.moveTo(-2.7f, 0f); path.cubicTo(-3f, 8f, -6.6f, 12f, -9f, 15.5f); path.cubicTo(-9f, 23f, -6.8f, 30f, -6.4f, 39f); path.lineTo(6.4f, 39f); path.cubicTo(6.8f, 30f, 9f, 23f, 9f, 15.5f); path.cubicTo(6.6f, 12f, 3f, 8f, 2.7f, 0f) }
-                path.close(); solid(c, 0xFFA2A2A4.toInt(), 9f)
-                val hole = mix(0xFF1C1C1E.toInt(), col, .35f)
-                p.style = Paint.Style.STROKE; p.strokeWidth = .8f; p.color = 0xFF2C2C2E.toInt(); c.drawLine(0f, 0f, 0f, 17f, p)
-                p.style = Paint.Style.FILL; p.color = hole; c.drawRoundRect(-1.5f, 16f, 1.5f, 24.5f, 1.3f, 1.3f, p)
-                slab(c, 0xFF3A3A3C.toInt(), 38f, 40f, 7.6f, 8f); slab(c, mix(col, 0xFF2A2A2C.toInt(), .28f), 40f, 54f, 8.6f, 9.8f); slab(c, grey, 54f, low, 9.8f)
-            }
-            PEN -> {
-                path.reset(); path.moveTo(-1.6f, 4.5f); path.lineTo(-1.2f, 1f); path.quadTo(0f, -.8f, 1.2f, 1f); path.lineTo(1.6f, 4.5f); path.close(); solid(c, col, 2f)
-                slab(c, dark, 4.3f, 9f, 1.7f, 4f); slab(c, 0xFF97979A.toInt(), 9f, 28f, 4.3f, 8.8f); slab(c, grey, 28f, 39.5f, 9f, 9.2f); slab(c, col, 39.5f, 44f, 9.6f); slab(c, col, 44f, low, 10.2f)
-            }
-            PENCIL -> {
-                path.reset(); path.moveTo(-9.9f, 35.5f); path.lineTo(-1.2f, .8f); path.quadTo(0f, -.8f, 1.2f, .8f); path.lineTo(9.9f, 35.5f); path.lineTo(9.9f, 42f); path.lineTo(-9.9f, 42f); path.close(); solid(c, 0xFFE9CDA2.toInt())
-                path.reset(); path.moveTo(-3.1f, 11.8f); path.lineTo(-1.2f, .8f); path.quadTo(0f, -.8f, 1.2f, .8f); path.lineTo(3.1f, 11.8f); path.close(); solid(c, col, 3.2f)
-                path.reset(); path.moveTo(-10f, 35.5f); path.quadTo(-6.5f, 31.5f, -4f, 35f); path.quadTo(0f, 31.5f, 4f, 35f); path.quadTo(6.5f, 31.5f, 10f, 35.5f); path.lineTo(10f, 40f); path.lineTo(-10f, 40f); path.close(); solid(c, dark)
-                slab(c, col, 39.5f, 54f, 10f); slab(c, dark, 54f, low, 10f)
-                p.style = Paint.Style.STROKE; p.strokeWidth = .5f; p.color = 0x30000000; c.drawLine(-4f, 35f, -4f, low, p); c.drawLine(4f, 35f, 4f, low, p)
-            }
-            BRUSH -> {
-                path.reset(); path.moveTo(0f, 0f); path.cubicTo(3f, 7f, 7.6f, 15f, 7.7f, 26f); path.cubicTo(7.7f, 33f, 6f, 36f, 5.8f, 41f); path.lineTo(-5.8f, 41f); path.cubicTo(-6f, 36f, -7.7f, 33f, -7.7f, 26f); path.cubicTo(-7.6f, 15f, -3f, 7f, 0f, 0f); path.close()
-                solid(c, grey, 7.7f)
-                p.shader = LinearGradient(0f, 16f, 0f, 39f, col, col and 0xFFFFFF, Shader.TileMode.CLAMP); p.style = Paint.Style.FILL; c.drawPath(path, p); p.shader = null
-                slab(c, col, 40f, 54f, 7.4f, 9.6f); slab(c, grey, 54f, low, 9.6f, 10.4f)
-            }
-            HIGHLIGHTER -> {
-                path.reset(); path.moveTo(-3.9f, 5f); path.lineTo(3.9f, 0f); path.lineTo(3.9f, 9f); path.lineTo(-3.9f, 9f); path.close(); solid(c, mix(col, 0xFF777779.toInt(), .3f), 4f)
-                slab(c, dark, 8.5f, 16f, 4.9f); slab(c, grey, 16f, 34f, 5.2f, 9f); slab(c, dark, 34f, 40f, 10f, 11f); slab(c, mix(col, 0xFF777779.toInt(), .38f), 40f, low, 11f)
-            }
-            else -> {
-                path.reset(); path.addRoundRect(-3.9f, 0f, 3.9f, 12f, 3.9f, 3.9f, Path.Direction.CW); solid(c, col, 4f)
-                slab(c, dark, 7.5f, 14.5f, 4.9f); slab(c, grey, 14.5f, 33f, 7.2f, 9f); slab(c, dark, 33f, 39f, 10f, 11f); slab(c, col, 39f, 53f, 11f); slab(c, grey, 53f, low, 11f)
-            }
-        }
     }
 
     private fun sample(c: Canvas, pen: Pen) {
@@ -217,7 +230,7 @@ class PenRack(c: Context, private val pens: List<Pen>, var at: Int, private val 
 
 /** Solid, tapered, dashed, dotted. Also the three laser styles, which look the same but glow. */
 @SuppressLint("ViewConstructor")
-class Pills(c: Context, private val order: IntArray, private var on: Int, private val laser: Boolean = false, private val pick: (Int) -> Unit) : View(c) {
+class Pills(c: Context, private val order: IntArray, private var on: Int, private val laser: Boolean = false, private val rough: Boolean = false, private val pick: (Int) -> Unit) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val path = Path()
     private var at = order.indexOf(on).toFloat()
@@ -256,6 +269,9 @@ class Pills(c: Context, private val order: IntArray, private var on: Int, privat
                 DOTTED -> for (k in -3..3) c.drawPoint(m + k * 5.2f * dp, y, p)
             }
             p.style = Paint.Style.FILL
+            // Pencil lines look grainy: rub flecks of the button's own colour over them.
+            if (rough) { val rnd = java.util.Random(5); p.color = if (order[i] == on) 0xFF565659.toInt() else 0xFF363638.toInt()
+                repeat(120) { c.drawCircle(m - r - 3 * dp + rnd.nextFloat() * (2 * r + 6 * dp), y - 2.2f * dp + rnd.nextFloat() * 4.4f * dp, .45f * dp, p) } }
         }
     }
 }
@@ -266,6 +282,7 @@ class ColourPager(c: Context, private var now: Int, recent: List<Int>, private v
     private val pages = listOf(recent) + SETS.map { it.toList() }
     private var at = 1f
     private var ring: Bitmap? = null
+    private var core: Bitmap? = null
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private var downX = 0f
     private var from = 0f
@@ -298,7 +315,10 @@ class ColourPager(c: Context, private var now: Int, recent: List<Int>, private v
         val m = x(8)
         val b = ring ?: still(2 * r + 2, 2 * r + 2) { it.drawCircle(r + 1, r + 1, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = SweepGradient(r + 1, r + 1, RAINBOW, null) }) }.also { ring = it }
         p.style = Paint.Style.FILL; p.color = Color.WHITE; c.drawBitmap(b, m - r - 1, y - r - 1, p)
-        p.color = Color.WHITE; c.drawCircle(m, y, 10 * dp, p); p.color = now or (255 shl 24); c.drawCircle(m, y, 8.3f * dp, p)
+        if (pages.any { set -> set.any { (it xor now) and 0xFFFFFF == 0 } }) {
+            val w = core ?: still(2 * r, 2 * r) { it.drawCircle(r, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = RadialGradient(r, r, r, intArrayOf(Color.WHITE, 0xD0FFFFFF.toInt(), 0x00FFFFFF), floatArrayOf(0f, .25f, .95f), Shader.TileMode.CLAMP) }) }.also { core = it }
+            c.drawBitmap(w, m - r, y - r, p)
+        } else { p.color = Color.WHITE; c.drawCircle(m, y, 10 * dp, p); p.color = now or (255 shl 24); c.drawCircle(m, y, 8.3f * dp, p) }
         // Where you are: a clock for the recent colours, then a dot for each set.
         val d = 53 * dp; val s = 19 * dp; val x0 = width / 2f - s * (pages.size - 1) / 2
         for (n in pages.indices) {

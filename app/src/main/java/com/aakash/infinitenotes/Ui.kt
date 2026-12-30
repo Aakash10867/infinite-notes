@@ -152,8 +152,17 @@ class Panel private constructor(private val host: FrameLayout, content: View, pr
         val roomH = host.height - host.paddingTop - host.paddingBottom
         card.measure(MeasureSpec.makeMeasureSpec(width.coerceAtMost(roomW - px(16)), if (width > 0) MeasureSpec.EXACTLY else MeasureSpec.UNSPECIFIED),
             MeasureSpec.makeMeasureSpec(roomH - px(16), MeasureSpec.AT_MOST))
-        val w = card.measuredWidth; val h = card.measuredHeight
+        val w = card.measuredWidth; val h = card.measuredHeight; goal = h
         addView(card, LayoutParams(w, h))
+        // Contents may change while open: the card eases to the new height.
+        val inner = card.getChildAt(0)
+        val limit = roomH - homeY0(place, w, h, roomW, roomH)
+        inner.viewTreeObserver.addOnGlobalLayoutListener {
+            if (closing || (inner as? ScrollView)?.getChildAt(0) == null) return@addOnGlobalLayoutListener
+            val want = (inner as ScrollView).getChildAt(0).measuredHeight.coerceAtMost(limit.toInt())
+            if (want > 0 && want != goal) { val from = card.height.takeIf { it > 0 } ?: h; goal = want
+                ValueAnimator.ofInt(from, want).apply { duration = 240; interpolator = Ui.EASE; addUpdateListener { card.layoutParams = card.layoutParams.apply { height = it.animatedValue as Int } } }.start() }
+        }
         val at = place(w, h, roomW, roomH)
         homeX = at[0].coerceIn(8 * dp, max(8 * dp, roomW - w - 8 * dp)); homeY = at[1].coerceIn(8 * dp, max(8 * dp, roomH - h - 8 * dp))
         card.translationX = homeX; card.translationY = homeY
@@ -163,6 +172,9 @@ class Panel private constructor(private val host: FrameLayout, content: View, pr
         ValueAnimator.ofFloat(0f, 1f).apply { duration = 150; addUpdateListener { card.alpha = it.animatedValue as Float
             if (!closing) background.alpha = ((it.animatedValue as Float) * Color.alpha(scrim)).toInt() } }.start()
     }
+
+    private var goal = 0
+    private fun homeY0(place: (Int, Int, Int, Int) -> FloatArray, w: Int, h: Int, rw: Int, rh: Int) = place(w, h, rw, rh)[1].coerceIn(8 * dp, max(8 * dp, rh - h - 8 * dp)) + 8 * dp
 
     fun close(down: Boolean = false) {
         if (closing) return
@@ -321,6 +333,6 @@ class ColorDot(c: Context, val color: Int, val radius: Float, val on: Boolean, v
         if (on) { p.style = Paint.Style.FILL; p.color = Ui.RAIL_ON; c.drawCircle(x, y, minOf(16.5f, radius + 6) * dp, p) }
         p.style = Paint.Style.FILL; p.color = color; c.drawCircle(x, y, radius * dp, p)
         if (Color.luminance(color) < .02f) { p.style = Paint.Style.STROKE; p.strokeWidth = dp; p.color = 0xFF6A6A6E.toInt(); c.drawCircle(x, y, radius * dp, p) }
-        if (on) { p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * dp; p.color = ring; c.drawCircle(x, y, (radius + 3) * dp, p) }
+        if (on && ring != 0) { p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * dp; p.color = ring; c.drawCircle(x, y, (radius + 3) * dp, p) }
     }
 }

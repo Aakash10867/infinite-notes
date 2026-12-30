@@ -560,7 +560,6 @@ class PageView(context: Context, private val store: Store) :
         if (a == MotionEvent.ACTION_DOWN) {
             stopMotion()
             fingers = 0
-            if (locked) return
             // A touch right after the pen lifts is the side of the hand.
             if (guide != null || lasing || inkId != null || erasing || ev.eventTime - penUpAt < 200) return
             before = camera; moved = false; zoomed = false
@@ -575,12 +574,14 @@ class PageView(context: Context, private val store: Store) :
             MotionEvent.ACTION_POINTER_DOWN -> { measure(ev, -1); fingers = ev.pointerCount; moved = true }
             MotionEvent.ACTION_POINTER_UP -> { measure(ev, ev.actionIndex); fingers = ev.pointerCount - 1 }
             MotionEvent.ACTION_MOVE -> {
+                // Locked: two fingers move the page, three can still zoom, one does nothing.
+                if (locked && ev.pointerCount < 2) return
                 if (!moved && hypot(ev.x - downX, ev.y - downY) < slop) return
                 if (!moved) { moved = true; measure(ev, -1); return }
                 val ox = midX; val oy = midY; val os = span
                 measure(ev, -1)
                 var c = camera.pan((midX - ox).toDouble(), dragged(midY - oy))
-                if (ev.pointerCount > 1 && os > 20 * dp && span > 20 * dp) {
+                if (ev.pointerCount > (if (locked) 2 else 1) && os > 20 * dp && span > 20 * dp) {
                     var f = (span / os).toDouble()
                     if (paged) {
                         // Past the limits the page resists, then springs back when you let go.
@@ -600,7 +601,7 @@ class PageView(context: Context, private val store: Store) :
                 fingers = 0
                 if (pull > 0) { release(); return }
                 if (zoomed && paged) { settle(); return }
-                if (!moved) tap(ev.x, ev.y) else if (!zoomed) {
+                if (!moved) { if (!locked) tap(ev.x, ev.y) } else if (!zoomed) {
                     speed?.computeCurrentVelocity(1000)
                     fling(speed?.xVelocity ?: 0f, speed?.yVelocity ?: 0f)
                 }
@@ -709,6 +710,19 @@ class PageView(context: Context, private val store: Store) :
             val u = (t / secs).coerceAtMost(1.0)
             look(Camera.fly(from, target, width.toDouble(), height.toDouble(), u * u * (3 - 2 * u)))
             u < 1
+        }
+    }
+
+    /** 1 when a sheet exactly fills the width, whichever way the tablet is held. */
+    val zoom get() = if (width == 0) 1.0 else if (paged) camera.scale / fitScale else camera.scale
+
+    /** Back to 100% on sheets, around the middle of the screen; on an infinite page, everything written. */
+    fun fit() {
+        if (!paged) { flyHome(); return }
+        val from = camera; val z = zoom
+        animate { t ->
+            val u = (t / 0.3).coerceAtMost(1.0); val e = 1 - (1 - u).pow(3)
+            look(from.zoom(width / 2.0, height / 2.0, (1 / z).pow(e))); u < 1
         }
     }
 
