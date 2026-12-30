@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
+import com.aakash.infinitenotes.core.high
 import kotlin.math.abs
 import kotlin.math.hypot
 
