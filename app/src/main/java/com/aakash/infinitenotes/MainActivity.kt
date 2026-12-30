@@ -96,6 +96,7 @@ class MainActivity : Activity() {
      * the standard down/up/move/cancel. Translate them, or the button would do nothing.
      */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.action == 211) android.util.Log.d("INK", "screen down ${ev.x.toInt()},${ev.y.toInt()} over " + (0 until frame.childCount).joinToString { frame.getChildAt(it).javaClass.simpleName + if (frame.getChildAt(it).isShown) "" else "(hidden)" })
         val plain = when (ev.action) {
             211 -> MotionEvent.ACTION_DOWN
             212 -> MotionEvent.ACTION_UP
