@@ -309,7 +309,7 @@ class HomeActivity : Activity() {
         fun act(res: Int, name: String, f: (View) -> Unit) = actions.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; contentDescription = name; background = Ui.ripple(null, px(16).toFloat())
             addView(ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(Ui.TEXT) }, LinearLayout.LayoutParams(px(23), px(23)))
-            addView(label(name, 12f)); springy(); setOnClickListener(f)
+            addView(label(name, 12f).apply { gravity = Gravity.CENTER }); springy(); setOnClickListener(f)
         }, LinearLayout.LayoutParams(px(72), -1))
         val ids = chosen.toList()
         val one = items.filterIsInstance<NoteInfo>().find { it.id == ids.singleOrNull() }
@@ -545,7 +545,7 @@ class HomeActivity : Activity() {
         private val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(6), 0, px(20)) }
         private var at = 0f                 // 0 closed, 1 open
         private var run: android.animation.ValueAnimator? = null
-        private val fades = ArrayList<View>(); private val folds = ArrayList<View>()
+        private val fades = ArrayList<View>(); private val folds = ArrayList<View>(); private val stretch = ArrayList<View>()
         private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
         private var downX = 0f; private var downY = 0f; private var from = 0f; private var dragging = false
         private var speed: android.view.VelocityTracker? = null
@@ -569,12 +569,13 @@ class HomeActivity : Activity() {
             sheet.layoutParams.width = px(72 + 228 * t); sheet.requestLayout()
             sheet.translationX = if (narrow) -(1 - t) * px(90) else 0f
             for (v in fades) v.alpha = ((t - .25f) / .75f).coerceIn(0f, 1f)
+            for (v in stretch) v.invalidate()
             for (v in folds) v.visibility = if (t > .02f) VISIBLE else GONE
             sheet.elevation = (2 + 10 * t) * dp
         }
 
         fun fill() {
-            list.removeAllViews(); fades.clear(); folds.clear()
+            list.removeAllViews(); fades.clear(); folds.clear(); stretch.clear()
             list.addView(FrameLayout(context).apply {
                 addView(iconButton(R.drawable.ic_menu, "Menu", Ui.TEXT) { toggle() }, LayoutParams(px(44), px(44), Gravity.CENTER_VERTICAL).apply { marginStart = px(14) })
             }, LinearLayout.LayoutParams(-1, px(66)).apply { bottomMargin = px(8) })
@@ -584,7 +585,7 @@ class HomeActivity : Activity() {
             list.addView(object : View(context) {
                 private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF6E6E72.toInt() }
                 override fun onDraw(c: Canvas) { var x = 15 * dp; val end = sheet.width - 15 * dp; while (x < end) { c.drawCircle(x, height / 2f, .9f * dp, p); x += 4.6f * dp } }
-            }, LinearLayout.LayoutParams(-1, px(14)))
+            }.also { stretch.add(it) }, LinearLayout.LayoutParams(-1, px(14)))
             row(R.drawable.ic_folder_solid, "Folders", counts.folders.size, where is Where.Folders || where is Where.In) { go(Where.Folders) }
             fun tree(parent: String?, depth: Int) { for (f in counts.folders) if (f.parent == parent) {
                 row(R.drawable.ic_folder_line, f.name, f.count, false, f.color, 34 + depth * 18, f) { go(Where.In(f)) }.also { folds.add(it) }; tree(f.id, depth + 1) } }
@@ -601,7 +602,7 @@ class HomeActivity : Activity() {
             r.addView(object : View(context) {
                 private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.RAIL_ON }
                 override fun onDraw(c: Canvas) { if (on) c.drawRoundRect(14 * dp, 6 * dp, sheet.width - 14 * dp, height - 6 * dp, 10 * dp, 10 * dp, p) }
-            }, LayoutParams(-1, -1))
+            }.also { stretch.add(it) }, LayoutParams(-1, -1))
             r.addView(ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(tint) }, LayoutParams(px(22), px(22), Gravity.CENTER_VERTICAL).apply { marginStart = px(25 + inset) })
             val t = label(name, 16.5f, bold = on).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
             r.addView(t, LayoutParams(px(176 - inset), -2, Gravity.CENTER_VERTICAL).apply { marginStart = px(66 + inset) })

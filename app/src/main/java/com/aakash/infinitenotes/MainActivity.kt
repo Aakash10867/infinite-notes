@@ -48,6 +48,7 @@ class MainActivity : Activity() {
     private lateinit var pagesButton: View
     private lateinit var readButton: ImageView
     private lateinit var exitFull: View
+    private lateinit var tail: View
     private var pages: PagesPanel? = null
     private val tools = HashMap<Tool, ToolIcon>()
     private lateinit var colours: LinearLayout
@@ -272,7 +273,7 @@ class MainActivity : Activity() {
         undo = tool(R.drawable.ic_undo2, "Undo") { page.undo() }
         redo = tool(R.drawable.ic_redo2, "Redo") { page.redo() }
         widths = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }.also { tray.addView(it) }
-        tray.addView(divider())
+        tail = divider().also { tray.addView(it) }
         back = tool(R.drawable.ic_return, "Go back to where I was") { page.flyReturn() }
         fit = tool(R.drawable.ic_fit, "See the whole page") { page.flyHome() }
         exitFull = tool(R.drawable.ic_full_exit, "Leave full screen") { fullScreen(false) }.apply { visibility = View.GONE }
@@ -354,7 +355,7 @@ class MainActivity : Activity() {
         val sheets = page.stack != null
         pagesButton.visibility = if (sheets) View.VISIBLE else View.GONE
         back.visibility = if (sheets) View.GONE else View.VISIBLE
-        fit.visibility = back.visibility
+        fit.visibility = back.visibility; tail.visibility = back.visibility
         pages?.refresh()
         for ((v, on) in listOf(undo to page.canUndo, redo to page.canRedo, back to page.canReturn)) if (v.isEnabled != on || v.alpha == 1f != on) {
             v.isEnabled = on; v.alpha = if (on) 1f else 0.35f
