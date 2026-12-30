@@ -223,7 +223,7 @@ class MainActivity : Activity(), PenDesk {
         addView(iconButton(R.drawable.ic_enter, "Next line", INK) { page.linePad() })
     }
 
-    private fun lockIt() { page.lockPicked(); say("Locked. To unlock, hold it with the lasso") }
+    private fun lockIt() { page.lockPicked(); say("Locked. Press and hold it to unlock") }
 
     /** Trims the selected picture. */
     private fun crop() {

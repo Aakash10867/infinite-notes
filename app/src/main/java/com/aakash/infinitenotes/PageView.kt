@@ -752,7 +752,7 @@ class PageView(context: Context, private val store: Store) :
 
     // ---- locking
 
-    /** Locked things cannot be touched at all, except by resting on them with the lasso, which offers to unlock. */
+    /** Locked things ignore every touch but a long press, which offers to unlock them: a finger on a picture with any tool, or the lasso on anything. */
     private fun pinnedAt(x: Float, y: Float) = scene.items.lastOrNull { i -> !i.pictured && i.kind.pinned && scene.k(i).let { k ->
         val a = ((x - scene.ox(i)) / k).toFloat(); val b = ((y - scene.oy(i)) / k).toFloat()
         k > .02 && if (i.typed) a in i.left..i.right && b in i.top..i.bottom else Eraser.hits(i.pts, a, b, a, b, (14 * dp / k).toFloat() + i.width / 2) } } ?: pictureAt(x, y, locked = true)
@@ -773,7 +773,7 @@ class PageView(context: Context, private val store: Store) :
 
     /** A finger rested on a picture while some other tool was in hand. */
     var onHold: () -> Unit = {}
-    private val held = Runnable { if (fingers == 1 && !moved) if (tool == Tool.LASSO) pinnedAt(downX, downY)?.let { fingers = 0; offerUnlock(it) } else pictureAt(downX, downY)?.let { fingers = 0; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); onHold(); pick(listOf(it)) } }
+    private val held = Runnable { if (fingers == 1 && !moved) if (tool == Tool.LASSO) pinnedAt(downX, downY)?.let { fingers = 0; offerUnlock(it) } else pictureAt(downX, downY, locked = true)?.let { fingers = 0; onHold(); offerUnlock(it) } ?: pictureAt(downX, downY)?.let { fingers = 0; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); onHold(); pick(listOf(it)) } }
 
     private fun worldX(x: Float) = camera.x + Big.of(x / camera.scale)
     private fun worldY(y: Float) = camera.y + Big.of(y / camera.scale)
@@ -1084,7 +1084,7 @@ class PageView(context: Context, private val store: Store) :
             measure(ev, -1)
             fingers = 1
             removeCallbacks(held)
-            if (!reading && tool != Tool.LASSO && tool != Tool.TEXT && ev.eventTime - penUpAt > 1200 && pictureAt(ev.x, ev.y) != null) postDelayed(held, 450)
+            if (!reading && tool != Tool.LASSO && tool != Tool.TEXT && ev.eventTime - penUpAt > 1200 && (pictureAt(ev.x, ev.y) ?: pictureAt(ev.x, ev.y, locked = true)) != null) postDelayed(held, 450)
             else if (!reading && tool == Tool.LASSO && pinnedAt(ev.x, ev.y) != null) postDelayed(held, 450)
         }
         if (fingers == 0) return
