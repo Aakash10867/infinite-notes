@@ -35,7 +35,7 @@ class Sheet(private val c: Canvas, private val x: Float, private val y: Float, p
     fun dots(l: Float, t: Float, r: Float, b: Float, step: Float, v: Int = 0xFFB0B0B0.toInt(), size: Float = 2f) { var j = t; while (j <= b + .5f) { var i = l; while (i <= r + .5f) { dot(i, j, size, v); i += step }; j += step } }
     /** [at] is -1 for text that starts here, 0 for the middle, 1 for text that ends here. */
     fun say(t: String, a: Float, b: Float, size: Float = 17f, v: Int = TEXT, at: Int = -1, bold: Boolean = true) {
-        ink(v); p.style = Paint.Style.FILL; p.textSize = size * s; p.typeface = if (bold) Ui.medium else Typeface.DEFAULT
+        ink(v); p.style = Paint.Style.FILL; p.isSubpixelText = true; p.isLinearText = true; p.textSize = size * s; p.typeface = if (bold) Ui.medium else Typeface.DEFAULT
         p.textAlign = if (at < 0) Paint.Align.LEFT else if (at == 0) Paint.Align.CENTER else Paint.Align.RIGHT
         c.drawText(t, x + a * s, y + b * s, p); p.textAlign = Paint.Align.LEFT
     }

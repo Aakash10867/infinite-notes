@@ -99,7 +99,7 @@ class NoteStyle(private val act: Activity, private val frame: FrameLayout, priva
 
     private fun tile(name: String, v: View, act1: () -> Unit) = LinearLayout(act).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; contentDescription = name; springy(.95f)
-        addView(v, LinearLayout.LayoutParams(px(96), px(135.7f))); addView(act.label(name, 13.5f).apply { gravity = Gravity.CENTER; maxLines = 2 }, LinearLayout.LayoutParams(-1, px(40)).apply { topMargin = px(9) }); setOnClickListener { act1() }
+        addView(v, LinearLayout.LayoutParams(px(96), px(135.7f))); addView(act.label(name, 13.5f).apply { gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP; maxLines = 2 }, LinearLayout.LayoutParams(-1, px(40)).apply { topMargin = px(9) }); setOnClickListener { act1() }
     }
     private fun marks() { fun go(v: View) { if (v is Swatch) v.invalidate(); if (v is android.view.ViewGroup) for (i in 0 until v.childCount) go(v.getChildAt(i)) }; go(scroll); fresh() }
     private fun choose(s: PageView.Style) { if (same(s) && pageChanged) { done(); return }; style = s; pageChanged = true; marks() }
