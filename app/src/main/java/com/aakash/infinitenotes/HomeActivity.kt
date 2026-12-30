@@ -129,10 +129,12 @@ class HomeActivity : Activity() {
     /** One step at a time: close what is open, then undo the selection, then go home, then leave. */
     fun goBack() {
         val top = Panel.top(root)
+        if (top == null && !selecting && rail.open && where !== home) rail.toggle()
         when {
             top != null -> top.close()
             selecting -> select(false)
-            rail.open -> rail.toggle()
+            // An open rail closes by itself on the way home; on a home screen it is a step of its own.
+            rail.open && where === home -> rail.toggle()
             // A folder inside a folder goes up one level.
             (where as? Where.In)?.folder?.parent != null -> { val up = (where as Where.In).folder.parent; go(counts.folders.find { it.id == up }?.let { Where.In(it) } ?: home) }
             where !== home -> go(home)
