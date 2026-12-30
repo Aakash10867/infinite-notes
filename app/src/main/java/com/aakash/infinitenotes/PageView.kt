@@ -657,7 +657,7 @@ class PageView(context: Context, private val store: Store) :
         val s = if (paged) fitScale else camera.scale; val made = ArrayList<Item>()
         var top = usable * .08f
         pics.forEachIndexed { n, p ->
-            val f = if (column) width * .72f / p.w else if (paged) (min(600f / p.w, 640f / p.h) * s).toFloat() else min(width * .5f / p.w, usable * .55f / p.h)
+            val f = if (column) width * .72f / p.w else if (paged) min((min(600f / p.w, 640f / p.h) * s).toFloat(), usable * .62f / p.h) else min(width * .5f / p.w, usable * .55f / p.h)
             val w = p.w * f; val h = p.h * f; val shift = if (column) 0f else n * 34 * dp
             val x = worldX(width / 2f) + Big.of((shift - w / 2) / s)
             val y = if (column) worldY(top).also { top += h + 24 * dp } else worldY(usable / 2) + Big.of((shift - h / 2) / s)

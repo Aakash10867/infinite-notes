@@ -28,7 +28,7 @@ class SelectBar(c: Context) : LinearLayout(c) {
         measure(MeasureSpec.makeMeasureSpec(host.width, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(host.height, MeasureSpec.AT_MOST))
         val w = measuredWidth; val h = px(42)
         val above = box.top - px(44) - h - px(8)
-        val y = if (above > px(4)) above else if (box.bottom + px(16) + h < host.height) box.bottom + px(16) else px(8).toFloat()
+        val y = if (above > px(4)) above else if (box.bottom + px(16) + h < host.height) box.bottom + px(16) else (host.height - h - px(12)).toFloat()
         translationX = (box.centerX() - w / 2).coerceIn(px(8).toFloat(), maxOf(px(8), host.width - w - px(8)).toFloat()); translationY = y
         if (visibility != View.VISIBLE) { visibility = View.VISIBLE; alpha = 0f; scaleX = .92f; scaleY = .92f; animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160).setInterpolator(Ui.EASE).start() }
     }
