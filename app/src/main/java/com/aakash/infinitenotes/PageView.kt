@@ -257,6 +257,8 @@ class PageView(context: Context, private val store: Store) :
     private class Pending(val camera: Camera, val page: Page?, val top: Double, val kind: Int, val color: Int, val width: Float)
     private val pending = HashMap<InProgressStrokeId, Pending>()
     private var inkId: InProgressStrokeId? = null
+    /** Live ink not yet handed over to the page. */
+    val busy get() = pending.isNotEmpty()
     private var erasing = false
     private var penUpAt = 0L
     private var penTap = -1
