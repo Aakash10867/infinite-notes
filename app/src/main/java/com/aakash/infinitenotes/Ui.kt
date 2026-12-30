@@ -76,7 +76,7 @@ fun Context.label(text: String, size: Float, color: Int = Ui.TEXT, bold: Boolean
     this.text = text; textSize = size; setTextColor(color); if (bold) typeface = Ui.medium
 }
 
-fun Context.iconButton(res: Int, name: String, color: Int?, size: Int = 44, pad: Int = 11, click: (View) -> Unit) = ImageView(this).apply {
+fun Context.iconButton(res: Int, name: String, color: Int?, size: Int = 44, pad: Int = 11, click: (View) -> Unit): ImageView = ImageView(this).apply {
     setImageResource(res); if (color != null) imageTintList = ColorStateList.valueOf(color)
     contentDescription = name; tooltipText = name
     setPadding(px(pad), px(pad), px(pad), px(pad))
@@ -228,10 +228,11 @@ class Panel private constructor(private val host: FrameLayout, content: View, pr
         fun at(host: FrameLayout, anchor: View, content: View, width: Int = 0, over: Boolean = false, above: Boolean = false,
                color: Int = Ui.PANEL, closed: () -> Unit = {}): Panel {
             val a = IntArray(2); val h = IntArray(2)
+            val dp = host.dp
             anchor.getLocationInWindow(a); host.getLocationInWindow(h)
             val x = (a[0] - h[0] - host.paddingLeft).toFloat(); val y = (a[1] - h[1] - host.paddingTop).toFloat()
             return Panel(host, content, 0, closed).apply {
-                open(px(width), color) { w, hh, roomW, _ ->
+                open(host.px(width), color) { w, hh, roomW, _ ->
                     val right = x + anchor.width / 2 > roomW / 2f
                     val left = if (right) x + anchor.width - w else x
                     val top = if (above) y - hh - 10 * dp else if (over) y else y + anchor.height + 10 * dp
@@ -242,12 +243,13 @@ class Panel private constructor(private val host: FrameLayout, content: View, pr
 
         /** Opens in the middle over a dimmed screen. */
         fun middle(host: FrameLayout, content: View, width: Int, high: Boolean = false) = Panel(host, content, 0x99000000.toInt()) {}.apply {
-            open(px(width), Ui.MENU) { w, h, rw, rh -> floatArrayOf((rw - w) / 2f, (rh - h) * (if (high) .22f else .5f), rw / 2f, rh * .5f) }
+            open(host.px(width), Ui.MENU) { w, h, rw, rh -> floatArrayOf((rw - w) / 2f, (rh - h) * (if (high) .22f else .5f), rw / 2f, rh * .5f) }
         }
 
         /** A list of choices. The panel closes before the choice runs. */
         fun menu(host: FrameLayout, anchor: View, rows: List<Choice>, above: Boolean = false, closed: () -> Unit = {}): Panel {
             val c = host.context
+            fun px(v: Number) = host.px(v)
             val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(px(8), px(10), px(8), px(10)); minimumWidth = px(170) }
             lateinit var panel: Panel
             for (r in rows) box.addView(LinearLayout(c).apply {
@@ -267,6 +269,7 @@ class Panel private constructor(private val host: FrameLayout, content: View, pr
         /** Asks for a name, with folder colours when [color] is given. */
         fun ask(host: FrameLayout, title: String, now: String, color: Int? = null, done: (String, Int) -> Unit) {
             val c = host.context
+            fun px(v: Number) = host.px(v)
             var pick = color ?: 0
             val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(px(24), px(22), px(24), px(12)) }
             box.addView(c.label(title, 19f, bold = true))
