@@ -573,7 +573,10 @@ class MainActivity : Activity(), PenDesk {
         box.addView(ColourPager(this, kit.styleColor, kit.recent.toList(), { colour(it) }, start = if (kit.recent.isEmpty()) 1 else 0, drop = { panel.close(); ColourPicker.pick(this, frame) { colour(it); page.keepStyle() } }) {
             panel.close(); pickColour(colours, kit.styleColor) { colour(it); page.keepStyle() }
         }, LinearLayout.LayoutParams(-1, px(62)).apply { topMargin = px(6) })
-        panel = Panel.at(frame, anchor, box, 300) { page.keepStyle() }
+        val at = IntArray(2); page.getLocationInWindow(at)
+        // What is being restyled stays in view.
+        val keep = if (chosen && page.picked.isNotEmpty()) page.bounds().apply { offset(at[0].toFloat(), at[1].toFloat()) } else null
+        panel = Panel.at(frame, anchor, box, 300, clear = keep) { page.keepStyle() }
     }
     private var styled: Int? = null
     private var sized: Int? = null

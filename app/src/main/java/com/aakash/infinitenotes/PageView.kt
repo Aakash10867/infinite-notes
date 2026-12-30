@@ -542,6 +542,7 @@ class PageView(context: Context, private val store: Store) :
 
     /** Clears the ink on this page, or on the whole infinite page. Undo brings it back. */
     fun eraseAll() {
+        finishText(); unpick()
         val on = stack?.let { it.pages[current].id }
         val gone = scene.items.filter { it.page == on && !it.typed && (!eraseHighlighterOnly || it.kind.high) }
         if (gone.isEmpty()) return

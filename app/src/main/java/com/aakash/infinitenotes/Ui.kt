@@ -248,14 +248,22 @@ class Panel private constructor(private val host: FrameLayout, content: View, pr
 
         /** Opens next to [anchor]: over it for menus, or just below it for tool panels. */
         fun at(host: FrameLayout, anchor: View, content: View, width: Int = 0, over: Boolean = false, above: Boolean = false,
-               color: Int = Ui.PANEL, dim: Boolean = false, closed: () -> Unit = {}): Panel {
+               color: Int = Ui.PANEL, dim: Boolean = false, clear: android.graphics.RectF? = null, closed: () -> Unit = {}): Panel {
             val a = IntArray(2); val h = IntArray(2)
             val dp = host.dp
             anchor.getLocationInWindow(a); host.getLocationInWindow(h)
             val x = (a[0] - h[0] - host.paddingLeft).toFloat(); val y = (a[1] - h[1] - host.paddingTop).toFloat()
             return Panel(host, content, if (dim) 0x99000000.toInt() else 0, closed).apply {
                 if (!over && !above && !dim) through = y + anchor.height
-                open(host.px(width), color) { w, hh, roomW, _ ->
+                open(host.px(width), color) { w, hh, roomW, roomH ->
+                    // Beside or below something that must stay in view, given in window pixels.
+                    if (clear != null) {
+                        val l = clear.left - h[0] - host.paddingLeft; val r = clear.right - h[0] - host.paddingLeft; val t = clear.top - h[1] - host.paddingTop; val b = clear.bottom - h[1] - host.paddingTop
+                        val gap = 16 * dp; val beside = t.coerceIn(y, maxOf(y, roomH - hh - gap))
+                        if (r + gap + w < roomW) return@open floatArrayOf(r + gap, beside, r, beside)
+                        if (l - gap - w > 0) return@open floatArrayOf(l - gap - w, beside, l, beside)
+                        if (b + gap + hh < roomH) return@open floatArrayOf((l + r - w) / 2, b + gap, (l + r) / 2, b)
+                    }
                     val right = x + anchor.width / 2 > roomW / 2f
                     val left = if (right) x + anchor.width - w else x
                     val top = if (above) y - hh - 10 * dp else if (over) y else y + anchor.height + 10 * dp
