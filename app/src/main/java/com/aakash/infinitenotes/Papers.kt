@@ -1,0 +1,92 @@
+package com.aakash.infinitenotes
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import com.aakash.infinitenotes.core.*
+
+/** The printed paper under the ink, and quick small drawings of strokes for thumbnails. */
+object Papers {
+    const val BLANK = 0; const val GRID = 3; const val DOTS = 5
+    const val COUNT = 12
+    val names = listOf("Blank", "Lined", "Narrow lines", "Grid", "Small grid", "Dots", "Cornell", "To-do",
+        "Two columns", "Graph paper", "Music", "Day planner")
+    val tints = intArrayOf(-1, 0xFFFFF8E7.toInt(), 0xFFF1F8EE.toInt(), 0xFFEEF5FD.toInt(), 0xFFFCF0F3.toInt(), 0xFFF1F1F1.toInt())
+
+    private const val LINE = 0xFFC9D3E2.toInt()
+    private const val FAINT = 0xFFE3E8F0.toInt()
+    private const val RED = 0xFFF0B4B0.toInt()
+
+    /** Fills the page's rectangle, whose corner is at ([x], [y]) and where one page unit is [s] pixels. */
+    fun draw(c: Canvas, p: Page, x: Float, y: Float, s: Float, paint: Paint) {
+        val w = PAGE_W.toFloat(); val h = p.h.toFloat()
+        paint.style = Paint.Style.FILL; paint.color = p.tint
+        c.drawRect(x, y, x + w * s, y + h * s, paint)
+        if (p.paper == BLANK) return
+        paint.strokeWidth = maxOf(1f, 1.1f * s)
+        fun hl(at: Float, a: Float = 0f, b: Float = w, col: Int = LINE) { paint.color = col; c.drawLine(x + a * s, y + at * s, x + b * s, y + at * s, paint) }
+        fun vl(at: Float, a: Float = 0f, b: Float = h, col: Int = LINE) { paint.color = col; c.drawLine(x + at * s, y + a * s, x + at * s, y + b * s, paint) }
+        fun lines(from: Float, step: Float, a: Float = 0f, b: Float = w, to: Float = h - 30) { var q = from; while (q < to) { hl(q, a, b); q += step } }
+        fun grid(step: Float, col: Int) {
+            var q = step; while (q < w) { vl(q, col = col); q += step }
+            q = step; while (q < h) { hl(q, col = col); q += step }
+        }
+        when (p.paper) {
+            1 -> { lines(120f, 40f); vl(110f, col = RED) }
+            2 -> { lines(100f, 28f); vl(110f, col = RED) }
+            3 -> grid(40f, LINE)
+            4 -> grid(25f, FAINT)
+            5 -> {
+                paint.color = 0xFFB4BECC.toInt()
+                var b = 40f
+                while (b < h) { var a = 40f; while (a < w) { c.drawCircle(x + a * s, y + b * s, maxOf(.6f, 1.8f * s), paint); a += 40f }; b += 40f }
+            }
+            6 -> { hl(130f); vl(280f, 130f, h - 260); hl(h - 260); lines(170f, 40f, 280f, w, h - 265) }
+            7 -> {
+                var q = 110f
+                while (q < h - 40) {
+                    hl(q + 14, 130f, w - 60)
+                    paint.style = Paint.Style.STROKE; paint.color = 0xFF9FB0C8.toInt()
+                    c.drawRoundRect(x + 70 * s, y + (q - 18) * s, x + 98 * s, y + (q + 10) * s, 5 * s, 5 * s, paint)
+                    paint.style = Paint.Style.FILL
+                    q += 58
+                }
+            }
+            8 -> { hl(110f); vl(w / 2, 110f); lines(150f, 40f) }
+            9 -> { grid(20f, FAINT); grid(100f, LINE) }
+            10 -> { var q = 110f; while (q < h - 90) { for (n in 0..4) hl(q + n * 13, 50f, w - 50, 0xFF9AA5B5.toInt()); q += 125 } }
+            11 -> {
+                hl(110f); vl(150f, 110f)
+                val step = (h - 150) / 16
+                paint.textSize = 24 * s
+                for (n in 0..15) {
+                    if (n > 0) hl(110 + n * step)
+                    paint.color = 0xFF9AA5B5.toInt()
+                    c.drawText("${(n + 6) % 12 + 1}", x + 70 * s, y + (110 + n * step + 34) * s, paint)
+                }
+            }
+        }
+    }
+
+    /** A plain version of a stroke. Unlike the real ink it can be drawn on any thread. */
+    fun sketch(c: Canvas, i: Item, ox: Float, oy: Float, k: Float, paint: Paint) {
+        paint.style = Paint.Style.STROKE; paint.strokeJoin = Paint.Join.ROUND
+        paint.strokeCap = if (i.kind == HIGHLIGHTER) Paint.Cap.BUTT else Paint.Cap.ROUND
+        paint.color = i.color
+        paint.strokeWidth = maxOf(i.width * k, .9f)
+        val path = Path()
+        for (n in 0 until i.pts.size) {
+            val px = ox + i.pts.x[n] * k; val py = oy + i.pts.y[n] * k
+            if (n == 0) { path.moveTo(px, py); if (i.pts.size == 1) path.lineTo(px + .1f, py) } else path.lineTo(px, py)
+        }
+        c.drawPath(path, paint)
+    }
+
+    /** Ink of one page, drawn small. */
+    fun inkOf(c: Canvas, items: List<Item>, x: Float, y: Float, s: Float, paint: Paint) {
+        for (kind in intArrayOf(HIGHLIGHTER, PEN)) for (i in items) if (i.kind == kind)
+            sketch(c, i, x + ((i.x - Big.ZERO) * s).toFloat(), y + ((i.y - Big.ZERO) * s).toFloat(), (s / i.scale).toFloat(), paint)
+        paint.style = Paint.Style.FILL
+    }
+}

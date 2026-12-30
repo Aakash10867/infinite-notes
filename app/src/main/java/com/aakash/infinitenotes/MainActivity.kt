@@ -12,7 +12,6 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.HorizontalScrollView
@@ -22,9 +21,10 @@ import android.widget.PopupWindow
 import android.widget.TextView
 import kotlin.math.min
 
-private const val BLUE = 0xFF3E7BFA.toInt()
-private const val INK = 0xFF252525.toInt()
+const val BLUE = 0xFF3E7BFA.toInt()
+const val INK = 0xFF252525.toInt()
 
+/** One open note: the toolbar and the page. */
 class MainActivity : Activity() {
     lateinit var page: PageView
         private set
@@ -35,6 +35,10 @@ class MainActivity : Activity() {
     private lateinit var undo: View
     private lateinit var redo: View
     private lateinit var back: View
+    private lateinit var fit: View
+    private lateinit var sort: View
+    private lateinit var frame: FrameLayout
+    private var sorter: Sorter? = null
     private val tools = HashMap<Tool, View>()
     private val prefs by lazy { getSharedPreferences("tools", Context.MODE_PRIVATE) }
 
@@ -56,27 +60,23 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        store = Store(applicationContext)
-        page = PageView(this, store, "first-page")
+        store = Store.get(this)
+        page = PageView(this, store, intent.getStringExtra("note") ?: return finish())
         restore()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.WHITE)
-            setOnApplyWindowInsetsListener { v, i ->
-                val b = if (android.os.Build.VERSION.SDK_INT >= 30)
-                    i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).let { intArrayOf(it.left, it.top, it.right, it.bottom) }
-                else @Suppress("DEPRECATION") intArrayOf(i.systemWindowInsetLeft, i.systemWindowInsetTop, i.systemWindowInsetRight, i.systemWindowInsetBottom)
-                v.setPadding(b[0], b[1], b[2], b[3])
-                i
-            }
+            keepClearOfBars()
         }
         bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(6), 0, px(6), 0) }
         buildBar()
         root.addView(bar, LinearLayout.LayoutParams(-1, px(52)))
         root.addView(View(this).apply { setBackgroundColor(0xFFE6E6E6.toInt()) }, LinearLayout.LayoutParams(-1, px(1)))
         root.addView(page, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        frame = FrameLayout(this).apply { addView(root) }
+        setContentView(frame)
         page.onChange = ::refresh
+        page.onPicture = { sorter?.redraw() }
         refresh()
     }
 
@@ -97,13 +97,60 @@ class MainActivity : Activity() {
         return super.dispatchTouchEvent(copy).also { copy.recycle() }
     }
 
-    override fun onPause() { super.onPause(); page.save() }
+    override fun onPause() { super.onPause(); if (::page.isInitialized) page.save() }
+
+    override fun onDestroy() { super.onDestroy(); if (::page.isInitialized) page.pdfs.close() }
+
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() { if (sorter != null) closeSorter() else super.onBackPressed() }
+
+    private fun closeSorter() { frame.removeView(sorter); sorter = null }
+
+    private fun openSorter() {
+        sorter = Sorter(this, page) { go -> closeSorter(); if (go >= 0) page.goTo(go) }.also {
+            it.keepClearOfBars(); frame.addView(it); it.requestApplyInsets()
+        }
+    }
+
+    /** Paper choices as pictures. A tap changes this page; holding changes every page. */
+    private fun showPapers(anchor: View) {
+        val sheets = page.stack
+        val now = sheets?.pages?.get(page.current)
+        var tint = now?.tint ?: page.tint
+        val paper = now?.paper ?: page.paper
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(14), px(12), px(14), px(14)) }
+        val popup = card(box)
+        val grid = GridLayout(this).apply { columnCount = if (sheets == null) 3 else 6 }
+        val colours = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        fun fill() {
+            grid.removeAllViews(); colours.removeAllViews()
+            for (n in if (sheets == null) listOf(Papers.DOTS, Papers.GRID, Papers.BLANK) else (0 until Papers.COUNT).toList())
+                grid.addView(PaperSwatch(this, n, tint, n == paper).apply {
+                    contentDescription = Papers.names[n]; tooltipText = null
+                    setOnClickListener { page.setPaper(n, tint, false); popup.dismiss() }
+                    setOnLongClickListener { page.setPaper(n, tint, true); popup.dismiss(); true }
+                }, GridLayout.LayoutParams().apply { width = px(72); height = px(98) })
+            for (c in Papers.tints) colours.addView(Swatch(this, c, 13f, c == tint).apply {
+                setOnClickListener { tint = c; fill() }
+            }, LinearLayout.LayoutParams(px(44), px(44)))
+        }
+        fill()
+        box.addView(grid); box.addView(colours)
+        popup.showAsDropDown(anchor, -px(120), px(4))
+    }
+
+    private fun card(v: View) = PopupWindow(v, -2, -2, true).apply {
+        setBackgroundDrawable(GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = 20 * dp })
+        elevation = 10 * dp
+    }
 
     // ---------------------------------------------------------------- toolbar
 
     private fun buildBar() {
         undo = icon(R.drawable.ic_undo, "Undo") { page.undo() }
         redo = icon(R.drawable.ic_redo, "Redo") { page.redo() }
+        bar.addView(icon(R.drawable.ic_back, "All notes") { finish() })
         bar.addView(undo); bar.addView(redo); bar.addView(divider())
         for ((t, r, n) in listOf(Triple(Tool.PEN, R.drawable.ic_pen, "Pen"),
             Triple(Tool.HIGHLIGHTER, R.drawable.ic_highlighter, "Highlighter"), Triple(Tool.ERASER, R.drawable.ic_eraser, "Eraser")))
@@ -117,8 +164,10 @@ class MainActivity : Activity() {
             textSize = 13f; setTextColor(0xFF6B6B6B.toInt()); setPadding(px(8), 0, px(8), 0); contentDescription = "Zoom"
         }
         bar.addView(depth)
+        bar.addView(icon(R.drawable.ic_paper, "Paper") { showPapers(it) })
+        sort = icon(R.drawable.ic_pages, "Pages") { openSorter() }.also { bar.addView(it) }
         back = icon(R.drawable.ic_return, "Go back to where I was") { page.flyReturn() }.also { bar.addView(it) }
-        bar.addView(icon(R.drawable.ic_fit, "See the whole page") { page.flyHome() })
+        fit = icon(R.drawable.ic_fit, "See the whole page") { page.flyHome() }.also { bar.addView(it) }
         applyTools()
     }
 
@@ -176,10 +225,7 @@ class MainActivity : Activity() {
     private fun showPalette(anchor: View, colors: IntArray, slot: Int) {
         val light = colors === highColors
         val grid = GridLayout(this).apply { columnCount = 9; setPadding(px(10), px(10), px(10), px(10)) }
-        val popup = PopupWindow(grid, -2, -2, true).apply {
-            setBackgroundDrawable(GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = 20 * dp })
-            elevation = 10 * dp
-        }
+        val popup = card(grid)
         val hues = floatArrayOf(0f, 25f, 45f, 75f, 140f, 185f, 215f, 265f, 325f)
         val rows = if (light) listOf(.3f to 1f, .5f to 1f, .75f to 1f)
             else listOf(.35f to 1f, .6f to .97f, .85f to .88f, .9f to .65f, .9f to .4f)
@@ -194,6 +240,11 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         depth.text = page.depth()
+        val sheets = page.stack != null
+        sort.visibility = if (sheets) View.VISIBLE else View.GONE
+        back.visibility = if (sheets) View.GONE else View.VISIBLE
+        fit.visibility = back.visibility
+        sorter?.refresh()
         for ((v, on) in listOf(undo to page.canUndo, redo to page.canRedo, back to page.canReturn)) {
             v.isEnabled = on; v.alpha = if (on) 1f else 0.28f
         }
@@ -233,6 +284,22 @@ class MainActivity : Activity() {
         }
     }
 
+    private class PaperSwatch(c: Context, val paper: Int, val tint: Int, val on: Boolean) : View(c) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            val m = 6 * d; val s = ((width - 2 * m) / com.aakash.infinitenotes.core.PAGE_W).toFloat()
+            canvas.save()
+            canvas.clipRect(m, m, width - m, height - m)
+            // Drawn larger than life, so the pattern is easy to tell apart.
+            Papers.draw(canvas, com.aakash.infinitenotes.core.Page("", (height - 2 * m) / s.toDouble() / 2, paper, tint), m, m, s * 2, p)
+            canvas.restore()
+            p.style = Paint.Style.STROKE; p.color = if (on) BLUE else 0xFFD5D9DF.toInt(); p.strokeWidth = (if (on) 2.5f else 1f) * d
+            canvas.drawRoundRect(m, m, width - m, height - m, 4 * d, 4 * d, p)
+            p.style = Paint.Style.FILL
+        }
+    }
+
     // ---------------------------------------------------------------- remembering the tools
 
     private fun keep() = prefs.edit().putString("pc", penColors.joinToString(",")).putString("hc", highColors.joinToString(","))
@@ -246,4 +313,13 @@ class MainActivity : Activity() {
         penSize = prefs.getInt("pw", 1); highSize = prefs.getInt("hw", 1); eraserSize = prefs.getInt("ew", 1)
         page.eraseWhole = prefs.getBoolean("whole", false)
     }
+}
+
+/** Pads a view so nothing sits under the status bar, camera or navigation bar. */
+fun View.keepClearOfBars() = setOnApplyWindowInsetsListener { v, i ->
+    if (android.os.Build.VERSION.SDK_INT >= 30) {
+        val b = i.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+        v.setPadding(b.left, b.top, b.right, b.bottom)
+    } else @Suppress("DEPRECATION") v.setPadding(i.systemWindowInsetLeft, i.systemWindowInsetTop, i.systemWindowInsetRight, i.systemWindowInsetBottom)
+    i
 }

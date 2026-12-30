@@ -93,4 +93,28 @@ class CoreTest {
         i.forEach(s::add); s.remove(i[1]); s.add(i[1])
         assertEquals(listOf(0.0, 1.0, 2.0, 3.0), s.items.map { it.z })
     }
+
+    /** Adding a page in the middle carries the ink below it along, and nothing else moves. */
+    @Test fun insertingAPageShiftsLaterInk() {
+        val pages = (0..4).map { Page("p$it") }
+        val a = Stack(pages, 40.0)
+        val s = Scene().apply { setPages(a.map()) }
+        val on = { p: String, z: Double -> Item("i$z", Big.of(100.0), Big.of(200.0), 1.0, z, PEN, 0, 4f, line(0f, 0f, 5f, 5f), p) }
+        val early = on("p1", 0.0); val late = on("p3", 1.0)
+        s.add(early); s.add(late); s.look(Camera.HOME)
+        val e = s.oy(early); val l = s.oy(late)
+        val b = Stack(pages.toMutableList().apply { add(2, Page("new")) }, 40.0)
+        s.setPages(b.map())
+        assertEquals(e, s.oy(early), 1e-9)
+        assertEquals(l + A4_H + 40, s.oy(late), 1e-9)
+        assertEquals(2, b.at(b.tops[2] + 10)); assertEquals(1, b.at(b.tops[2] - 10)); assertEquals(5, b.at(1e9)); assertEquals(0, b.at(-5.0))
+    }
+
+    @Test fun cameraStaysOnThePaper() {
+        val st = Stack(listOf(Page("a"), Page("b")), 40.0)
+        val c = st.bound(Camera(Big.of(-900.0), Big.of(99999.0), 2.0), 2000.0, 1200.0)
+        assertEquals(0.0, c.x - Big.ZERO, 0.0)
+        assertEquals(st.height - 600, c.y - Big.ZERO, 1e-9)
+        assertEquals(-500.0, st.bound(Camera(Big.ZERO, Big.ZERO, 1.0), 2000.0, 1200.0).x - Big.ZERO, 1e-9)
+    }
 }

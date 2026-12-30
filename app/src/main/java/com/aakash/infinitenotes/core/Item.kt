@@ -19,6 +19,7 @@ class Item(
     val z: Double,               // drawing order
     val kind: Int, val color: Int, val width: Float,
     val pts: Points,
+    val page: String? = null,    // on a paged note, positions count from this page's corner
 ) {
     val left = (pts.x.minOrNull() ?: 0f) - width
     val top = (pts.y.minOrNull() ?: 0f) - width

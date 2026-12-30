@@ -17,6 +17,11 @@ class Scene {
     private var camY = 0.0
     private var scale = 1.0
 
+    private var tops: Map<String, Double> = emptyMap()
+
+    /** Where each page starts. Moving a page moves its ink, without touching the ink itself. */
+    fun setPages(at: Map<String, Double>) { tops = at; for (i in items) place(i) }
+
     fun add(i: Item) {
         place(i)
         var at = items.size
@@ -26,7 +31,7 @@ class Scene {
 
     fun remove(i: Item) { items.remove(i) }
 
-    private fun place(i: Item) { i.rx = i.x - refX; i.ry = i.y - refY }
+    private fun place(i: Item) { i.rx = i.x - refX; i.ry = i.y - refY + (tops[i.page] ?: 0.0) }
 
     fun look(c: Camera) {
         scale = c.scale
