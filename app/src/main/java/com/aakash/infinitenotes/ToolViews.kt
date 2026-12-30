@@ -278,9 +278,10 @@ class Pills(c: Context, private val order: IntArray, private var on: Int, privat
 
 /** Colours to swipe through: recent ones, then three sets. The last circle is the colour in use and opens the full picker. */
 @SuppressLint("ViewConstructor")
-class ColourPager(c: Context, private var now: Int, recent: List<Int>, private val pick: (Int) -> Unit, private val more: () -> Unit) : View(c) {
-    private val pages = listOf(recent) + SETS.map { it.toList() }
-    private var at = 1f
+class ColourPager(c: Context, private var now: Int, recent: List<Int>, private val pick: (Int) -> Unit, start: Int = 1, private val drop: (() -> Unit)? = null, private val more: () -> Unit) : View(c) {
+    private val pages = listOf(recent.take(7)) + SETS.map { it.toList() }
+    private var at = start.toFloat()
+    private val dropper = c.getDrawable(R.drawable.ic_dropper)!!.mutate().apply { setTint(Color.WHITE) }
     private var ring: Bitmap? = null
     private var core: Bitmap? = null
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -309,7 +310,9 @@ class ColourPager(c: Context, private var now: Int, recent: List<Int>, private v
                     c.drawLine(x(i) + o - 4.6f * dp, y + .3f * dp, x(i) + o - 1.4f * dp, y + 3.6f * dp, p); c.drawLine(x(i) + o - 1.4f * dp, y + 3.6f * dp, x(i) + o + 5 * dp, y - 3.4f * dp, p)
                 }
             }
-            if (set.isEmpty()) { p.style = Paint.Style.FILL; p.color = 0xFF454548.toInt(); for (i in 0..7) c.drawCircle(x(i) + o, y, 3 * dp, p) }
+            if (set.isEmpty()) { p.style = Paint.Style.FILL; p.color = 0xFF454548.toInt(); for (i in 0..6) c.drawCircle(x(i) + o, y, 3 * dp, p) }
+            if (n == 0) { p.style = Paint.Style.STROKE; p.strokeWidth = dp * .8f; p.color = 0xFF5A5A5E.toInt(); c.drawCircle(x(7) + o, y, r, p)
+                dropper.setBounds((x(7) + o - 8 * dp).toInt(), (y - 8 * dp).toInt(), (x(7) + o + 8 * dp).toInt(), (y + 8 * dp).toInt()); dropper.draw(c) }
         }
         c.restore()
         val m = x(8)
@@ -319,6 +322,11 @@ class ColourPager(c: Context, private var now: Int, recent: List<Int>, private v
             val w = core ?: still(2 * r, 2 * r) { it.drawCircle(r, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = RadialGradient(r, r, r, intArrayOf(Color.WHITE, 0xD0FFFFFF.toInt(), 0x00FFFFFF), floatArrayOf(0f, .25f, .95f), Shader.TileMode.CLAMP) }) }.also { core = it }
             c.drawBitmap(w, m - r, y - r, p)
         } else { p.color = Color.WHITE; c.drawCircle(m, y, 10 * dp, p); p.color = now or (255 shl 24); c.drawCircle(m, y, 8.3f * dp, p) }
+        // Beside the recent colours, the last circle is a small grid instead.
+        if (at < 1) { val f = ((1 - at) * 255).toInt().coerceIn(0, 255)
+            p.style = Paint.Style.FILL; p.color = Ui.PANEL; p.alpha = f; c.drawCircle(m, y, r + dp, p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = dp * .8f; p.color = 0xFF5A5A5E.toInt(); p.alpha = f; c.drawCircle(m, y, r, p); p.style = Paint.Style.FILL
+            for (i in 0..5) { p.color = intArrayOf(0xFFFE3636.toInt(), 0xFFFF913C.toInt(), 0xFFF7EB00.toInt(), 0xFF2FEBD2.toInt(), 0xFF3396FE.toInt(), 0xFF9933FF.toInt())[i]; p.alpha = f; c.drawCircle(m + (i % 3 - 1) * 5.6f * dp, y + (i / 3 - .5f) * 6.4f * dp, 2.1f * dp, p) } }
         // Where you are: a clock for the recent colours, then a dot for each set.
         val d = 53 * dp; val s = 19 * dp; val x0 = width / 2f - s * (pages.size - 1) / 2
         for (n in pages.indices) {
@@ -351,16 +359,17 @@ class ColourPager(c: Context, private var now: Int, recent: List<Int>, private v
         if (ty > 36 * dp) { val s = 19 * dp; go(((tx - width / 2f) / s + (pages.size - 1) / 2f).roundToInt()); return }
         val i = ((tx - 31 * dp) / step).roundToInt().coerceIn(0, 8)
         if (i == 8) { more(); return }
+        if (i == 7 && at.roundToInt() == 0) { drop?.invoke(); return }
         val k = pages[at.roundToInt()].getOrNull(i) ?: return
         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); now = k or (255 shl 24); invalidate(); pick(now)
     }
 
     companion object {
         val RAINBOW = intArrayOf(0xFFFFB13D.toInt(), 0xFFFF4B4B.toInt(), 0xFFE040E0.toInt(), 0xFF5A48FF.toInt(), 0xFF36B8FF.toInt(), 0xFF8BE86A.toInt(), 0xFFFFE94A.toInt(), 0xFFFFB13D.toInt())
-        // The first set matches Samsung Notes; the other two are deeper and softer versions.
+        // The same three sets as Samsung Notes.
         val SETS = arrayOf(
             intArrayOf(0xFFFE3636.toInt(), 0xFFFFCB31.toInt(), 0xFFF7EB00.toInt(), 0xFF2FEBD2.toInt(), 0xFF3396FE.toInt(), 0xFF1547FF.toInt(), 0xFF9933FF.toInt(), 0xFF252525.toInt()),
-            intArrayOf(0xFFB70D0D.toInt(), 0xFFD96B16.toInt(), 0xFFB88A00.toInt(), 0xFF249150.toInt(), 0xFF1E9582.toInt(), 0xFF0058B9.toInt(), 0xFF5200A3.toInt(), 0xFF666666.toInt()),
-            intArrayOf(0xFFFFA2A2.toInt(), 0xFFFFCBA3.toInt(), 0xFFFFF873.toInt(), 0xFFB1FACD.toInt(), 0xFF98CAFF.toInt(), 0xFF99B0FF.toInt(), 0xFFD4A6FF.toInt(), 0xFFFF8EBA.toInt()))
+intArrayOf(0xFFE54D62.toInt(), 0xFFFF8E01.toInt(), 0xFF24BCEB.toInt(), 0xFF786AE5.toInt(), 0xFFFFDA29.toInt(), 0xFF8FD82F.toInt(), 0xFF01BC8F.toInt(), 0xFFEB5CD8.toInt()),
+            intArrayOf(0xFFFF0B84.toInt(), 0xFFFE2400.toInt(), 0xFF0DFB05.toInt(), 0xFF0D0EFF.toInt(), 0xFFFF00FE.toInt(), 0xFFFFFF00.toInt(), 0xFF20FFFA.toInt(), 0xFFA82AFF.toInt()))
     }
 }

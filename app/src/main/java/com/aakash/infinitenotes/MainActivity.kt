@@ -51,6 +51,7 @@ class MainActivity : Activity(), PenDesk {
     private var lastZoom = 1.0
     private var bar: PenBar? = null
     private var wheel: Wheel? = null
+    private lateinit var choices: SelectBar
     private lateinit var lock: ImageView
     private lateinit var shapes: ImageView
     private var pages: PagesPanel? = null
@@ -73,20 +74,40 @@ class MainActivity : Activity(), PenDesk {
         page = PageView(this, store)
         kit = Tools(this)
         frame = FrameLayout(this).apply { setBackgroundColor(Color.WHITE); keepClearOfBars() }
+        frame.viewTreeObserver.addOnGlobalLayoutListener { measureKeys() }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         buildHead(); buildStrip()
         root.addView(head, LinearLayout.LayoutParams(-1, px(56)))
         root.addView(strip, LinearLayout.LayoutParams(-1, px(43)))
         area = FrameLayout(this).apply { addView(page, FrameLayout.LayoutParams(-1, -1)) }
         pill = ZoomPill(this) { page.fit() }
+        choices = SelectBar(this)
+        area.addView(choices, FrameLayout.LayoutParams(-2, px(42)))
         area.addView(pill, FrameLayout.LayoutParams(px(95), px(44), Gravity.TOP or Gravity.END).apply { setMargins(0, px(10), px(12), 0) })
         root.addView(area, LinearLayout.LayoutParams(-1, 0, 1f))
         frame.addView(root)
         setContentView(frame)
         onBack(::goBack)
         page.onChange = ::refresh
+        page.onPick = { b -> if (b == null) choices.hide() else choices.show(b, listOf("Cut" to { _ -> page.copy(); page.deletePicked() }, "Copy" to { _ -> page.copy(); page.unpick() },
+            "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Change style" to { v -> stylePanel(v, true) }, "More" to ::moreChoices)
+            .filter { it.first != "Paste" || page.canPaste }) }
+        page.onBlank = { x, y -> if (page.canPaste) choices.show(android.graphics.RectF(x, y + px(40), x, y + px(40)), listOf("Paste" to { _ -> page.paste(x, y) })) else choices.hide() }
+        page.onTyping = { v ->
+            val keys = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            if (v != null) v.postDelayed({ keys.showSoftInput(v, 0) }, 60) else { page.covered = 0; keys.hideSoftInputFromWindow(page.windowToken, 0); page.requestFocus() }
+        }
+        page.isFocusableInTouchMode = true; page.defaultFocusHighlightEnabled = false
         page.onPicture = { pages?.redraw() }
         show(state?.getString("note") ?: intent.getStringExtra("note") ?: "")
+    }
+
+    /** Tells the page how much of it the keyboard hides. */
+    private fun measureKeys() {
+        if (Build.VERSION.SDK_INT < 30 || !page.typing) return
+        val i = frame.rootWindowInsets ?: return
+        val keys = i.getInsets(WindowInsets.Type.ime()).bottom - i.getInsets(WindowInsets.Type.systemBars()).bottom
+        if (keys.coerceAtLeast(0) != page.covered) page.covered = keys.coerceAtLeast(0)
     }
 
     private fun show(note: String) {
@@ -156,7 +177,7 @@ class MainActivity : Activity(), PenDesk {
     override fun openColours(anchor: View) {
         lateinit var panel: Panel
         val box = FrameLayout(this).apply { setPadding(0, px(20), 0, px(8)) }
-        box.addView(ColourPager(this, inHand.color, kit.recent.toList(), { inHand.color = it; kit.used(it); applyTools() }) { panel.close(); pickColour(colours, inHand.color) { inHand.color = it } }, FrameLayout.LayoutParams(-1, px(66)))
+        box.addView(ColourPager(this, inHand.color, kit.recent.toList(), { inHand.color = it; kit.used(it); applyTools() }, drop = { panel.close(); ColourPicker.pick(this, frame) { inHand.color = it; kit.used(it); applyTools() } }) { panel.close(); pickColour(colours, inHand.color) { inHand.color = it } }, FrameLayout.LayoutParams(-1, px(66)))
         panel = Panel.at(frame, anchor, box, 300)
     }
     override fun openSize(anchor: View) {
@@ -179,6 +200,8 @@ class MainActivity : Activity(), PenDesk {
             b.translationX = -px(60).toFloat(); b.animate().translationX(0f).setDuration(320).setInterpolator(Ui.EASE).start(); if (page.reading) b.visibility = View.GONE
         }
     }
+
+    private fun moreChoices(v: View) { Panel.menu(frame, v, listOf(Choice("Duplicate") { page.duplicatePicked() }, Choice("Move forwards") { page.raise(true) }, Choice("Move backwards") { page.raise(false) })) }
 
     private fun named(t: String) { savedTitle = t; title.text = t.ifEmpty { "Title" }; title.setTextColor(if (t.isEmpty()) 0xFF8E8E92.toInt() else INK) }
 
@@ -212,7 +235,7 @@ class MainActivity : Activity(), PenDesk {
         @Suppress("DEPRECATION") overridePendingTransition(R.anim.home_in, R.anim.note_out)
     }
 
-    override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.save() } }
+    override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.finishText(); page.save() } }
 
     override fun onDestroy() { super.onDestroy(); if (::page.isInitialized) page.pdfs.close() }
 
@@ -229,6 +252,8 @@ class MainActivity : Activity(), PenDesk {
             dropper != null -> dropper!!.cancel()
             sheet != null -> sheet!!.close()
             wheel != null -> { wheel!!.close(); wheel = null }
+            page.typing -> page.finishText()
+            page.picked.isNotEmpty() || choices.visibility == View.VISIBLE -> { page.unpick(); choices.hide() }
             pages != null -> pages!!.close()
             page.reading -> read(false)
             full -> fullScreen(false)
@@ -259,6 +284,7 @@ class MainActivity : Activity(), PenDesk {
 
     /** Hides the tools; the pen then scrolls like a finger. */
     private fun read(on: Boolean) {
+        if (on) { page.finishText(); page.unpick(); choices.hide() }
         page.reading = on
         readButton.background = if (on) Ui.ripple(Ui.oval(0xFFD6D6DA.toInt()), 22 * dp, false) else Ui.ripple(null, 22 * dp, false)
         slide(strip, !on, 43)
@@ -330,12 +356,13 @@ class MainActivity : Activity(), PenDesk {
     private fun buildStrip() {
         strip = FrameLayout(this).apply { setBackgroundColor(Ui.STRIP) }
         tray = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(8), 0, px(12), 0) }
-        for ((t, n) in listOf(Tool.PEN to "Pen", Tool.HIGHLIGHTER to "Highlighter", Tool.ERASER to "Eraser"))
+        for ((t, n) in listOf(Tool.TEXT to "Keyboard", Tool.PEN to "Pen", Tool.HIGHLIGHTER to "Highlighter", Tool.ERASER to "Eraser", Tool.LASSO to "Lasso"))
             tools[t] = ToolIcon(this, t).also { v -> v.contentDescription = n; v.setOnClickListener { take(t, v) }; tray.addView(v, LinearLayout.LayoutParams(px(43), px(43))) }
         tray.addView(divider())
         colours = LinearLayout(this).also { tray.addView(it) }
         undo = tool(R.drawable.ic_undo2, "Undo") { page.undo() }
         redo = tool(R.drawable.ic_redo2, "Redo") { page.redo() }
+        tools[Tool.STYLE] = ToolIcon(this, Tool.STYLE).also { v -> v.contentDescription = "Change style"; v.setOnClickListener { take(Tool.STYLE, v) }; tray.addView(v, LinearLayout.LayoutParams(px(43), px(43))) }
         tools[Tool.LASER] = ToolIcon(this, Tool.LASER).also { v -> v.contentDescription = "Laser pointer"; v.setOnClickListener { take(Tool.LASER, v) }; tray.addView(v, LinearLayout.LayoutParams(px(43), px(43))) }
         lock = tool(R.drawable.ic_unlock_page, "Lock canvas") { page.locked = !page.locked; applyTools(); say(if (page.locked) "Canvas locked" else "Canvas unlocked") } as ImageView
         widths = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }.also { tray.addView(it) }
@@ -355,7 +382,9 @@ class MainActivity : Activity(), PenDesk {
 
     /** First tap takes the tool, second tap opens its panel. */
     private fun take(t: Tool, v: View) {
-        if (page.tool != t) { page.tool = t; applyTools() } else when (t) {
+        choices.hide()
+        if (page.tool != t) { page.tool = t; applyTools(); if (t == Tool.STYLE) stylePanel(v, false) } else when (t) {
+            Tool.TEXT -> Unit; Tool.LASSO -> lassoPanel(v); Tool.STYLE -> stylePanel(v, false)
             Tool.ERASER -> eraserPanel(v); Tool.LASER -> laserPanel(v); else -> penPanel(v)
         }
     }
@@ -372,26 +401,37 @@ class MainActivity : Activity(), PenDesk {
         page.straight = pen.straight; page.fitText = pen.fit; page.fixShapes = kit.fixShapes
         page.eraserRadius = eraserSizes[kit.eraserSize] * dp
         page.eraseWhole = kit.eraseWhole; page.eraseHighlighterOnly = kit.eraseHighlighterOnly
+        page.lassoBox = kit.lassoBox; page.lassoPartly = kit.lassoPartly; page.styleColor = kit.styleColor; page.styleSize = kit.styleSize
+        page.textColor = kit.textColor; page.textSize = kit.textSize
         page.laser.style = kit.laserStyle; page.laser.rainbow = kit.laserRainbow; page.laser.color = kit.laserColor
-        for ((t, v) in tools) { v.tip = kit.pen.tip; v.show(t == page.tool, when (t) { Tool.PEN -> kit.pen.color; Tool.HIGHLIGHTER -> kit.high.color; Tool.LASER -> kit.laserColor; else -> Color.WHITE }) }
+        for ((t, v) in tools) { v.tip = kit.pen.tip; v.show(t == page.tool, when (t) { Tool.PEN -> kit.pen.color; Tool.HIGHLIGHTER -> kit.high.color; Tool.LASER -> kit.laserColor; Tool.STYLE -> kit.styleColor; else -> Color.WHITE }) }
         fun lit(v: ImageView, on: Boolean) { v.background = if (on) Ui.ripple(Ui.oval(0xFF505052.toInt()), px(17).toFloat()).let { android.graphics.drawable.InsetDrawable(it, px(5)) } else Ui.ripple(null, px(21).toFloat()); v.setPadding(px(11), px(11), px(11), px(11)) }
         lock.setImageResource(if (page.locked) R.drawable.ic_lock_page else R.drawable.ic_unlock_page); lit(lock, page.locked); lit(shapes, kit.fixShapes)
 
         val writing = page.tool == Tool.PEN || page.tool == Tool.HIGHLIGHTER
         colours.removeAllViews()
-        kit.slots.forEachIndexed { i, c -> colours.addView(ColorDot(this, c, 10.5f, writing && (c xor pen.color) and 0xFFFFFF == 0, 0).apply {
+        // The colour buttons serve whatever is in hand: a pen, the keyboard or Change style.
+        val now = when (page.tool) { Tool.TEXT -> kit.textColor; Tool.STYLE -> kit.styleColor; Tool.PEN, Tool.HIGHLIGHTER -> pen.color; else -> null }
+        fun same(a: Int, b: Int) = (a xor b) and 0xFFFFFF == 0
+        fun give(c: Int) = when (page.tool) { Tool.TEXT -> { kit.textColor = c; page.textColor = c; page.styleText() }; Tool.STYLE -> kit.styleColor = c; else -> inHand.color = c }
+        val lit = if (now == null) -1 else if (same(kit.slots[kit.slotAt], now)) kit.slotAt else kit.slots.indexOfFirst { same(it, now) }
+        kit.slots.forEachIndexed { i, c -> colours.addView(ColorDot(this, c, 10.5f, i == lit, 0).apply {
             contentDescription = "Colour ${i + 1}"
             setOnClickListener {
-                if (writing && (kit.slots[i] xor pen.color) and 0xFFFFFF == 0) { pickColour(colours, kit.slots[i]) { kit.slots[i] = it; pen.color = it }; return@setOnClickListener }
-                if (!writing) page.tool = Tool.PEN
-                inHand.color = kit.slots[i]; applyTools()
+                if (i == lit) { pickColour(colours, kit.slots[i]) { kit.slots[i] = it; give(it) }; return@setOnClickListener }
+                if (now == null) page.tool = Tool.PEN
+                kit.slotAt = i; give(kit.slots[i]); applyTools()
             }
         }, LinearLayout.LayoutParams(px(36), px(43))) }
 
         widths.removeAllViews()
+        if (page.tool == Tool.TEXT) for ((n, by) in listOf("Smaller text" to -4, "Larger text" to 4)) widths.addView(label("A", if (by < 0) 13f else 20f, bold = true).apply {
+            gravity = Gravity.CENTER; contentDescription = n; background = Ui.ripple(null, px(19).toFloat()); springy()
+            setOnClickListener { kit.textSize = (kit.textSize + by).coerceIn(12, 96); applyTools(); page.styleText() }
+        }, LinearLayout.LayoutParams(px(38), px(43)))
         val eraser = page.tool == Tool.ERASER
         val sizes = if (page.tool == Tool.HIGHLIGHTER) kit.highSizes else kit.penSizes
-        for (i in if (eraser) 0..3 else 0..1) widths.addView(SizeIcon(this, if (eraser) 3f + i * 2.6f else (1f + sizes[i] * if (page.tool == Tool.HIGHLIGHTER) .075f else .11f).coerceAtMost(12f), if (eraser) i == kit.eraserSize else writing && sizes[i] == pen.size, eraser).apply {
+        if (page.tool != Tool.TEXT) for (i in if (eraser) 0..3 else 0..1) widths.addView(SizeIcon(this, if (eraser) 3f + i * 2.6f else (1f + sizes[i] * if (page.tool == Tool.HIGHLIGHTER) .075f else .11f).coerceAtMost(12f), if (eraser) i == kit.eraserSize else writing && sizes[i] == pen.size, eraser).apply {
             contentDescription = if (eraser) "Size ${i + 1}" else "Thickness ${i + 1}"
             setOnClickListener {
                 if (eraser) { kit.eraserSize = i; applyTools(); return@setOnClickListener }
@@ -426,6 +466,7 @@ class MainActivity : Activity(), PenDesk {
 
     /** Pens or highlighters, with everything that can be set for the one in use. */
     private fun penPanel(anchor: View, startSaved: Boolean = false) {
+        bar?.animate()?.alpha(0f)?.setDuration(120)?.start()
         val high = page.tool == Tool.HIGHLIGHTER
         val set = if (high) kit.highs else kit.pens
         var listing = startSaved; var deleting = false
@@ -452,7 +493,7 @@ class MainActivity : Activity(), PenDesk {
                 LinearLayout.LayoutParams(-1, px(32)).apply { topMargin = px(7); marginStart = px(24); marginEnd = px(24) })
             rest.addView(switchRow("Straighten lines", pen.straight) { pen.straight = it; starred() }, LinearLayout.LayoutParams(-1, px(50)).apply { topMargin = px(if (type) 11 else 0) })
             if (high) rest.addView(switchRow("Adjust thickness to text", pen.fit) { pen.fit = it; starred() }, LinearLayout.LayoutParams(-1, px(50)))
-            rest.addView(ColourPager(this, pen.color, kit.recent.toList(), { pen.color = it; kit.used(it); changed(); glass?.tone(it) }) {
+            rest.addView(ColourPager(this, pen.color, kit.recent.toList(), { pen.color = it; kit.used(it); changed(); glass?.tone(it) }, drop = { panel.close(); ColourPicker.pick(this, frame) { pen.color = it; kit.used(it); applyTools() } }) {
                 panel.close(); pickColour(anchor, pen.color) { pen.color = it }
             }, LinearLayout.LayoutParams(-1, px(62)).apply { topMargin = px(if (type) 8 else 6) })
             starred()
@@ -492,7 +533,7 @@ class MainActivity : Activity(), PenDesk {
         }, FrameLayout.LayoutParams(-2, px(40), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = px(24) })
         box.addView(top, LinearLayout.LayoutParams(-1, px(58)))
         box.addView(below); fill()
-        panel = Panel.at(frame, anchor, android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(box) }, 300)
+        panel = Panel.at(frame, anchor, android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(box) }, 300) { bar?.animate()?.alpha(1f)?.setDuration(160)?.start() }
     }
 
     /** Saves the pen in hand among the favourites, unless it is there already. */
@@ -512,15 +553,46 @@ class MainActivity : Activity(), PenDesk {
             for ((rainbow, n) in listOf(true to "Rainbow", false to "Single colour")) radios.addView(radio(n, kit.laserRainbow == rainbow) { kit.laserRainbow = rainbow; applyTools(); fill() }, LinearLayout.LayoutParams(-1, px(48)).apply { marginStart = px(24); marginEnd = px(24) })
         }
         fill(); box.addView(radios)
-        pager = ColourPager(this, kit.laserColor, kit.recent.toList(), { kit.laserColor = it; kit.laserRainbow = false; applyTools(); fill() }) { panel.close(); pickColour(anchor, kit.laserColor) { kit.laserColor = it; kit.laserRainbow = false } }
+        pager = ColourPager(this, kit.laserColor, kit.recent.toList(), { kit.laserColor = it; kit.laserRainbow = false; applyTools(); fill() }, drop = { panel.close(); ColourPicker.pick(this, frame) { kit.laserColor = it; kit.laserRainbow = false; applyTools() } }) { panel.close(); pickColour(anchor, kit.laserColor) { kit.laserColor = it; kit.laserRainbow = false } }
         box.addView(pager, LinearLayout.LayoutParams(-1, px(62)).apply { topMargin = px(9) })
         panel = Panel.at(frame, anchor, box, 300)
     }
 
-    private fun radio(name: String, on: Boolean, f: () -> Unit) = LinearLayout(this).apply {
+    private fun panelHead(name: String, panel: () -> Panel) = FrameLayout(this).apply {
+        addView(label(name, 17f, bold = true), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL)); addView(closeButton(panel), FrameLayout.LayoutParams(px(26), px(26), Gravity.CENTER_VERTICAL or Gravity.END))
+    }
+
+    /** Colour and thickness for what is already written: the selection, or whatever the pen then touches. */
+    private fun stylePanel(anchor: View, chosen: Boolean) {
+        lateinit var panel: Panel
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(17), 0, px(12)) }
+        box.addView(panelHead("Change style") { panel }, LinearLayout.LayoutParams(-1, px(26)).apply { marginStart = px(24); marginEnd = px(24) })
+        fun colour(c: Int) { kit.styleColor = c; kit.used(c); if (chosen) { styled = c; page.stylePicked(styled, sized) }; applyTools() }
+        styled = null; sized = null
+        box.addView(Slider(this, kit.styleSize) { kit.styleSize = it; if (chosen) { sized = it; page.stylePicked(styled, sized) }; applyTools() }.apply { contentDescription = "Thickness" }, LinearLayout.LayoutParams(-1, px(46)).apply { topMargin = px(24) })
+        box.addView(ColourPager(this, kit.styleColor, kit.recent.toList(), { colour(it) }, start = if (kit.recent.isEmpty()) 1 else 0, drop = { panel.close(); ColourPicker.pick(this, frame) { colour(it); page.keepStyle() } }) {
+            panel.close(); pickColour(colours, kit.styleColor) { colour(it); page.keepStyle() }
+        }, LinearLayout.LayoutParams(-1, px(62)).apply { topMargin = px(6) })
+        panel = Panel.at(frame, anchor, box, 300) { page.keepStyle() }
+    }
+    private var styled: Int? = null
+    private var sized: Int? = null
+
+    private fun lassoPanel(anchor: View) {
+        lateinit var panel: Panel
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(17), 0, px(10)) }
+        box.addView(panelHead("Selection mode") { panel }, LinearLayout.LayoutParams(-1, px(26)).apply { marginStart = px(24); marginEnd = px(24); bottomMargin = px(12) })
+        val radios = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun fill() { radios.removeAllViews(); for ((b, n) in listOf(false to "Lasso", true to "Rectangle")) radios.addView(radio(n + " selection", kit.lassoBox == b, n) { kit.lassoBox = b; applyTools(); fill() }, LinearLayout.LayoutParams(-1, px(48)).apply { marginStart = px(24); marginEnd = px(24) }) }
+        fill(); box.addView(radios)
+        box.addView(switchRow("Include partly selected", kit.lassoPartly) { kit.lassoPartly = it }, LinearLayout.LayoutParams(-1, px(52)))
+        panel = Panel.at(frame, anchor, box, 300)
+    }
+
+    private fun radio(name: String, on: Boolean, shown: String = name, f: () -> Unit) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL; contentDescription = name; background = Ui.ripple(null, 14 * dp)
         addView(Radio(this@MainActivity, on), LinearLayout.LayoutParams(px(22), px(22)).apply { marginStart = px(5); marginEnd = px(20) })
-        addView(label(name, 15.5f)); setOnClickListener { f() }
+        addView(label(shown, 15.5f)); setOnClickListener { f() }
     }
 
     private fun eraserPanel(anchor: View) {
@@ -577,6 +649,15 @@ class MainActivity : Activity(), PenDesk {
         override fun onDraw(c: Canvas) {
             val m = width / 2f
             if (on) { p.style = Paint.Style.FILL; p.color = 0xFF505052.toInt(); c.drawCircle(m, height / 2f, 16.5f * dp, p) }
+            if (t == Tool.TEXT || t == Tool.LASSO) {
+                val d = context.getDrawable(if (t == Tool.TEXT) R.drawable.ic_keyboard else R.drawable.ic_lasso)!!.mutate(); d.setTint(0xFFEDEDED.toInt()); val r = (10.5f * dp).toInt()
+                d.setBounds(m.toInt() - r, height / 2 - r, m.toInt() + r, height / 2 + r); d.draw(c); return
+            }
+            if (t == Tool.STYLE) {
+                p.typeface = Ui.medium; p.textSize = 19 * dp; p.textAlign = Paint.Align.CENTER; val y = height / 2f + 6.8f * dp
+                p.style = Paint.Style.STROKE; p.strokeWidth = 4.2f * dp; p.color = Color.WHITE; c.drawText("A", m, y, p); p.strokeWidth = 2f * dp; p.color = Ui.STRIP; c.drawText("A", m, y, p)
+                p.style = Paint.Style.FILL; p.color = color; c.drawText("A", m, y, p); return
+            }
             c.save(); c.translate(m, height / 2f); c.rotate(45f); c.scale(dp, dp)
             fun shape(fill: Int, vararg q: Float) {
                 path.reset(); path.moveTo(q[0], q[1]); for (i in 2 until q.size step 2) path.lineTo(q[i], q[i + 1]); path.close()
@@ -595,6 +676,7 @@ class MainActivity : Activity(), PenDesk {
                 Tool.HIGHLIGHTER -> { shape(color, -4f, -10f, 4f, -10f, 4f, 2f, -4f, 2f); shape(0, -4f, 2f, 4f, 2f, 2.4f, 6f, -2.4f, 6f); shape(0, -2.4f, 6f, 2.4f, 6f, 2.4f, 8.5f, -2.4f, 10.5f) }
                 Tool.LASER -> { shape(color, -4.2f, -3.5f, 4.2f, -3.5f, 4.2f, 9.5f, -4.2f, 9.5f); shape(0, -4.2f, -3.5f, 4.2f, -3.5f, 2.6f, -7f, -2.6f, -7f)
                     p.color = Color.WHITE; p.strokeWidth = 1.4f; c.drawLine(0f, -9.6f, 0f, -11.6f, p); c.drawLine(-2.6f, -9.2f, -3.8f, -10.8f, p); c.drawLine(2.6f, -9.2f, 3.8f, -10.8f, p) }
+                Tool.TEXT, Tool.LASSO, Tool.STYLE -> Unit
                 Tool.ERASER -> { p.style = Paint.Style.FILL; p.color = 0xFFEDEDED.toInt(); c.drawRoundRect(-4.6f, -9f, 4.6f, 9f, 2.6f, 2.6f, p)
                     p.color = Ui.STRIP; c.drawRect(-3.4f, 3.6f, 3.4f, 7.6f, p); p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f; p.color = Color.WHITE; c.drawRoundRect(-4.6f, -9f, 4.6f, 9f, 2.6f, 2.6f, p) }
             }

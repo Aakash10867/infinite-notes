@@ -17,6 +17,13 @@ class Big(val m: BigInteger, val p: Int) {
         return if (q > keep) Big(sum.shiftRight(q - keep), keep) else Big(sum, q)
     }
 
+    operator fun plus(o: Big): Big { val q = maxOf(p, o.p); return Big(m.shiftLeft(q - p).add(o.m.shiftLeft(q - o.p)), q) }
+    /** The exact difference, for when a double would be too coarse. */
+    fun less(o: Big): Big { val q = maxOf(p, o.p); return Big(m.shiftLeft(q - p).subtract(o.m.shiftLeft(q - o.p)), q) }
+    operator fun times(d: Double): Big { val b = of(d); return Big(m.multiply(b.m), p + b.p) }
+    /** Drops digits finer than a small part of a pixel at [scale]. */
+    fun trim(scale: Double): Big { val keep = maxOf(Math.getExponent(scale) + 14, 0); return if (p > keep) Big(m.shiftRight(p - keep), keep) else this }
+
     /** Subtracts exactly, and only then rounds to a double. */
     operator fun minus(o: Big): Double {
         val q = maxOf(p, o.p)

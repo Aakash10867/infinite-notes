@@ -18,6 +18,11 @@ object Papers {
     private const val FAINT = 0xFFE3E8F0.toInt()
     private const val RED = 0xFFF0B4B0.toInt()
 
+    /** The first ruled line and the space between lines, in page units, for papers you can type on the lines of. */
+    fun ruled(paper: Int): Pair<Float, Float>? = when (paper) { 1 -> 120f to 40f; 2 -> 100f to 28f; 3, 5 -> 40f to 40f; 4 -> 25f to 25f; 6 -> 170f to 40f; 8 -> 150f to 40f; else -> null }
+    /** Where typing starts on this paper. */
+    fun margin(paper: Int) = when (paper) { 1, 2 -> 124f; 6 -> 294f; else -> 48f }
+
     /** Fills the page's rectangle, whose corner is at ([x], [y]) and where one page unit is [s] pixels. */
     fun draw(c: Canvas, p: Page, x: Float, y: Float, s: Float, paint: Paint) {
         val w = PAGE_W.toFloat(); val h = p.h.toFloat()
@@ -71,6 +76,7 @@ object Papers {
 
     /** A plain version of a stroke. Unlike the real ink it can be drawn on any thread. */
     fun sketch(c: Canvas, i: Item, ox: Float, oy: Float, k: Float, paint: Paint) {
+        if (i.typed) { Type.draw(c, i, ox, oy, k); return }
         paint.style = Paint.Style.STROKE; paint.strokeJoin = Paint.Join.ROUND
         paint.strokeCap = if (i.kind.tip == HIGHLIGHTER) Paint.Cap.BUTT else Paint.Cap.ROUND
         paint.color = i.color

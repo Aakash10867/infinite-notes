@@ -110,6 +110,7 @@ object Ink {
     }
 
     fun shape(i: Item, detail: Int = 0) {
+        if (i.typed) { i.mesh = Type.lay(i); i.detail = 9; return }
         val p = i.pts
         val old = i.mesh as? Stroke
         val brush = brush(i.kind, i.color, i.width, detail)

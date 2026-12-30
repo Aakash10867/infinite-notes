@@ -122,16 +122,7 @@ class ColourPicker(private val act: Activity, private val host: FrameLayout, pri
     }
 
     /** Hides the picker, lets you slide a magnifier over the page, and comes back with the colour under it. */
-    private fun dropper() {
-        panel.close()
-        host.postDelayed({
-            val at = IntArray(2); host.getLocationInWindow(at)
-            val shot = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
-            PixelCopy.request(act.window, Rect(at[0], at[1], at[0] + host.width, at[1] + host.height), shot, { ok ->
-                if (ok == PixelCopy.SUCCESS) host.addView(Dropper(act, shot) { c -> ColourPicker(act, host, anchor, old, recent, spectrum, done).apply { now = c; open(); set(c) } }, FrameLayout.LayoutParams(-1, -1))
-            }, Handler(Looper.getMainLooper()))
-        }, 230)
-    }
+    private fun dropper() { panel.close(); pick(act, host) { c -> ColourPicker(act, host, anchor, old, recent, spectrum, done).apply { now = c; open(); set(c) } } }
 
     private class Pair(c: Context) : View(c) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG); private val path = Path(); private var a = 0; private var b = 0
@@ -239,6 +230,15 @@ class ColourPicker(private val act: Activity, private val host: FrameLayout, pri
     }
 
     companion object {
+        /** Slides a magnifier over the page and gives back the colour under it. */
+        fun pick(act: Activity, host: FrameLayout, got: (Int) -> Unit) { host.postDelayed({
+            val at = IntArray(2); host.getLocationInWindow(at)
+            val shot = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
+            PixelCopy.request(act.window, Rect(at[0], at[1], at[0] + host.width, at[1] + host.height), shot, { ok ->
+                if (ok == PixelCopy.SUCCESS) host.addView(Dropper(act, shot, got), FrameLayout.LayoutParams(-1, -1))
+            }, Handler(Looper.getMainLooper()))
+        }, 230) }
+
         val GRID: IntArray = ("FFFFFF FFE3E2 FFECDE FFF5DA FFFDDC F0FFE8 E4FCEE E2FFFB DBECFE DBE2FF EFDBFF FFE2FE FFE3EF " +
             "E6E6E6 FFC9C9 FFDEC3 FFEEC0 FEFCBF E6FFD8 CDF9DE CCFFF8 BFDDFF BFCCFF E6C9FF FFD0FE FFCDE0 " +
             "CCCCCC FFA2A2 FFCBA3 FFE699 FEFA99 D7FFC1 B1FACD ADFFF3 98CAFF 99B0FF D4A6FF FFB3FD FEADCD " +

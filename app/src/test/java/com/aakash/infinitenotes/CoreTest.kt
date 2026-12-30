@@ -171,3 +171,36 @@ class ShapesTest {
         org.junit.Assert.assertEquals(110f, c.first, .1f); org.junit.Assert.assertEquals(50f, c.second, .1f)
     }
 }
+
+class LassoTest {
+    private fun ink(x: Double, y: Double, scale: Double, vararg p: Pair<Float, Float>) = com.aakash.infinitenotes.core.Item("i", com.aakash.infinitenotes.core.Big.of(x), com.aakash.infinitenotes.core.Big.of(y), scale, 1.0, 0, 0, 2f,
+        com.aakash.infinitenotes.core.Points(FloatArray(p.size) { p[it].first }, FloatArray(p.size) { p[it].second }, IntArray(p.size) { it }, FloatArray(p.size) { .5f }, FloatArray(p.size) { -1f }, FloatArray(p.size) { -1f }))
+    private fun big(d: Double) = com.aakash.infinitenotes.core.Big.of(d)
+    private fun at(i: com.aakash.infinitenotes.core.Item, n: Int) = (i.x.minus(big(0.0)) + i.pts.x[n] / i.scale) to (i.y.minus(big(0.0)) + i.pts.y[n] / i.scale)
+
+    @org.junit.Test fun loopCatchesWhatItSurrounds() {
+        val loop = com.aakash.infinitenotes.core.Lasso.Loop(floatArrayOf(0f, 100f, 100f, 0f), floatArrayOf(0f, 0f, 100f, 100f))
+        fun c(partly: Boolean, vararg p: Pair<Float, Float>) = com.aakash.infinitenotes.core.Lasso.catches(loop, ink(0.0, 0.0, 1.0, *p), 1.0, 0.0, 0.0, partly)
+        org.junit.Assert.assertTrue(c(true, 50f to 50f, 150f to 50f)); org.junit.Assert.assertFalse(c(false, 50f to 50f, 150f to 50f))
+        org.junit.Assert.assertTrue(c(false, 20f to 20f, 80f to 60f)); org.junit.Assert.assertFalse(c(true, 120f to 20f, 180f to 60f))
+    }
+
+    @org.junit.Test fun resizeAndTurnLandWhereExpected() {
+        val i = ink(10.0, 20.0, 2.0, 0f to 0f, 40f to 0f)                      // from (10,20) to (30,20)
+        val m = com.aakash.infinitenotes.core.Lasso.Move(big(10.0), big(20.0), big(100.0), big(200.0), 3.0, Math.PI / 2).apply(i)
+        val (ax, ay) = at(m, 0); val (bx, by) = at(m, 1)
+        org.junit.Assert.assertEquals(100.0, ax, 1e-3); org.junit.Assert.assertEquals(200.0, ay, 1e-3)
+        org.junit.Assert.assertEquals(100.0, bx, 1e-3); org.junit.Assert.assertEquals(260.0, by, 1e-3)
+    }
+
+    /** Resizing a mind map must carry the tiny writing inside it along, still perfectly in shape. */
+    @org.junit.Test fun deepInkKeepsItsShape() {
+        val deep = 1e30
+        val x = big(0.123).plus(5 / deep, deep)
+        fun one(d: Double) = com.aakash.infinitenotes.core.Item("d", x.plus(d / deep, deep), x, deep, 1.0, 0, 0, 2f, ink(0.0, 0.0, 1.0, 0f to 0f, 9f to 9f).pts)
+        val m = com.aakash.infinitenotes.core.Lasso.Move(big(0.0), big(0.0), big(7.0), big(3.0), 1.7, .4)
+        val a = m.apply(one(0.0)); val b = m.apply(one(300.0))
+        val gap = Math.hypot(b.x.minus(a.x), b.y.minus(a.y)) * a.scale
+        org.junit.Assert.assertEquals(300.0, gap, .01)
+    }
+}

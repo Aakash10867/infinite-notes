@@ -53,7 +53,7 @@ class PenBar(c: Context, private val desk: PenDesk, private val closed: () -> Un
             art = still(40 * dp, 26 * dp) { b -> b.translate(38 * dp, 13 * dp); b.rotate(90f); b.scale(k, k); PenArt.draw(b, pen, false) } }
         p.style = Paint.Style.FILL; p.color = Color.WHITE; c.drawBitmap(art!!, 6 * dp, 70 * dp, p)
         p.style = Paint.Style.STROKE; p.strokeWidth = dp; p.color = 0xFF77777A.toInt(); c.drawLine(6.5f * dp, 70 * dp, 6.5f * dp, 96 * dp, p); c.drawLine(m - 10 * dp, 215 * dp, m + 10 * dp, 215 * dp, p)
-        p.style = Paint.Style.FILL; p.color = pen.color; c.drawCircle(m, 136 * dp, 13 * dp, p)
+        p.style = Paint.Style.FILL; p.color = pen.color; c.drawCircle(m, 136 * dp, 13 * dp, p); rim(c, p, pen.color, m, 136 * dp, 13 * dp)
         p.color = 0xFF858588.toInt(); c.drawCircle(m, 181 * dp, 13.5f * dp, p)
         p.color = pen.color; c.drawCircle(m, 181 * dp, dot(pen) * dp, p)
         p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f * dp; p.color = Color.WHITE
@@ -80,6 +80,9 @@ class PenBar(c: Context, private val desk: PenDesk, private val closed: () -> Un
         return true
     }
 }
+
+/** Dark colours get a thin rim, or they would vanish on the dark bar. */
+private fun View.rim(c: Canvas, p: Paint, color: Int, x: Float, y: Float, r: Float) { if (Color.luminance(color) < .06f) { p.style = Paint.Style.STROKE; p.strokeWidth = dp * .8f; p.color = 0xFF77777A.toInt(); c.drawCircle(x, y, r, p); p.style = Paint.Style.FILL } }
 
 private fun dot(pen: Pen) = (if (pen.tip.high) 2f + pen.size * .09f else 1.6f + pen.size * .085f).coerceAtMost(11f)
 
@@ -123,7 +126,7 @@ class Wheel(c: Context, private val desk: PenDesk) : View(c) {
         p.style = Paint.Style.STROKE; p.strokeWidth = .7f * dp; p.color = 0xFF48484A.toInt(); c.drawCircle(m, m, 50 * dp, p)
         put(c, undo, m - 51 * dp, m - 51 * dp, 12 * dp, if (desk.undoable) INKY else 0xFF59595C.toInt()); put(c, redo, m + 51 * dp, m - 51 * dp, 12 * dp, if (desk.redoable) INKY else 0xFF59595C.toInt())
         p.style = Paint.Style.FILL; p.color = 0xFF39393B.toInt(); c.drawCircle(m - 73 * dp, m, 17 * dp, p)
-        p.color = pen.color; c.drawCircle(m - 73 * dp, m, dot(pen) * dp, p); c.drawCircle(m + 73 * dp, m, 13 * dp, p)
+        p.color = pen.color; c.drawCircle(m - 73 * dp, m, dot(pen) * dp, p); c.drawCircle(m + 73 * dp, m, 13 * dp, p); rim(c, p, pen.color, m + 73 * dp, m, 13 * dp)
         if (look != pen.text()) { look = pen.text(); val k = 1.42f * dp
             art = still(36 * dp, 120 * dp) { b -> b.translate(18 * dp, 2 * dp); b.scale(k, k); PenArt.draw(b, pen, false) } }
         p.color = Color.BLACK; p.alpha = (255 * (1 - abs(slide) / (60 * dp)).coerceIn(0f, 1f)).toInt(); c.drawBitmap(art!!, m - 18 * dp + slide, m - 69 * dp, p); p.alpha = 255

@@ -10,14 +10,16 @@ class Pen(val tip: Int, var color: Int, var size: Int, var line: Int = TAPERED, 
     val clear get() = tip.high || tip == PENCIL
     val kind get() = kindOf(tip, if (lined) line else TAPERED)
     /** Thickness in dp for the number on the slider, 1 to 100. */
-    val dp get() = when (tip) {     // measured from Samsung's lines at 10
-        HIGHLIGHTER, ROUND_HIGHLIGHTER -> .6f + size * .3f; CALLIGRAPHY -> .4f + size * .24f; BRUSH -> .6f + size * .42f
-        PEN -> .3f + size * .115f; FOUNTAIN -> .25f + size * .1f; else -> .3f + size * .11f
-    }
+    val dp get() = dp(tip, size)
     val ink get() = if (clear) (color and 0xFFFFFF) or ((opacity * 255 / 100) shl 24) else color
     fun text() = listOf(tip, color, size, line, if (straight) 1 else 0, opacity, if (fit) 1 else 0).joinToString(",")
     fun take(o: Pen) { color = o.color; size = o.size; line = o.line; straight = o.straight; opacity = o.opacity; fit = o.fit }
     companion object {
+        /** Fitted to Samsung's own lines at 10 and at 50. */
+        fun dp(tip: Int, size: Int) = when (tip) {
+            HIGHLIGHTER, ROUND_HIGHLIGHTER -> .6f + size * .3f; CALLIGRAPHY -> 1.75f + size * .085f; BRUSH -> 3.2f + size * .11f
+            PEN -> .12f + size * .13f; FOUNTAIN -> .3f + size * .062f; else -> .3f + size * .11f
+        }
         fun of(s: String): Pen { val n = s.split(",").map { it.toInt() }; return Pen(n[0], n[1], n[2], n[3], n[4] == 1, n[5], n[6] == 1) }
     }
 }
@@ -47,6 +49,17 @@ class Tools(c: Context) {
     var laserRainbow = prefs.getBoolean("laserRainbow", false)
     var laserColor = prefs.getInt("laserColor", 0xFFFE1212.toInt())
 
+    /** Which colour button on the strip was used last; two of them may hold the same colour. */
+    var slotAt = prefs.getInt("slotAt", 0)
+
+    var styleColor = prefs.getInt("styleColor", 0xFFFF7D1B.toInt())
+    var styleSize = prefs.getInt("styleSize", 6)
+    var textColor = prefs.getInt("textColor", 0xFF252525.toInt())
+    /** Letter height in page units; a page is 1000 wide. */
+    var textSize = prefs.getInt("textSize", 24)
+    var lassoBox = prefs.getBoolean("lassoBox", false)
+    var lassoPartly = prefs.getBoolean("lassoPartly", true)
+
     var eraserSize = prefs.getInt("ew", 1)
     var eraseWhole = prefs.getBoolean("whole", false)
     var eraseHighlighterOnly = prefs.getBoolean("honly", false)
@@ -58,5 +71,6 @@ class Tools(c: Context) {
         .putString("favourites", favourites.joinToString(";") { it.text() }).putInt("penAt", penAt).putInt("highAt", highAt)
         .putString("slots", slots.joinToString(",")).putString("penSizes", penSizes.joinToString(",")).putString("highSizes", highSizes.joinToString(","))
         .putString("recent", recent.joinToString(",")).putInt("laserStyle", laserStyle).putBoolean("laserRainbow", laserRainbow).putInt("laserColor", laserColor)
-        .putInt("ew", eraserSize).putBoolean("whole", eraseWhole).putBoolean("honly", eraseHighlighterOnly).putBoolean("fix", fixShapes).apply()
+        .putInt("ew", eraserSize).putBoolean("whole", eraseWhole).putBoolean("honly", eraseHighlighterOnly).putBoolean("fix", fixShapes).putInt("slotAt", slotAt).putInt("styleColor", styleColor).putInt("styleSize", styleSize)
+        .putInt("textColor", textColor).putInt("textSize", textSize).putBoolean("lassoBox", lassoBox).putBoolean("lassoPartly", lassoPartly).apply()
 }
