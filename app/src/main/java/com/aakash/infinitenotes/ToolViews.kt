@@ -3,6 +3,7 @@ package com.aakash.infinitenotes
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -22,6 +23,13 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
+/**
+ * Draws something detailed once, in software, to be shown as a picture from then on. Shaded and clipped
+ * shapes redrawn on every frame are slow, and have frozen one graphics driver outright.
+ */
+fun still(w: Float, h: Float, draw: (Canvas) -> Unit): Bitmap =
+    Bitmap.createBitmap(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).also { draw(Canvas(it)) }
+
 private fun View.glide(from: Float, to: Float, ms: Long = 260, step: (Float) -> Unit) =
     ValueAnimator.ofFloat(from, to).apply { duration = ms; interpolator = Ui.EASE; addUpdateListener { step(it.animatedValue as Float); invalidate() }; start() }
 
@@ -32,6 +40,7 @@ class Slider(c: Context, value: Int, private val tint: Int? = null, private val 
         private set
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val path = Path()
+    private var track: Bitmap? = null
     private var grow = 0f
     private var held = 0
     private val l get() = 49.5f * dp
@@ -54,12 +63,15 @@ class Slider(c: Context, value: Int, private val tint: Int? = null, private val 
             p.color = 0xFF7E7E82.toInt()
             for (i in 0..10) c.drawCircle(l + 14 * dp + (r - l - 28 * dp) * i / 10f, y, (.9f + i * .1f) * dp, p)
         } else {
-            c.save(); path.reset(); path.addRoundRect(l, y - h, r, y + h, h, h, Path.Direction.CW); c.clipPath(path)
-            p.color = 0xFF1C1C1D.toInt(); c.drawRect(l, y - h, r, y + h, p)
-            p.color = 0xFF3A3A3C.toInt(); val s = h * 2 / 3
-            var i = 0; while (l + i * s < r) { for (k in 0..2) if ((i + k) % 2 == 0) c.drawRect(l + i * s, y - h + k * s, l + i * s + s, y - h + k * s + s, p); i++ }
-            p.shader = LinearGradient(l, 0f, r, 0f, tint and 0xFFFFFF, tint or (255 shl 24), Shader.TileMode.CLAMP); c.drawRect(l, y - h, r, y + h, p); p.shader = null
-            c.restore()
+            val b = track ?: still(r - l, h * 2) { t ->
+                val q = Paint(Paint.ANTI_ALIAS_FLAG); val w = r - l
+                path.reset(); path.addRoundRect(0f, 0f, w, h * 2, h, h, Path.Direction.CW); t.clipPath(path)
+                t.drawColor(0xFF1C1C1D.toInt())
+                q.color = 0xFF3A3A3C.toInt(); val s = h * 2 / 3
+                var i = 0; while (i * s < w) { for (k in 0..2) if ((i + k) % 2 == 0) t.drawRect(i * s, k * s, i * s + s, k * s + s, q); i++ }
+                q.shader = LinearGradient(0f, 0f, w, 0f, tint and 0xFFFFFF, tint or (255 shl 24), Shader.TileMode.CLAMP); t.drawRect(0f, 0f, w, h * 2, q)
+            }.also { track = it }
+            p.color = Color.WHITE; c.drawBitmap(b, l, y - h, p)
         }
         val rad = (14 + 3 * grow) * dp
         p.color = 0x40000000; c.drawCircle(at(value), y + dp, rad + dp * .6f, p)
@@ -92,6 +104,9 @@ fun mix(a: Int, b: Int, t: Float) = Color.rgb((Color.red(a) + (Color.red(b) - Co
 class PenRack(c: Context, private val pens: List<Pen>, var at: Int, private val pick: (Int) -> Unit) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val path = Path()
+    private val looks = arrayOfNulls<String>(pens.size)
+    private val bodies = arrayOfNulls<Bitmap>(pens.size)
+    private val samples = arrayOfNulls<Bitmap>(pens.size)
     private val up = FloatArray(pens.size) { if (it == at) 1f else 0f }
     private var downX = 0f
     /** Set to react to holding a pen. */
@@ -118,13 +133,17 @@ class PenRack(c: Context, private val pens: List<Pen>, var at: Int, private val 
     }
 
     override fun onDraw(c: Canvas) {
-        c.save(); c.clipRect(0f, 0f, width.toFloat(), height.toFloat())
         for (i in pens.indices) if (pens[i].tip >= 0) {
-            c.save(); c.translate(x(i), height - (66 + 11 * up[i]) * dp); c.scale(dp, dp)
-            if (up[i] > .02f) sample(c, pens[i], up[i])
-            pen(c, pens[i]); c.restore()
+            val look = pens[i].text(); val top = height - (66 + 11 * up[i]) * dp
+            if (looks[i] != look) {
+                looks[i] = look
+                bodies[i] = still(34 * dp, 82 * dp) { b -> b.translate(17 * dp, 2 * dp); b.scale(dp, dp); pen(b, pens[i]) }
+                samples[i] = still(36 * dp, 36 * dp) { b -> b.translate(0f, 20 * dp); b.scale(dp, dp); sample(b, pens[i]) }
+            }
+            p.shader = null; p.style = Paint.Style.FILL; p.color = Color.BLACK
+            if (up[i] > .02f) { p.alpha = (255 * up[i]).toInt(); c.drawBitmap(samples[i]!!, x(i), top - 20 * dp, p); p.alpha = 255 }
+            c.drawBitmap(bodies[i]!!, x(i) - 17 * dp, top - 2 * dp, p)
         }
-        c.restore()
         p.style = Paint.Style.FILL; p.shader = null; p.color = 0xFF4A4A4D.toInt(); c.drawRect(0f, height - dp, width.toFloat(), height.toFloat(), p)
     }
 
@@ -182,8 +201,8 @@ class PenRack(c: Context, private val pens: List<Pen>, var at: Int, private val 
         }
     }
 
-    private fun sample(c: Canvas, pen: Pen, a: Float) {
-        p.color = pen.ink; p.alpha = (p.alpha * a).toInt()
+    private fun sample(c: Canvas, pen: Pen) {
+        p.shader = null; p.color = pen.ink
         if (pen.tip == HIGHLIGHTER) {
             p.style = Paint.Style.FILL; path.reset(); path.moveTo(3f, -9f); path.cubicTo(12f, -14f, 20f, -4f, 31f, -8f); path.lineTo(31f, 10f); path.cubicTo(20f, 14f, 12f, 4f, 3f, 9f); path.close(); c.drawPath(path, p); return
         }
@@ -246,6 +265,7 @@ class Pills(c: Context, private val order: IntArray, private var on: Int, privat
 class ColourPager(c: Context, private var now: Int, recent: List<Int>, private val pick: (Int) -> Unit, private val more: () -> Unit) : View(c) {
     private val pages = listOf(recent) + SETS.map { it.toList() }
     private var at = 1f
+    private var ring: Bitmap? = null
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private var downX = 0f
     private var from = 0f
@@ -276,7 +296,8 @@ class ColourPager(c: Context, private var now: Int, recent: List<Int>, private v
         }
         c.restore()
         val m = x(8)
-        p.style = Paint.Style.FILL; p.shader = SweepGradient(m, y, RAINBOW, null); c.drawCircle(m, y, r, p); p.shader = null
+        val b = ring ?: still(2 * r + 2, 2 * r + 2) { it.drawCircle(r + 1, r + 1, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = SweepGradient(r + 1, r + 1, RAINBOW, null) }) }.also { ring = it }
+        p.style = Paint.Style.FILL; p.color = Color.WHITE; c.drawBitmap(b, m - r - 1, y - r - 1, p)
         p.color = Color.WHITE; c.drawCircle(m, y, 10 * dp, p); p.color = now or (255 shl 24); c.drawCircle(m, y, 8.3f * dp, p)
         // Where you are: a clock for the recent colours, then a dot for each set.
         val d = 53 * dp; val s = 19 * dp; val x0 = width / 2f - s * (pages.size - 1) / 2

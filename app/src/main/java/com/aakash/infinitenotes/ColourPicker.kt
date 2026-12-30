@@ -8,12 +8,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ComposeShader
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.Shader
 import android.os.Handler
@@ -179,14 +177,16 @@ class ColourPicker(private val act: Activity, private val host: FrameLayout, pri
     private class Spectrum(c: Context, private val pick: (Float, Float) -> Unit) : View(c) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG); private var h = 0f; private var s = 0f; private var now = 0
         private val m get() = 13 * dp
+        private var field: Bitmap? = null
         fun show(h: Float, s: Float, now: Int) { this.h = h; this.s = s; this.now = now; invalidate() }
         override fun onSizeChanged(w: Int, hh: Int, a: Int, b: Int) {
             val hues = LinearGradient(m, 0f, w - m, 0f, IntArray(7) { Color.HSVToColor(floatArrayOf(if (it == 6) 359.9f else it * 60f, 1f, 1f)) }, null, Shader.TileMode.CLAMP)
-            p.shader = ComposeShader(hues, LinearGradient(0f, m, 0f, hh - m, Color.WHITE, 0x00FFFFFF, Shader.TileMode.CLAMP), PorterDuff.Mode.SRC_OVER)
+            val white = LinearGradient(0f, m, 0f, hh - m, Color.WHITE, 0x00FFFFFF, Shader.TileMode.CLAMP)
+            field = still(w.toFloat(), hh.toFloat()) { c -> for (s in listOf(hues, white)) { p.shader = s; c.drawRoundRect(m, m, w - m, hh - m, 5 * dp, 5 * dp, p) } }
         }
         private val q = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(c: Canvas) {
-            c.drawRoundRect(m, m, width - m, height - m, 5 * dp, 5 * dp, p)
+            q.color = Color.WHITE; field?.let { c.drawBitmap(it, 0f, 0f, q) }
             val x = m + (width - 2 * m) * h / 360; val y = m + (height - 2 * m) * s
             q.color = 0x30000000; c.drawCircle(x, y + dp, 15.5f * dp, q); q.color = Color.WHITE; c.drawCircle(x, y, 15 * dp, q); q.color = now; c.drawCircle(x, y, 12.8f * dp, q)
         }
