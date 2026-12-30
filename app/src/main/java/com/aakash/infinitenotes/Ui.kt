@@ -231,8 +231,8 @@ class Panel private constructor(private val host: FrameLayout, content: View, pr
     }
 
     companion object {
-        /** The open panel on top, if any. */
-        fun top(host: FrameLayout): Panel? = (host.childCount - 1 downTo 0).firstNotNullOfOrNull { host.getChildAt(it) as? Panel }?.takeIf { !it.closing }
+        /** The open panel on top, if any. One that is already on its way out does not count, nor does it hide one below it. */
+        fun top(host: FrameLayout): Panel? = (host.childCount - 1 downTo 0).firstNotNullOfOrNull { n -> (host.getChildAt(n) as? Panel)?.takeIf { !it.closing } }
 
         /** Opens next to [anchor]: over it for menus, or just below it for tool panels. */
         fun at(host: FrameLayout, anchor: View, content: View, width: Int = 0, over: Boolean = false, above: Boolean = false,

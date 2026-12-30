@@ -269,7 +269,6 @@ class PageView(context: Context, private val store: Store) :
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         val type = ev.getToolType(ev.actionIndex)
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) trace("page down type=$type tool=$tool reading=$reading erase=${wantsErase(ev)} plus=${plusAt(ev.x, ev.y)}")
         if (!reading && type == MotionEvent.TOOL_TYPE_STYLUS || !reading && type == MotionEvent.TOOL_TYPE_ERASER) pen(ev) else finger(ev)
         return true
     }
