@@ -32,6 +32,13 @@ object Lasso {
         // Too small to see: its middle decides.
         if (max(r - l, b - t) < 3) return loop.holds(((l + r) / 2).toFloat(), ((t + b) / 2).toFloat())
         val xs: FloatArray; val ys: FloatArray
+        if (i.pictured) {
+            // Circling words written on a picture must not take the picture too: at least half of it has to be inside.
+            val p = i.pts; var n = 0
+            for (a in 0..8) for (b in 0..8) { val u = (a + .5f) / 9; val v = (b + .5f) / 9
+                if (loop.holds((ox + (p.x[0] + (p.x[1] - p.x[0]) * u + (p.x[3] - p.x[0]) * v) * k).toFloat(), (oy + (p.y[0] + (p.y[1] - p.y[0]) * u + (p.y[3] - p.y[0]) * v) * k).toFloat())) n++ }
+            return n >= if (partly) 41 else 77
+        }
         if (i.typed) {
             // A grid over the box, so a loop around one word in a paragraph counts as touching it.
             xs = FloatArray(45) { (l + (r - l) * (it % 9) / 8).toFloat() }; ys = FloatArray(45) { (t + (b - t) * (it / 9) / 4).toFloat() }

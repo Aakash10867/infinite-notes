@@ -18,6 +18,8 @@ const val BRUSH = 5
 const val ROUND_HIGHLIGHTER = 6
 /** Typed text. Its points are its two corners and, third, its line height; its width is the letter size. */
 const val TEXT = 7
+/** A picture. Its points are its corners, clockwise from the top left; its text says which file, and which part of it. */
+const val IMAGE = 8
 
 const val TAPERED = 0
 const val SOLID = 1
@@ -42,8 +44,11 @@ class Item(
     val page: String? = null,    // on a paged note, positions count from this page's corner
     val text: String? = null,
 ) {
-    val typed get() = text != null
-    private val edge = if (kind.tip == TEXT) 0f else width
+    val typed get() = kind.tip == TEXT
+    val pictured get() = kind.tip == IMAGE
+    /** Written or drawn, as opposed to typed text and pictures. */
+    val inked get() = kind.tip < TEXT
+    private val edge = if (kind.tip >= TEXT) 0f else width
     val left = (pts.x.minOrNull() ?: 0f) - edge
     val top = (pts.y.minOrNull() ?: 0f) - edge
     val right = (pts.x.maxOrNull() ?: 0f) + edge
@@ -51,7 +56,7 @@ class Item(
 
     /** The same thing with some of it changed, as a new item: nothing on a page is ever edited in place. */
     fun with(x: Big = this.x, y: Big = this.y, scale: Double = this.scale, z: Double = this.z, kind: Int = this.kind, color: Int = this.color,
-             width: Float = this.width, pts: Points = this.pts, page: String? = this.page) =
+             width: Float = this.width, pts: Points = this.pts, page: String? = this.page, text: String? = this.text) =
         Item(java.util.UUID.randomUUID().toString(), x, y, scale, z, kind, color, width, pts, page, text)
 
     // Position relative to the scene's current reference point; see Scene.

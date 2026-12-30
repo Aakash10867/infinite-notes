@@ -343,6 +343,9 @@ class HomeActivity : Activity() {
             return
         }
         act(R.drawable.ic_move, "Move") { v -> pickFolder(root, v, store, (where as? Where.In)?.folder?.id, above = true) { f -> ids.forEach { store.move(it, f?.id) }; done() } }
+        act(R.drawable.ic_share, "Share") { v -> Panel.menu(root, v, listOf(
+            Choice("PDF", R.drawable.ic_pdf) { Export.make(this, store, ids, { listOf(Export.pdf(this, it)) }) { Export.share(this, it) }; done() },
+            Choice("Image", R.drawable.ic_image) { Export.make(this, store, ids, { Export.pictures(this, it) }) { Export.share(this, it) }; done() }), above = true) }
         act(R.drawable.ic_trash, "Delete") { ids.forEach { store.trash(it, true) }; done() }
         act(R.drawable.ic_more, "More") { v ->
             val notes = items.filterIsInstance<NoteInfo>().filter { it.id in chosen }
@@ -351,6 +354,7 @@ class HomeActivity : Activity() {
             if (one != null) rows.add(Choice("Rename") { Panel.ask(root, "Rename", one.title) { t, _ -> store.rename(one.id, t); done() } })
             rows.add(Choice(if (ids.size == 1) "Duplicate note" else "Duplicate notes") { ids.forEach(store::duplicate); done() })
             rows.add(Choice(if (fav) "Remove from favourites" else "Add to favourites") { ids.forEach { store.favourite(it, !fav) }; done() })
+            if (one != null) rows.add(Choice("Save as PDF") { Export.make(this, store, ids, { listOf(Export.pdf(this, it)) }) { Export.saveAs(this, it[0]) }; done() })
             if (one != null) rows.add(Choice("Details") { details(one) })
             Panel.menu(root, v, rows, above = true)
         }
@@ -408,6 +412,7 @@ class HomeActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
+        if (result == RESULT_OK) Export.placed(this, code, data)
         if (code == 1 && result == RESULT_OK) data?.data?.let(::import)
     }
 

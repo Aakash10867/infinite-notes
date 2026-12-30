@@ -52,6 +52,9 @@ class MainActivity : Activity(), PenDesk {
     private var bar: PenBar? = null
     private var wheel: Wheel? = null
     private lateinit var choices: SelectBar
+    private lateinit var padHead: LinearLayout
+    private lateinit var padButton: ImageView
+    private var shot: java.io.File? = null
     private lateinit var lock: ImageView
     private lateinit var shapes: ImageView
     private var pages: PagesPanel? = null
@@ -82,6 +85,8 @@ class MainActivity : Activity(), PenDesk {
         area = FrameLayout(this).apply { addView(page, FrameLayout.LayoutParams(-1, -1)) }
         pill = ZoomPill(this) { page.fit() }
         choices = SelectBar(this)
+        padHead = buildPadHead()
+        area.addView(padHead, FrameLayout.LayoutParams(-1, px(44)))
         area.addView(choices, FrameLayout.LayoutParams(-2, px(42)))
         area.addView(pill, FrameLayout.LayoutParams(px(95), px(44), Gravity.TOP or Gravity.END).apply { setMargins(0, px(10), px(12), 0) })
         root.addView(area, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -90,8 +95,12 @@ class MainActivity : Activity(), PenDesk {
         onBack(::goBack)
         page.onChange = ::refresh
         page.onPick = { b -> if (b == null) choices.hide() else choices.show(b, listOf("Cut" to { _ -> page.copy(); page.deletePicked() }, "Copy" to { _ -> page.copy(); page.unpick() },
-            "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Change style" to { v -> stylePanel(v, true) }, "More" to ::moreChoices)
-            .filter { it.first != "Paste" || page.canPaste }) }
+            "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Crop" to { _ -> crop() }, "Change style" to { v -> stylePanel(v, true) }, "More" to ::moreChoices)
+            .filter { when (it.first) { "Paste" -> page.canPaste; "Crop" -> page.picked.singleOrNull()?.pictured == true; "Change style" -> page.picked.any { i -> !i.pictured }; else -> true } }) }
+        page.onArea = { r -> choices.show(r, listOf("Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Tap with the lasso to paste") },
+            "Share" to { _ -> Export.share(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))) }, "Save as image" to { _ -> Export.gallery(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))); page.unpick() })) }
+        page.onHold = { page.tool = Tool.LASSO; applyTools() }
+        page.onPad = { y -> padHead.visibility = if (y == null) View.GONE else View.VISIBLE; if (y != null) padHead.translationY = y; applyTools() }
         page.onBlank = { x, y -> if (page.canPaste) choices.show(android.graphics.RectF(x, y + px(40), x, y + px(40)), listOf("Paste" to { _ -> page.paste(x, y) })) else choices.hide() }
         page.onTyping = { v ->
             val keys = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
@@ -201,7 +210,30 @@ class MainActivity : Activity(), PenDesk {
         }
     }
 
-    private fun moreChoices(v: View) { Panel.menu(frame, v, listOf(Choice("Duplicate") { page.duplicatePicked() }, Choice("Move forwards") { page.raise(true) }, Choice("Move backwards") { page.raise(false) })) }
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun buildPadHead() = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE; isClickable = true; elevation = 3 * dp; setPadding(px(10), 0, px(14), 0)
+        background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFCFCFC.toInt()); cornerRadii = floatArrayOf(8 * dp, 8 * dp, 8 * dp, 8 * dp, 0f, 0f, 0f, 0f); setStroke(px(1), 0xFFDCDDE0.toInt()) }
+        addView(iconButton(R.drawable.ic_grip, "Move the pad", INK) {}.apply { var y = 0f
+            setOnTouchListener { _, e -> when (e.actionMasked) { MotionEvent.ACTION_DOWN -> y = e.rawY; MotionEvent.ACTION_MOVE -> { page.liftPad(y - e.rawY); y = e.rawY } }; true } })
+        addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        addView(iconButton(R.drawable.ic_back, "Box back", INK) { page.stepPad(-1) })
+        addView(iconButton(R.drawable.ic_back, "Box forward", INK) { page.stepPad(1) }.apply { rotation = 180f })
+        addView(iconButton(R.drawable.ic_enter, "Next line", INK) { page.linePad() })
+    }
+
+    /** Trims the selected picture. */
+    private fun crop() {
+        val i = page.picked.singleOrNull { it.pictured } ?: return
+        choices.hide()
+        frame.addView(Cropper(this, Photo.of(i)) { r -> if (r != null) page.crop(r) else page.unpick() }, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun moreChoices(v: View) {
+        val picture = { Export.write(this, page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true), "$savedTitle part") }
+        Panel.menu(frame, v, listOf(Choice("Duplicate") { page.duplicatePicked() }, Choice("Move forwards") { page.raise(true) }, Choice("Move backwards") { page.raise(false) },
+            Choice("Share as image") { Export.share(this, listOf(picture())) }, Choice("Save as image") { Export.gallery(this, listOf(picture())) }))
+    }
 
     private fun named(t: String) { savedTitle = t; title.text = t.ifEmpty { "Title" }; title.setTextColor(if (t.isEmpty()) 0xFF8E8E92.toInt() else INK) }
 
@@ -247,13 +279,16 @@ class MainActivity : Activity(), PenDesk {
     fun goBack() {
         val top = Panel.top(frame)
         val dropper = (0 until frame.childCount).firstNotNullOfOrNull { frame.getChildAt(it) as? ColourPicker.Dropper }
+        val cropper = (0 until frame.childCount).firstNotNullOfOrNull { frame.getChildAt(it) as? Cropper }
         when {
             top != null -> top.close()
             dropper != null -> dropper!!.cancel()
             sheet != null -> sheet!!.close()
             wheel != null -> { wheel!!.close(); wheel = null }
+            cropper != null -> cropper!!.close(null)
             page.typing -> page.finishText()
             page.picked.isNotEmpty() || choices.visibility == View.VISIBLE -> { page.unpick(); choices.hide() }
+            page.padOpen -> page.closePad()
             pages != null -> pages!!.close()
             page.reading -> read(false)
             full -> fullScreen(false)
@@ -272,19 +307,106 @@ class MainActivity : Activity(), PenDesk {
         }
         head.addView(title, LinearLayout.LayoutParams(0, -1, 1f))
         readButton = iconButton(R.drawable.ic_read, "Reading mode", INK) { read(!page.reading) }.also { head.addView(it) }
+        head.addView(iconButton(R.drawable.ic_plus, "Insert", INK) { insert(it) })
         pagesButton = iconButton(R.drawable.ic_page_panel, "Pages", INK) { togglePages() }.also { head.addView(it) }
         head.addView(iconButton(R.drawable.ic_full, "Full screen", INK) { fullScreen(true) })
         head.addView(iconButton(R.drawable.ic_more, "More options", INK, 40) { more(it) })
     }
 
+    private fun insert(anchor: View) = Panel.menu(frame, anchor, listOf(
+        Choice("PDF", R.drawable.ic_pdf_add) { ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE), 11) },
+        Choice("Image", R.drawable.ic_image) {
+            ask(if (Build.VERSION.SDK_INT >= 33) Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*").putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, 20)
+                else Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 12) },
+        Choice("Camera", R.drawable.ic_camera) {
+            val f = java.io.File(Export.folder(this), "camera.jpg").also { it.delete(); shot = it }; val to = Export.uri(this, f)
+            ask(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, to)
+                .apply { clipData = android.content.ClipData.newRawUri("", to); addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION) }, 13) },
+        Choice("Document scan", R.drawable.ic_scan) { scan() }))
+
+    @Suppress("DEPRECATION")
+    private fun ask(i: Intent, code: Int) { page.finishText(); runCatching { startActivityForResult(i, code) }.onFailure { say("No app on this tablet can do that") } }
+
+    @Suppress("DEPRECATION")
+    private fun scan() {
+        val o = com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.Builder().setGalleryImportAllowed(true)
+            .setResultFormats(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.RESULT_FORMAT_JPEG, com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+            .setScannerMode(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
+        com.google.mlkit.vision.documentscanner.GmsDocumentScanning.getClient(o).getStartScanIntent(this)
+            .addOnSuccessListener { runCatching { startIntentSenderForResult(it, 14, null, 0, 0, 0) } }
+            .addOnFailureListener { say("The scanner isn't ready. Check the internet once and try again.") }
+    }
+
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        super.onActivityResult(code, result, data)
+        if (result != RESULT_OK) return
+        when (code) {
+            11 -> data?.data?.let(::takePdf)
+            12 -> takePictures(data?.clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } } ?: listOfNotNull(data?.data))
+            13 -> shot?.let { takePictures(listOf(android.net.Uri.fromFile(it))) }
+            14 -> com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult.fromActivityResultIntent(data)?.let { r ->
+                val pdf = r.pdf; if (page.stack != null && pdf != null) takePdf(pdf.uri) else takePictures(r.pages?.map { it.imageUri } ?: emptyList()) }
+            Export.PLACE -> Export.placed(this, code, data)
+        }
+    }
+
+    fun takePictures(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        val note = page.note
+        kotlin.concurrent.thread {
+            val pics = uris.mapNotNull { u -> runCatching { Photos.take(u) }.getOrNull() }
+            runOnUiThread { if (page.note != note) return@runOnUiThread
+                if (pics.isEmpty()) say("This picture can't be opened") else { page.tool = Tool.LASSO; applyTools(); page.addPictures(pics) } }
+        }
+    }
+
+    /** On sheets a PDF's pages become pages of the note; on an infinite page they are placed one below the other. */
+    fun takePdf(uri: android.net.Uri) {
+        val note = page.note; val sheets = page.stack != null; val id = java.util.UUID.randomUUID().toString()
+        say("Adding the PDF…")
+        kotlin.concurrent.thread {
+            val file = Pdfs.file(this, id)
+            val made = runCatching {
+                contentResolver.openInputStream(uri)!!.use { a -> file.outputStream().use { a.copyTo(it) } }
+                val all = Pdfs.sheets(this, id)
+                if (sheets) all to emptyList() else all to android.graphics.pdf.PdfRenderer(android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)).use { d ->
+                    all.take(60).map { p -> Photos.keep(Pdfs.draw(d, p.pdfPage, android.graphics.RectF(0f, 0f, PAGE_W.toFloat(), p.h.toFloat()), 1.8), sharp = false) } }
+            }.getOrNull()
+            if (made == null || !sheets) file.delete()
+            runOnUiThread { when {
+                made == null -> say("This PDF can't be opened. It may be locked with a password.")
+                page.note != note -> Unit
+                sheets -> page.addSheets(made.first)
+                else -> { page.tool = Tool.LASSO; applyTools(); page.addPictures(made.second, column = true); if (made.first.size > 60) say("Only the first 60 pages were added") }
+            } }
+        }
+    }
+
+    private fun export(build: (Export.Note) -> List<java.io.File>, then: (List<java.io.File>) -> Unit) { page.finishText(); page.save(); Export.make(this, store, listOf(page.note), build, then) }
+
+    /** What a note can be turned into; the same choices for sharing and for saving. */
+    private fun forms(anchor: View, pdf: (List<java.io.File>) -> Unit, pictures: (List<java.io.File>) -> Unit) {
+        val n = page.stack?.pages?.size ?: 1; val at = page.current
+        Panel.menu(frame, anchor, buildList {
+            add(Choice("PDF", R.drawable.ic_pdf) { export({ listOf(Export.pdf(this@MainActivity, it)) }, pdf) })
+            add(Choice(if (n > 1) "Image of this page" else "Image", R.drawable.ic_image) { export({ Export.pictures(this@MainActivity, it, at) }, pictures) })
+            if (n > 1) add(Choice("Images of all $n pages", R.drawable.ic_pages) { export({ Export.pictures(this@MainActivity, it) }, pictures) })
+        })
+    }
+
     private fun more(anchor: View) = Panel.menu(frame, anchor, listOf(
+        Choice("Share") { forms(anchor, { Export.share(this, it) }, { Export.share(this, it) }) },
+        Choice("Save as file") { forms(anchor, { Export.saveAs(this, it[0]) }, { Export.gallery(this, it) }) },
+        Choice("Print") { export({ listOf(Export.pdf(this, it)) }) { Export.print(this, it[0]) } },
         Choice("Note style") { showPapers(anchor) },
         Choice(if (fav) "Remove from favourites" else "Add to favourites") { fav = !fav; store.favourite(page.note, fav) },
         Choice("Move to recycle bin") { store.trash(page.note, true); leave() }))
 
     /** Hides the tools; the pen then scrolls like a finger. */
     private fun read(on: Boolean) {
-        if (on) { page.finishText(); page.unpick(); choices.hide() }
+        if (on) { page.finishText(); page.unpick(); page.closePad(); choices.hide() }
         page.reading = on
         readButton.background = if (on) Ui.ripple(Ui.oval(0xFFD6D6DA.toInt()), 22 * dp, false) else Ui.ripple(null, 22 * dp, false)
         slide(strip, !on, 43)
@@ -366,6 +488,9 @@ class MainActivity : Activity(), PenDesk {
         tools[Tool.LASER] = ToolIcon(this, Tool.LASER).also { v -> v.contentDescription = "Laser pointer"; v.setOnClickListener { take(Tool.LASER, v) }; tray.addView(v, LinearLayout.LayoutParams(px(43), px(43))) }
         lock = tool(R.drawable.ic_unlock_page, "Lock canvas") { page.locked = !page.locked; applyTools(); say(if (page.locked) "Canvas locked" else "Canvas unlocked") } as ImageView
         widths = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }.also { tray.addView(it) }
+        padButton = tool(R.drawable.ic_easy_pad, "Easy writing pad") {
+            if (page.padOpen) page.closePad() else { if (page.tool == Tool.LASSO || page.tool == Tool.TEXT || page.tool == Tool.LASER) { page.tool = Tool.PEN; applyTools() }; page.openPad() }
+        } as ImageView
         shapes = tool(R.drawable.ic_shapes, "Auto-fix shapes") { kit.fixShapes = !kit.fixShapes; applyTools(); say(if (kit.fixShapes) "Shapes are tidied as you draw" else "Shapes stay as you draw them") } as ImageView
         tail = divider().also { tray.addView(it) }
         back = tool(R.drawable.ic_return, "Go back to where I was") { page.flyReturn() }
@@ -406,7 +531,7 @@ class MainActivity : Activity(), PenDesk {
         page.laser.style = kit.laserStyle; page.laser.rainbow = kit.laserRainbow; page.laser.color = kit.laserColor
         for ((t, v) in tools) { v.tip = kit.pen.tip; v.show(t == page.tool, when (t) { Tool.PEN -> kit.pen.color; Tool.HIGHLIGHTER -> kit.high.color; Tool.LASER -> kit.laserColor; Tool.STYLE -> kit.styleColor; else -> Color.WHITE }) }
         fun lit(v: ImageView, on: Boolean) { v.background = if (on) Ui.ripple(Ui.oval(0xFF505052.toInt()), px(17).toFloat()).let { android.graphics.drawable.InsetDrawable(it, px(5)) } else Ui.ripple(null, px(21).toFloat()); v.setPadding(px(11), px(11), px(11), px(11)) }
-        lock.setImageResource(if (page.locked) R.drawable.ic_lock_page else R.drawable.ic_unlock_page); lit(lock, page.locked); lit(shapes, kit.fixShapes)
+        lock.setImageResource(if (page.locked) R.drawable.ic_lock_page else R.drawable.ic_unlock_page); lit(lock, page.locked); lit(shapes, kit.fixShapes); lit(padButton, page.padOpen)
 
         val writing = page.tool == Tool.PEN || page.tool == Tool.HIGHLIGHTER
         colours.removeAllViews()

@@ -10,7 +10,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "2.3.1"
+        versionName = "2.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -38,6 +38,8 @@ dependencies {
     implementation("androidx.ink:ink-strokes:$ink")
     implementation("androidx.recyclerview:recyclerview:1.4.0")
     implementation("androidx.input:input-motionprediction:1.0.1")
+    implementation("androidx.core:core:1.13.1")
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")

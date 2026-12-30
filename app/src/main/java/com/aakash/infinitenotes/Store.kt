@@ -43,6 +43,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
 class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 4) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    init { Photos.app = context }
 
     override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
 
@@ -100,7 +101,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             // Notes that are in no folder, or whose folder is gone, live beside the folders.
             is Where.Folders -> "deleted=0 AND IFNULL(folder,'') NOT IN (SELECT id FROM folder WHERE deleted=0)"
             is Where.In -> { args = arrayOf(where.folder.id); "deleted=0 AND folder=?" }
-            is Where.Search -> { args = arrayOf(where.text, where.text); "deleted=0 AND (instr(lower(title),lower(?))>0 OR id IN (SELECT note FROM item WHERE deleted=0 AND text IS NOT NULL AND instr(lower(text),lower(?))>0))" }
+            is Where.Search -> { args = arrayOf(where.text, where.text); "deleted=0 AND (instr(lower(title),lower(?))>0 OR id IN (SELECT note FROM item WHERE deleted=0 AND kind=$TEXT AND instr(lower(text),lower(?))>0))" }
         }
         val order = (if (favFirst) "fav DESC," else "") + if (where is Where.Imported) "imported DESC" else sort.sql
         folders to db.rawQuery("SELECT id,title,folder,kind,updated,created,fav FROM note WHERE $filter ORDER BY $order", args)
@@ -156,9 +157,11 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun purge(id: String) = io.execute {
         val db = writableDatabase
         val pdfs = db.rawQuery("SELECT DISTINCT pdf FROM page WHERE note=? AND pdf IS NOT NULL", arrayOf(id)).all { it.getString(0) }
+        val shots = db.rawQuery("SELECT DISTINCT text FROM item WHERE note=? AND kind=$IMAGE", arrayOf(id)).all { it.getString(0).substringBefore('|') }.toSet()
         for (t in listOf("item", "page")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
         db.execSQL("UPDATE note SET deleted=2, title='' WHERE id=?", arrayOf(id))
         thumb(id).delete()
+        for (f in shots) if (db.rawQuery("SELECT 1 FROM item WHERE kind=$IMAGE AND instr(text,?)>0 LIMIT 1", arrayOf(f)).use { !it.moveToFirst() }) Photos.file(f).delete()
         for (f in pdfs) if (db.rawQuery("SELECT 1 FROM page WHERE pdf=? LIMIT 1", arrayOf(f)).use { !it.moveToFirst() }) Pdfs.file(context, f).delete()
     }
 

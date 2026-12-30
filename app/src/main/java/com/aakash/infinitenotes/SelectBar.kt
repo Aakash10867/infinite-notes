@@ -19,7 +19,7 @@ class SelectBar(c: Context) : LinearLayout(c) {
     /** Shows [actions] above [box], or under it when there is no room. */
     fun show(box: RectF, actions: List<Pair<String, (View) -> Unit>>) {
         val want = actions.joinToString { it.first }
-        if (want != key) {
+        if (want != key || visibility != View.VISIBLE) {
             key = want; removeAllViews()
             for ((n, f) in actions) addView(if (n == "More") context.iconButton(R.drawable.ic_more, "More actions", Ui.TEXT, 36, 8, f) else context.label(n, 14.5f, bold = true).apply {
                 gravity = Gravity.CENTER; contentDescription = n; setPadding(px(10), 0, px(10), 0); background = Ui.ripple(null, px(9).toFloat()); setOnClickListener(f) }, LayoutParams(-2, px(42)))

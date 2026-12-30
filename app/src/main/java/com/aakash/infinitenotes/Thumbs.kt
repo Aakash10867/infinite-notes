@@ -31,7 +31,8 @@ object Thumbs {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(b); val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         canvas.drawColor(tint)
-        for (high in booleanArrayOf(true, false)) for (i in ink) if (i.item.kind.high == high) Papers.sketch(canvas, i.item, i.x, i.y, i.k, paint)
+        for (i in ink) if (i.item.pictured) Photos.draw(canvas, i.item, i.x, i.y, i.k)
+        for (high in booleanArrayOf(true, false)) for (i in ink) if (i.item.kind.high == high && !i.item.pictured) Papers.sketch(canvas, i.item, i.x, i.y, i.k, paint)
         write(b, out)
     }
 
