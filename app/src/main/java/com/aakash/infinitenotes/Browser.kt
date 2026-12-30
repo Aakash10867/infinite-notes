@@ -68,7 +68,7 @@ if(form&&form.post&&form.url.split('#')[0]===u.split('#')[0])fetch(u,{method:'PO
     }
     private var file = ""
     private fun temp() = File(act.cacheDir, "made.tmp")
-    private fun end(got: Styles.Own?, token: String) { if (token.isNotEmpty() && token != want) return; removeCallbacks(giveUp); want = ""; busy = false; if (got != null) { say("Added to your styles"); added(got) } else say("This file couldn't be added") }
+    private fun end(got: Styles.Own?, token: String) { if (token.isNotEmpty() && token != want) return; removeCallbacks(giveUp); want = ""; busy = false; if (got != null) { say("Added to your styles"); added(got) } else say("This one couldn't be added. Try the button at the top right") }
 
     /** Asks the page, and any page inside it, for the file it calls [url]. */
     private fun fromPage(url: String, name: String) {
@@ -93,6 +93,9 @@ if(form&&form.post&&form.url.split('#')[0]===u.split('#')[0])fetch(u,{method:'PO
             hint = "Search for a page style"; setHintTextColor(Ui.SOFT); setTextColor(Ui.TEXT); textSize = 15.5f; isSingleLine = true; background = Ui.round(0xFF3A3A3D.toInt(), 20 * dp); setPadding(px(16), 0, px(16), 0); imeOptions = EditorInfo.IME_ACTION_SEARCH; contentDescription = "Search templates"
             setOnEditorActionListener { v, _, _ -> val t = v.text.toString().trim(); if (t.isNotEmpty()) web.loadUrl(if (t.startsWith("https://")) t else search(t)); clearFocus(); act.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0); true }
         }, LayoutParams(0, px(40), 1f).apply { marginStart = px(4); marginEnd = px(8) })
+        // For a site that will not work in here: download it there, then add it under Custom.
+        top.addView(act.iconButton(R.drawable.ic_open_out, "Open in browser", Ui.TEXT, 44, 11) {
+            runCatching { act.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(web.url ?: start))) }.onSuccess { android.widget.Toast.makeText(act, "Download it there, then add it here with Custom, +, PDF or image", android.widget.Toast.LENGTH_LONG).show() }.onFailure { say("No browser found") } })
         addView(top, LayoutParams(-1, px(56)))
         addView(act.label("Download a PDF, or press and hold a picture. It is added to your page styles.", 13f, 0xFF4A4A4E.toInt()).apply { setBackgroundColor(0xFFF1F2F5.toInt()); setPadding(px(16), px(7), px(16), px(7)) }, LayoutParams(-1, -2))
         addView(bar, LayoutParams(-1, px(3)))
@@ -126,7 +129,7 @@ if(form&&form.post&&form.url.split('#')[0]===u.split('#')[0])fetch(u,{method:'PO
         if (!own && !inside && !url.startsWith("https://") && !url.startsWith("http://")) { say("This one can't be downloaded here"); return }
         busy = true; say("Adding…")
         if (own) { fromPage(url, name); return }
-        if (inside) { fromData(url, name); return }
+        if (inside) { fromData(url, "My style.pdf"); return }
          val agent = web.settings.userAgentString; val cookie = CookieManager.getInstance().getCookie(url); val from = web.url
         kotlin.concurrent.thread {
             val f = File(act.cacheDir, "style.tmp")
