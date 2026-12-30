@@ -1,0 +1,44 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+android {
+    namespace = "com.aakash.infinitenotes"
+    compileSdk = 36
+    defaultConfig {
+        applicationId = "com.aakash.infinitenotes"
+        minSdk = 29
+        targetSdk = 36
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "0.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    signingConfigs {
+        // A fixed debug key, so every new APK installs over the old one and keeps the notes.
+        create("fixed") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
+        }
+    }
+    buildTypes {
+        debug { signingConfig = signingConfigs["fixed"] }
+        release { signingConfig = signingConfigs["fixed"]; isMinifyEnabled = false }
+    }
+    testBuildType = "debug"
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+}
+kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
+dependencies {
+    val ink = "1.0.0"
+    implementation("androidx.ink:ink-authoring:$ink")
+    implementation("androidx.ink:ink-brush:$ink")
+    implementation("androidx.ink:ink-geometry:$ink")
+    implementation("androidx.ink:ink-nativeloader:$ink")
+    implementation("androidx.ink:ink-rendering:$ink")
+    implementation("androidx.ink:ink-strokes:$ink")
+    implementation("androidx.input:input-motionprediction:1.0.1")
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+}

@@ -1,0 +1,53 @@
+name: APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.13" }
+      - run: gradle testDebugUnitTest assembleRelease assembleDebug --stacktrace
+      - run: cp app/build/outputs/apk/release/app-release.apk InfiniteNotes.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: InfiniteNotes, path: InfiniteNotes.apk }
+  tablet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.13" }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - run: gradle assembleDebug assembleDebugAndroidTest
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_tablet
+          disable-animations: false
+          script: |
+            adb logcat -c
+            gradle connectedDebugAndroidTest || touch failed
+            mkdir -p shots; adb pull /sdcard/Android/media/com.aakash.infinitenotes shots || true
+            adb shell dumpsys gfxinfo com.aakash.infinitenotes > shots/gfx.txt || true
+            adb logcat -d > shots/log.txt
+            test ! -f failed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: |
+            shots
+            app/build/reports/androidTests
