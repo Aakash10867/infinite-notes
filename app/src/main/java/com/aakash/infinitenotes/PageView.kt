@@ -1388,6 +1388,7 @@ class PageView(context: Context, private val store: Store) :
                 canvas.drawRect(spot.left - dp, spot.top, spot.right + dp, spot.bottom + 2 * dp, fill)
                 canvas.save()
                 canvas.clipRect(spot)
+                spot.bottom = y + p.h.toFloat() * s // uncovered at its own size, never squashed
                 Papers.draw(canvas, p, x, y, s, fill)
                 if (p.pdf != null) {
                     pdfs.page(p, pdfWidth)?.let { canvas.drawBitmap(it, null, spot, picture) }
