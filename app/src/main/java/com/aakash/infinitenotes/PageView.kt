@@ -38,7 +38,7 @@ enum class Tool { PEN, HIGHLIGHTER, ERASER }
 
 /** An open note: one infinite page, or a stack of sheets. The pen writes, fingers move and zoom. */
 @SuppressLint("ViewConstructor")
-class PageView(context: Context, private val store: Store, val note: String) :
+class PageView(context: Context, private val store: Store) :
     FrameLayout(context), InProgressStrokesFinishedListener {
 
     var tool = Tool.PEN
@@ -50,7 +50,11 @@ class PageView(context: Context, private val store: Store, val note: String) :
     var eraseWhole = false
     var onChange: () -> Unit = {}
 
-    val scene = Scene()
+    var scene = Scene()
+        private set
+    /** The open note. */
+    var note = ""
+        private set
     var camera = Camera.HOME
         private set
 
@@ -70,7 +74,9 @@ class PageView(context: Context, private val store: Store, val note: String) :
         private set
     var tint = -1
         private set
-    val pdfs = Pdfs(context) { dry.invalidate(); onPicture() }
+    var pdfs = newPdfs()
+        private set
+    private fun newPdfs() = Pdfs(context) { dry.invalidate(); onPicture() }
     var onPicture: () -> Unit = {}
     private val paged get() = stack != null
     /** Zoom at which a sheet fills the width. */
@@ -86,7 +92,7 @@ class PageView(context: Context, private val store: Store, val note: String) :
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
         if (w == 0 || h == 0) return
-        if (ow == 0) read() else stack?.let {
+        if (ow == 0) { if (note.isNotEmpty()) read() } else stack?.let {
             // Turning the tablet keeps the same place in the same page.
             val page = current; val into = (camera.y - Big.ZERO) - it.tops[page]
             lay(it.pages)
@@ -103,7 +109,26 @@ class PageView(context: Context, private val store: Store, val note: String) :
         wet.eagerInit()
     }
 
-    private fun read() = store.load(note,
+    /**
+     * Shows another note in this same view. The live pen surface is never torn down between notes:
+     * Android can crash if that happens while it is still drawing.
+     */
+    fun open(id: String) {
+        if (id == note) return
+        stopMotion(); removeCallbacks(sharpen)
+        wet.cancelUnfinishedStrokes(); pending.clear()
+        inkId = null; erasing = false; penTap = -1; fingers = 0; pull = 0f
+        pdfs.close(); pdfs = newPdfs()
+        note = id; loaded = false; scene = Scene(); stack = null; nextZ = 1.0
+        paper = Papers.DOTS; tint = -1
+        undos.clear(); redos.clear(); trail.clear()
+        look(Camera.HOME)
+        if (width > 0) read()
+    }
+
+    private fun read() { val id = note; load(id) { f -> post { if (note == id) f() } } }
+
+    private fun load(id: String, post: (() -> Unit) -> Unit) = store.load(id,
         head = { h -> post {
             paper = h.paper; tint = h.tint
             if (h.kind == PAGED) {

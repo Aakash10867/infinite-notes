@@ -2,6 +2,7 @@ package com.aakash.infinitenotes
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -61,7 +62,7 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         store = Store.get(this)
-        page = PageView(this, store, intent.getStringExtra("note") ?: return finish())
+        page = PageView(this, store)
         restore()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -77,6 +78,7 @@ class MainActivity : Activity() {
         setContentView(frame)
         page.onChange = ::refresh
         page.onPicture = { sorter?.redraw() }
+        page.open(state?.getString("note") ?: intent.getStringExtra("note") ?: "")
         refresh()
     }
 
@@ -97,13 +99,25 @@ class MainActivity : Activity() {
         return super.dispatchTouchEvent(copy).also { copy.recycle() }
     }
 
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        closeSorter()
+        i.getStringExtra("note")?.let(page::open)
+        refresh()
+    }
+
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("note", page.note) }
+
+    /** Back to the library. This screen stays ready behind it, so the next note opens at once. */
+    private fun leave() = startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+
     override fun onPause() { super.onPause(); if (::page.isInitialized) page.save() }
 
     override fun onDestroy() { super.onDestroy(); if (::page.isInitialized) page.pdfs.close() }
 
     @Deprecated("Deprecated in Java")
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() { if (sorter != null) closeSorter() else super.onBackPressed() }
+    @Suppress("MissingSuperCall")
+    override fun onBackPressed() { if (sorter != null) closeSorter() else leave() }
 
     private fun closeSorter() { frame.removeView(sorter); sorter = null }
 
@@ -150,7 +164,7 @@ class MainActivity : Activity() {
     private fun buildBar() {
         undo = icon(R.drawable.ic_undo, "Undo") { page.undo() }
         redo = icon(R.drawable.ic_redo, "Redo") { page.redo() }
-        bar.addView(icon(R.drawable.ic_back, "All notes") { finish() })
+        bar.addView(icon(R.drawable.ic_back, "All notes") { leave() })
         bar.addView(undo); bar.addView(redo); bar.addView(divider())
         for ((t, r, n) in listOf(Triple(Tool.PEN, R.drawable.ic_pen, "Pen"),
             Triple(Tool.HIGHLIGHTER, R.drawable.ic_highlighter, "Highlighter"), Triple(Tool.ERASER, R.drawable.ic_eraser, "Eraser")))

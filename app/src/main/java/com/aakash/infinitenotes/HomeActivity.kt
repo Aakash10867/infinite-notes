@@ -107,8 +107,8 @@ class HomeActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Java")
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() { if (!up()) super.onBackPressed() }
+    @Suppress("MissingSuperCall")
+    override fun onBackPressed() { if (!up()) moveTaskToBack(true) }
 
     private fun up(): Boolean {
         if (trash) trash = false else if (path.isNotEmpty()) path.removeAt(path.size - 1) else return false
@@ -129,7 +129,7 @@ class HomeActivity : Activity() {
         }
     }
 
-    private fun open(id: String) = startActivity(Intent(this, MainActivity::class.java).putExtra("note", id))
+    private fun open(id: String) = startActivity(Intent(this, MainActivity::class.java).putExtra("note", id).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
 
     private fun now() = SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(Date())
 
