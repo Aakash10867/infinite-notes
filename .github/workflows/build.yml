@@ -40,8 +40,11 @@ jobs:
           disable-animations: false
           script: |
             adb logcat -c
-            gradle connectedDebugAndroidTest || touch failed
-            mkdir -p shots; adb pull /sdcard/Android/media/com.aakash.infinitenotes shots || true
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w com.aakash.infinitenotes.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
+            grep -q "^OK" result.txt || touch failed
+            mkdir -p shots; cp result.txt shots; adb pull /sdcard/Android/media/com.aakash.infinitenotes shots || true
             adb shell dumpsys gfxinfo com.aakash.infinitenotes > shots/gfx.txt || true
             adb logcat -d > shots/log.txt
             test ! -f failed
