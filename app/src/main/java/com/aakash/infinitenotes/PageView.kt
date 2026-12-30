@@ -330,7 +330,7 @@ class PageView(context: Context, private val store: Store) :
                 else if (erasing) { moveErase(ev); endErase() } else finishInk(ev, id)
             }
             MotionEvent.ACTION_CANCEL -> {
-                penTap = -1
+                penTap = -1; trace("cancel $inkId")
                 removeCallbacks(stillness)
                 if (lasing) { lasing = false; laser.up() }
                 dropGuide()
@@ -341,6 +341,9 @@ class PageView(context: Context, private val store: Store) :
         }
     }
 
+    /** One line per stroke stage in the system log, to prove that nothing written is ever lost. */
+    private fun trace(what: String) { android.util.Log.d("INK", what) }
+
     private fun startInk(ev: MotionEvent, id: Int) {
         val st = stack
         val n = st?.at((camera.y - Big.ZERO) + ev.y / camera.scale) ?: 0
@@ -349,6 +352,7 @@ class PageView(context: Context, private val store: Store) :
         val p = Pending(camera, st?.pages?.get(n), st?.tops?.get(n) ?: 0.0, kind, color, thickness * grow)
         if (straight) { guide = Line(p, ev.x, ev.y, ev.pressure); return }
         inkId = wet.startStroke(ev, id, Ink.brush(p.kind, p.color, p.width)).also { pending[it] = p }
+        trace("start ${pending.size}")
         traceX.clear(); traceY.clear(); press = ev.pressure
         restX = ev.x; restY = ev.y
         follow(ev)
@@ -357,6 +361,7 @@ class PageView(context: Context, private val store: Store) :
 
     private fun finishInk(ev: MotionEvent, id: Int) {
         removeCallbacks(stillness)
+        trace("lift $inkId")
         inkId?.let { wet.finishStroke(ev, id, it) }
         inkId = null
     }
@@ -368,8 +373,9 @@ class PageView(context: Context, private val store: Store) :
     /** Live ink is done: hand it to the page in the same frame, so nothing flickers. */
     override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
         for ((id, s) in strokes) {
-            val p = pending.remove(id) ?: continue
-            if (s.inputs.size == 0) continue
+            val p = pending.remove(id)
+            trace("done known=${p != null} points=${s.inputs.size}")
+            if (p == null || s.inputs.size == 0) continue
             val item = item(p, p.kind, Ink.points(s.inputs))
             item.mesh = s; item.detail = 0
             val covered = if (fitText && p.kind.high) cover(p, item.pts) else null
@@ -387,7 +393,7 @@ class PageView(context: Context, private val store: Store) :
 
     private fun commit(item: Item) {
         if (item.mesh == null) Ink.shape(item)
-        scene.add(item)
+        scene.add(item); trace("kept ${scene.items.size}")
         store.apply(note, emptyList(), listOf(item))
         remember(Edit(emptyList(), listOf(item)))
     }
@@ -433,6 +439,7 @@ class PageView(context: Context, private val store: Store) :
         val p = pending[id] ?: return@Runnable
         val s = Shapes.find(traceX.toFloatArray(), traceY.toFloatArray(), traceX.size, true, dp) ?: return@Runnable
         pending.remove(id); inkId = null
+        trace("held ${s.kind} left=${pending.size}")
         wet.cancelStroke(id)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         guide = if (s.kind == Shapes.Kind.LINE) Line(p, s.x[0], s.y[0], press).also { it.to(s.x.last(), s.y.last()) }
