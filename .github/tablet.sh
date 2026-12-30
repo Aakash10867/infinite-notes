@@ -3,6 +3,10 @@
 APP=com.aakash.infinitenotes
 A="timeout -k 5 60 adb"
 mkdir -p shots
+# The simulator's own apps must not cover ours with "isn't responding" boxes or eat its time.
+$A shell settings put global hide_error_dialogs 1
+for p in com.google.android.gm com.google.android.youtube com.google.android.apps.messaging com.google.android.apps.photos com.android.chrome com.google.android.apps.wellbeing com.google.android.as com.google.android.googlequicksearchbox; do $A shell pm disable-user --user 0 $p >/dev/null 2>&1; done
+sleep 20
 $A logcat -c; $A logcat -G 16M
 $A install -r app/build/outputs/apk/debug/app-debug.apk
 $A install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
