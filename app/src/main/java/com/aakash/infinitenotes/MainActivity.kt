@@ -100,8 +100,7 @@ class MainActivity : Activity(), PenDesk {
         page.onArea = { r -> choices.show(r, listOf("Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Tap with the lasso to paste") },
             "Share" to { _ -> Export.share(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))) }, "Save as image" to { _ -> Export.gallery(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))); page.unpick() })) }
         page.onPinned = { r, i -> choices.show(r, listOf("Unlock" to { _ -> page.unlock(i) })) }
-        val seen = getSharedPreferences("hints", MODE_PRIVATE); page.gapHint = !seen.getBoolean("gap", false)
-        page.onInserted = { seen.edit().putBoolean("gap", true).apply(); snack("Page added", "Undo") { page.undo() } }
+        page.onInserted = { snack("Page added", "Undo") { page.undo() } }
         page.onHold = { page.tool = Tool.LASSO; applyTools() }
         page.onPad = { y -> padHead.visibility = if (y == null) View.GONE else View.VISIBLE; if (y != null) padHead.translationY = y; bar?.visibility = if (y != null || page.reading) View.GONE else View.VISIBLE; applyTools() }
         page.onBlank = { x, y -> if (page.canPaste) choices.show(android.graphics.RectF(x, y + px(40), x, y + px(40)), listOf("Paste" to { _ -> page.paste(x, y) })) else choices.hide() }

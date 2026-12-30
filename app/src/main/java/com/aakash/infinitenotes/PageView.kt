@@ -35,10 +35,8 @@ import kotlin.math.pow
 /** How long the pen must rest before a stroke is straightened. */
 private const val HOLD = 600L
 private const val EXACT = 64
-/** How far to pull up, in dp, before letting go adds a sheet. */
-private const val PULL = 150f
 /** How much of the finger's movement a pull follows. */
-private const val GIVE = 0.62f
+private const val GIVE = 0.7f
 private const val MIN_ZOOM = 0.75
 private const val MAX_ZOOM = 6.0
 
@@ -139,7 +137,7 @@ class PageView(context: Context, private val store: Store) :
      */
     fun open(id: String) {
         if (id == note) return
-        finishText(); unpick(); closePad()
+        finishText(); unpick(); closePad(); opening?.end()
         stopMotion(); removeCallbacks(sharpen); removeCallbacks(advance); removeCallbacks(held)
         wet.cancelUnfinishedStrokes(); pending.clear()
         inkId = null; erasing = false; penTap = -1; fingers = 0; pull = 0f
@@ -203,8 +201,7 @@ class PageView(context: Context, private val store: Store) :
     /** Adds a sheet so that it becomes page number [at] (from 0), on the same paper as the one before it. */
     fun addPage(at: Int) {
         val st = stack ?: return
-        val like = st.pages[(at - 1).coerceAtLeast(0)]; val own = Styles.own(like.pdf)
-        val new = Page(UUID.randomUUID().toString(), like.h, like.paper, like.tint, if (own) like.pdf else null, if (own) like.pdfPage else 0)
+        val new = another(at)
         setPages(st.pages.toMutableList().apply { add(at, new) })
         goTo(at)
     }
@@ -299,6 +296,7 @@ class PageView(context: Context, private val store: Store) :
         val type = ev.getToolType(ev.actionIndex)
         val stylus = !reading && (type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER)
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            opening?.end()
             padding = false; eaten = false; boxing = NONE; barring = false
             if (!stylus && SystemClock.uptimeMillis() - barAt < 1300 && ev.x > width - 26 * dp) bar()?.let { if (ev.y > it.top - 14 * dp && ev.y < it.bottom + 14 * dp) { barring = true; barY = ev.y; stopMotion(); fingers = 0 } }
             pad?.let {
@@ -1133,13 +1131,13 @@ class PageView(context: Context, private val store: Store) :
                     zoomed = true
                 }
                 val before = pull
-                stack?.let { if (!zoomed) pull += max(0.0, ((c.y - it.bound(c, width.toDouble(), usable.toDouble()).y) * c.scale) * GIVE).toFloat() }
-                if (before < PULL * dp && pull >= PULL * dp) performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                stack?.let { if (!zoomed) pull += max(0.0, ((c.y - it.bound(c, width.toDouble(), usable.toDouble()).y) * c.scale) * (if (pull > full) GIVE * .35f else GIVE)).toFloat() }
+                if (before < full && pull >= full) performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 look(c)
             }
             MotionEvent.ACTION_UP -> {
                 fingers = 0
-                if (pull > 0) { release(); return }
+                if (pull > 0) { speed?.computeCurrentVelocity(1000); release(-(speed?.yVelocity ?: 0f)); return }
                 if (zoomed && paged) { settle(); return }
                 if (!moved) { if (!locked) tap(ev.x, ev.y) } else if (!zoomed) {
                     speed?.computeCurrentVelocity(1000)
@@ -1174,10 +1172,32 @@ class PageView(context: Context, private val store: Store) :
         }
     }
 
-    private fun release() {
+    /** How far the last page must be pulled up before letting go adds another. */
+    private val full get() = min(260 * dp, usable * .3f)
+
+    /** Lets go of a pull, [v] being how fast the finger was moving up. */
+    private fun release(v: Float) {
         val from = pull
-        if (from >= PULL * dp) { pull = 0f; addPage(stack!!.pages.size); return }
-        animate { t -> pull = from * (1 - (t / 0.18)).coerceAtLeast(0.0).toFloat(); dry.invalidate(); pull > 0 }
+        if (from < full) { animate { t -> val u = (t / .3).coerceAtMost(1.0); pull = (from * (1 - u).pow(3)).toFloat(); dry.invalidate(); u < 1 }; return }
+        // The new page takes the place of the space that was pulled open, so nothing on screen jumps.
+        val st = stack!!; val new = another(st.pages.size); newborn = new.id; bornAt = SystemClock.uptimeMillis()
+        setPages(st.pages + new); pull = 0f; look(camera.pan(0.0, -from.toDouble()))
+        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        // Then it carries on a little with the speed of the pull and springs back into place.
+        val v0 = v.coerceIn(0f, 3200 * dp).toDouble(); val to = min(v0 * .085, usable * .2); val w = 13.0; val z = .58; val wd = w * kotlin.math.sqrt(1 - z * z); var done = 0.0
+        animate { t ->
+            val at = to - exp(-z * w * t) * (to * kotlin.math.cos(wd * t) + (z * w * to - v0 * .55) / wd * kotlin.math.sin(wd * t))
+            look(camera.pan(0.0, done - at)); done = at; t < .9
+        }
+    }
+    /** The page that was just added at the end; it rises into view. */
+    private var newborn = ""
+    private var bornAt = 0L
+
+    /** A page like the one before position [at]. */
+    private fun another(at: Int): Page {
+        val like = stack!!.pages[(at - 1).coerceAtLeast(0)]; val own = Styles.own(like.pdf)
+        return Page(UUID.randomUUID().toString(), like.h, like.paper, like.tint, if (own) like.pdf else null, if (own) like.pdfPage else 0)
     }
 
     /** Which page has the strip below it at this point, or -1. A finger may miss the strip by [slack]. The end of the note has none: there you pull. */
@@ -1186,15 +1206,32 @@ class PageView(context: Context, private val store: Store) :
         val at = (camera.y - Big.ZERO) + (y + slack) / camera.scale; val n = st.at(at)
         for (k in intArrayOf(n - 1, n)) if (k in 0 until st.pages.size - 1) {
             val top = ((st.tops[k] + st.pages[k].h - (camera.y - Big.ZERO)) * camera.scale).toFloat(); val b = top + (st.gap * camera.scale).toFloat()
-            if (y > top - slack && y < b + slack) return k
+            if (y > top - slack && y < b + slack || hypot(x - plusX(), y - (top + b) / 2) < 12.5f * dp + slack) return k
         }
         return -1
     }
-    /** One tap between two pages puts a new one there. */
-    private fun insertPage(at: Int) { performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); gapHint = false; addPage(at); onInserted() }
+    private fun plusX() = ((PAGE_W / 2 - (camera.x - Big.ZERO)) * camera.scale).toFloat().coerceIn(30 * dp, max(30 * dp, width - 30 * dp))
+
+    /** One tap between two pages parts them, and a new one opens there. The page you were on stays where it is. */
+    private fun insertPage(at: Int) {
+        val st = stack ?: return
+        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); opening?.end()
+        val new = another(at); setPages(st.pages.toMutableList().apply { add(at, new) }); openAt = at; room = 0f
+        // Near the bottom there would be little of it to see, so the pages also move up a bit.
+        val strip = ((stack!!.tops[at] - (camera.y - Big.ZERO)) * camera.scale).toFloat(); val up = if (strip > usable * .66f) strip - usable * .45f else 0f; var done = 0f
+        opening = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 460; interpolator = android.view.animation.PathInterpolator(.3f, 0f, .1f, 1f)
+            addUpdateListener { room = it.animatedValue as Float; if (up > 0) { look(camera.pan(0.0, (done - up * room).toDouble())); done = up * room }; dry.invalidate() }
+            addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(a: android.animation.Animator) { room = 1f; openAt = -1; opening = null; dry.invalidate() } })
+            start()
+        }
+        onInserted()
+    }
     var onInserted: () -> Unit = {}
-    /** Until it has been done once, the strip between pages says what a tap there does. */
-    var gapHint = true
+    private var opening: android.animation.ValueAnimator? = null
+    /** Which page is opening up between two others, and how far, from 0 to 1. */
+    private var openAt = -1
+    private var room = 1f
 
     // ---- the bar at the right edge
 
@@ -1338,10 +1375,15 @@ class PageView(context: Context, private val store: Store) :
             val s = camera.scale.toFloat()
             val x = (-(camera.x - Big.ZERO) * camera.scale).toFloat()
             val y0 = camera.y - Big.ZERO
-            for (n in st.at(y0)..st.at(y0 + (height + pull) / camera.scale)) {
-                val p = st.pages[n]
+            // While a page opens between two others, those below it are still on their way down.
+            val shut = if (openAt in st.pages.indices) ((1 - room) * (st.pages[openAt].h + st.gap) * camera.scale).toFloat() else 0f
+            for (n in st.at(y0)..st.at(y0 + (height + pull + shut) / camera.scale)) {
+                val p = st.pages[n]; val part = if (n == openAt) room else 1f
+                val born = if (p.id == newborn) ((SystemClock.uptimeMillis() - bornAt) / 280f).coerceIn(0f, 1f) else 1f; val rise = (1 - born).pow(3)
+                if (born < 1) postInvalidateOnAnimation()
+                canvas.save(); slip = (if (shut > 0 && n > openAt) -shut else 0f) + rise * 46 * dp; canvas.translate(0f, slip)
                 val y = ((st.tops[n] - y0) * camera.scale).toFloat()
-                spot.set(x, y, x + PAGE_W.toFloat() * s, y + p.h.toFloat() * s)
+                spot.set(x, y, x + PAGE_W.toFloat() * s, y + p.h.toFloat() * s * part)
                 fill.color = 0x14000000
                 canvas.drawRect(spot.left - dp, spot.top, spot.right + dp, spot.bottom + 2 * dp, fill)
                 canvas.save()
@@ -1355,18 +1397,26 @@ class PageView(context: Context, private val store: Store) :
                     }
                 }
                 drawInk(canvas, p.id)
+                if (born < 1) { fill.color = 0xFFE6E6E8.toInt(); fill.alpha = (rise * 255).toInt(); canvas.drawRect(x, y, x + PAGE_W.toFloat() * s, y + p.h.toFloat() * s, fill); fill.alpha = 255 }
                 canvas.restore()
                 // Every page carries its number in its bottom right corner. While that corner is below the screen, the number waits at the screen's edge.
                 val foot = min(y + p.h.toFloat() * s, usable + pull) - 14 * dp
-                if (!magnified && foot > y + 34 * dp) { small.color = 0xFF9A9AA0.toInt(); canvas.drawText("${n + 1}/${st.pages.size}", min(x + PAGE_W.toFloat() * s, width.toFloat()) - 18 * dp, foot, small) }
-                if (!magnified && gapHint && n < st.pages.size - 1) { val top = y + p.h.toFloat() * s; val b = (st.gap * camera.scale).toFloat()
-                    small.color = 0xFF8E8E93.toInt(); small.textAlign = Paint.Align.CENTER; small.textSize = min(11 * dp, b * .66f); canvas.drawText("Tap here to add a page", width / 2f, top + b * .5f + small.textSize * .36f, small); small.textAlign = Paint.Align.RIGHT; small.textSize = 16 * dp }
+                if (!magnified && part == 1f && foot > y + 34 * dp) { small.color = 0xFF9A9AA0.toInt(); canvas.drawText("${n + 1}/${st.pages.size}", min(x + PAGE_W.toFloat() * s, width.toFloat()) - 18 * dp, foot, small) }
+                canvas.restore(); slip = 0f
+                if (!magnified && n < st.pages.size - 1) {
+                    val at = y + p.h.toFloat() * s + (st.gap * camera.scale / 2).toFloat() - if (shut > 0 && n >= openAt) shut else 0f
+                    // The strip it was tapped on hands its button over to the page that is opening.
+                    val a = if (shut > 0 && (n == openAt || n == openAt - 1)) room else 1f; val r = 11 * dp * (.6f + .4f * a); val px = plusX()
+                    fill.color = 0x1A000000; canvas.drawCircle(px, at + .8f * dp, r + .7f * dp, fill); fill.color = Color.WHITE; canvas.drawCircle(px, at, r, fill)
+                    ring.color = 0xFF69696C.toInt(); ring.alpha = (a * 255).toInt(); ring.strokeCap = Paint.Cap.ROUND; ring.strokeWidth = 1.6f * dp; val q = 4.6f * dp * a
+                    canvas.drawLine(px - q, at, px + q, at, ring); canvas.drawLine(px, at - q, px, at + q, ring); ring.alpha = 255; ring.strokeWidth = 1.5f * dp
+                }
             }
             canvas.restore()
             if (magnified) return
             if (pull > 0) {
                 // As in Samsung Notes: the page lifts off a grey space with a ring that fills up around an arrow.
-                val part = (pull / (PULL * dp)).coerceAtMost(1f); val cx = width / 2f; val r = 17.5f * dp; val cy = usable - pull + max(70 * dp, min(97 * dp, pull * .62f))
+                val part = (pull / full).coerceAtMost(1f); val cx = width / 2f; val r = 17.5f * dp; val cy = usable - pull + max(70 * dp, min(97 * dp, pull * .62f))
                 val tone = if (part < 1) 0xFF69696C.toInt() else 0xFF2E2E30.toInt(); val a = (part * 3).coerceAtMost(1f)
                 ring.color = tone; ring.alpha = (a * 255).toInt(); ring.strokeCap = Paint.Cap.ROUND; ring.strokeWidth = 1.6f * dp
                 canvas.drawArc(cx - r, cy - r, cx + r, cy + r, 90f, 360 * part, false, ring)
@@ -1383,13 +1433,17 @@ class PageView(context: Context, private val store: Store) :
             }
         }
 
+        /** How far the page being drawn is from where it belongs, while pages move apart. */
+        private var slip = 0f
+        private fun seen(i: Item): Boolean { val k = scene.k(i); val x = scene.ox(i); val y = scene.oy(i) + slip; return x + i.right * k > 0 && x + i.left * k < width && y + i.bottom * k > 0 && y + i.top * k < height }
+
         private fun drawInk(canvas: Canvas, page: String?) {
-            for (i in scene.items) if (i.pictured && i.page == page && i !in picked && scene.visible(i, width.toFloat(), height.toFloat())) {
+            for (i in scene.items) if (i.pictured && i.page == page && i !in picked && seen(i)) {
                 val k = scene.k(i); if (max(i.right - i.left, i.bottom - i.top) * k >= .7) Photos.draw(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), k.toFloat())
             }
             // Highlighter goes under the pen, so writing stays dark.
             for (high in booleanArrayOf(true, false)) for (i in scene.items) {
-                if (i.pictured || i.kind.high != high || i.page != page || i === hidden || i in picked || !scene.visible(i, width.toFloat(), height.toFloat())) continue
+                if (i.pictured || i.kind.high != high || i.page != page || i === hidden || i in picked || !seen(i)) continue
                 val k = scene.k(i)
                 if (max(i.right - i.left, i.bottom - i.top) * k < 0.7) continue
                 // Diving into the line itself: fade it out, or the screen would just be ink.
