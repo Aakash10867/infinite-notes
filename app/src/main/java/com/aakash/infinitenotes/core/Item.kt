@@ -31,6 +31,9 @@ val Int.tip get() = this and 15
 val Int.line get() = (this shr 4) and 3
 /** Straightened lines and tidied shapes: drawn through their points as they are, with sharp corners. */
 val Int.exact get() = this and 64 != 0
+/** Locked in place: nothing on the page can select, move, erase or recolour it. */
+const val PINNED = 128
+val Int.pinned get() = this and PINNED != 0
 val Int.high get() = tip == HIGHLIGHTER || tip == ROUND_HIGHLIGHTER
 
 /** One stroke. Never modified: erasing part of it replaces it with new pieces. */

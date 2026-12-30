@@ -28,7 +28,7 @@ import kotlin.math.ln
 object Ink {
     private val families = HashMap<Int, BrushFamily>()
 
-    @Synchronized private fun family(kind: Int): BrushFamily = families.getOrPut(kind) { make(kind) }
+    @Synchronized private fun family(kind: Int): BrushFamily = (kind and PINNED.inv()).let { k -> families.getOrPut(k) { make(k) } }
 
     fun brush(kind: Int, color: Int, width: Float, detail: Int = 0): Brush {
         var eps = 0.1f

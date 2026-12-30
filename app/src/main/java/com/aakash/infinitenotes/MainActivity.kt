@@ -95,10 +95,11 @@ class MainActivity : Activity(), PenDesk {
         onBack(::goBack)
         page.onChange = ::refresh
         page.onPick = { b -> if (b == null) choices.hide() else choices.show(b, listOf("Cut" to { _ -> page.copy(); page.deletePicked() }, "Copy" to { _ -> page.copy(); page.unpick() },
-            "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Crop" to { _ -> crop() }, "Change style" to { v -> stylePanel(v, true) }, "More" to ::moreChoices)
-            .filter { when (it.first) { "Paste" -> page.canPaste; "Crop" -> page.picked.singleOrNull()?.pictured == true; "Change style" -> page.picked.any { i -> !i.pictured }; else -> true } }) }
+            "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Crop" to { _ -> crop() }, "Lock" to { _ -> lockIt() }, "Change style" to { v -> stylePanel(v, true) }, "More" to ::moreChoices)
+            .filter { when (it.first) { "Paste" -> page.canPaste; "Crop" -> page.picked.singleOrNull()?.pictured == true; "Lock" -> page.picked.all { i -> i.pictured }; "Change style" -> page.picked.any { i -> !i.pictured }; else -> true } }) }
         page.onArea = { r -> choices.show(r, listOf("Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Tap with the lasso to paste") },
             "Share" to { _ -> Export.share(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))) }, "Save as image" to { _ -> Export.gallery(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))); page.unpick() })) }
+        page.onPinned = { r, i -> choices.show(r, listOf("Unlock" to { _ -> page.unlock(i) })) }
         page.onHold = { page.tool = Tool.LASSO; applyTools() }
         page.onPad = { y -> padHead.visibility = if (y == null) View.GONE else View.VISIBLE; if (y != null) padHead.translationY = y; bar?.visibility = if (y != null || page.reading) View.GONE else View.VISIBLE; applyTools() }
         page.onBlank = { x, y -> if (page.canPaste) choices.show(android.graphics.RectF(x, y + px(40), x, y + px(40)), listOf("Paste" to { _ -> page.paste(x, y) })) else choices.hide() }
@@ -222,6 +223,8 @@ class MainActivity : Activity(), PenDesk {
         addView(iconButton(R.drawable.ic_enter, "Next line", INK) { page.linePad() })
     }
 
+    private fun lockIt() { page.lockPicked(); say("Locked. To unlock, hold it with the lasso") }
+
     /** Trims the selected picture. */
     private fun crop() {
         val i = page.picked.singleOrNull { it.pictured } ?: return
@@ -231,7 +234,7 @@ class MainActivity : Activity(), PenDesk {
 
     private fun moreChoices(v: View) {
         val picture = { Export.write(this, page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true), "$savedTitle part") }
-        Panel.menu(frame, v, listOf(Choice("Duplicate") { page.duplicatePicked() }, Choice("Move forwards") { page.raise(true) }, Choice("Move backwards") { page.raise(false) },
+        Panel.menu(frame, v, listOf(Choice("Duplicate") { page.duplicatePicked() }, Choice("Lock") { lockIt() }, Choice("Move forwards") { page.raise(true) }, Choice("Move backwards") { page.raise(false) },
             Choice("Share as image") { Export.share(this, listOf(picture())) }, Choice("Save as image") { Export.gallery(this, listOf(picture())) }))
     }
 
@@ -396,7 +399,8 @@ class MainActivity : Activity(), PenDesk {
         })
     }
 
-    private fun more(anchor: View) = Panel.menu(frame, anchor, listOf(
+    private fun more(anchor: View) = Panel.menu(frame, anchor, listOfNotNull(
+        if (page.anyLocked) Choice("Unlock all on this page") { page.unlockAll() } else null,
         Choice("Share") { forms(anchor, { Export.share(this, it) }, { Export.share(this, it) }) },
         Choice("Save as file") { forms(anchor, { Export.saveAs(this, it[0]) }, { Export.gallery(this, it) }) },
         Choice("Print") { export({ listOf(Export.pdf(this, it)) }) { Export.print(this, it[0]) } },
