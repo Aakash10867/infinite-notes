@@ -36,7 +36,9 @@ import kotlin.math.pow
 private const val HOLD = 600L
 private const val EXACT = 64
 /** How far to pull up, in dp, before letting go adds a sheet. */
-private const val PULL = 90f
+private const val PULL = 150f
+/** How much of the finger's movement a pull follows. */
+private const val GIVE = 0.62f
 private const val MIN_ZOOM = 0.75
 private const val MAX_ZOOM = 6.0
 
@@ -104,7 +106,7 @@ class PageView(context: Context, private val store: Store) :
     val current: Int get() = stack?.let { it.at((camera.y - Big.ZERO) + height / 2.0 / camera.scale) } ?: 0
 
     private fun lay(pages: List<Page>) {
-        val st = Stack(pages, 40 * dp / fitScale)
+        val st = Stack(pages, GAP)
         stack = st
         scene.setPages(st.map())
     }
@@ -167,8 +169,10 @@ class PageView(context: Context, private val store: Store) :
         done = { post { loaded = true; onChange() } })
 
     private fun look(c: Camera) {
+        val was = camera
         camera = stack?.bound(c, width.toDouble(), usable.toDouble()) ?: c
         scene.look(camera)
+        if (paged && was.y - camera.y != 0.0) barAt = SystemClock.uptimeMillis()
         dry.invalidate()
         placeBox()
         if (picked.isNotEmpty() && grip == NONE) tell()
@@ -199,8 +203,8 @@ class PageView(context: Context, private val store: Store) :
     /** Adds a sheet so that it becomes page number [at] (from 0), on the same paper as the one before it. */
     fun addPage(at: Int) {
         val st = stack ?: return
-        val like = st.pages[(at - 1).coerceAtLeast(0)]
-        val new = Page(UUID.randomUUID().toString(), like.h, like.paper, like.tint)
+        val like = st.pages[(at - 1).coerceAtLeast(0)]; val own = Styles.own(like.pdf)
+        val new = Page(UUID.randomUUID().toString(), like.h, like.paper, like.tint, if (own) like.pdf else null, if (own) like.pdfPage else 0)
         setPages(st.pages.toMutableList().apply { add(at, new) })
         goTo(at)
     }
@@ -235,6 +239,20 @@ class PageView(context: Context, private val store: Store) :
             this.paper = paper; this.tint = tint
             store.savePaper(note, paper, tint); dry.invalidate()
         } else { val now = current; setPages(st.pages.mapIndexed { n, p -> if (p.pdf == null && (all || n == now)) p.with(paper, tint) else p }) }
+    }
+
+    /** What a page looks like: a paper, or a page of one of your own style files. */
+    class Style(val paper: Int, val pdf: String? = null, val pdfPage: Int = 0, val h: Double = A4_H)
+    /** Pages of an imported PDF keep their look; all others can change. */
+    private fun free(p: Page) = p.pdf == null || Styles.own(p.pdf)
+
+    fun setStyle(s: Style, all: Boolean) {
+        val st = stack ?: run { setPaper(s.paper, tint, false); return }; val now = current
+        setPages(st.pages.mapIndexed { n, p -> if (free(p) && (all || n == now)) Page(p.id, if (s.pdf != null) s.h else if (p.pdf != null) A4_H else p.h, s.paper, p.tint, s.pdf, s.pdfPage) else p })
+    }
+    fun setTint(tint: Int, all: Boolean) {
+        val st = stack ?: run { setPaper(paper, tint, false); return }; val now = current
+        setPages(st.pages.mapIndexed { n, p -> if (all || n == now) p.with(tint = tint) else p })
     }
 
     fun goTo(page: Int) {
@@ -281,7 +299,8 @@ class PageView(context: Context, private val store: Store) :
         val type = ev.getToolType(ev.actionIndex)
         val stylus = !reading && (type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER)
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            padding = false; eaten = false; boxing = NONE
+            padding = false; eaten = false; boxing = NONE; barring = false
+            if (!stylus && SystemClock.uptimeMillis() - barAt < 1300 && ev.x > width - 26 * dp) bar()?.let { if (ev.y > it.top - 14 * dp && ev.y < it.bottom + 14 * dp) { barring = true; barY = ev.y; stopMotion(); fingers = 0 } }
             pad?.let {
                 val b = padBox()
                 if (ev.y >= padTop && ev.y <= padTop + padH) {
@@ -292,6 +311,7 @@ class PageView(context: Context, private val store: Store) :
             if (boxing != NONE) { stopMotion(); removeCallbacks(advance); padMotion?.end(); fingers = 0 }
         }
         if (eaten) return true
+        if (barring) { slideBar(ev); return true }
         if (boxing != NONE) { dragBox(ev); return true }
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) choosing = !padding && !reading && tool == Tool.LASSO && !(stylus && wantsErase(ev)) && (stylus || picked.isNotEmpty() && gripAt(ev.x, ev.y) != NONE)
         if (choosing) choose(ev)
@@ -327,7 +347,7 @@ class PageView(context: Context, private val store: Store) :
                 // Ask for samples as they happen instead of once per screen refresh.
                 requestUnbufferedDispatch(ev)
                 predictor.record(ev)
-                penTap = if (padding) -1 else plusAt(ev.x, ev.y)
+                penTap = if (padding) -1 else gapAt(ev.x, ev.y, 0f)
                 if (penTap >= 0) return
                 if (wantsErase(ev)) startErase(ev)
                 else if (tool == Tool.STYLE) { styling = true; goneIds.clear(); newIds.clear(); eraseX = mapX(ev.x); eraseY = mapY(ev.y); touchUp(eraseX, eraseY) }
@@ -353,7 +373,7 @@ class PageView(context: Context, private val store: Store) :
                 }
             }
             MotionEvent.ACTION_UP -> {
-                if (penTap >= 0) { if (plusAt(ev.x, ev.y) == penTap) addPage(penTap + 1); penTap = -1 }
+                if (penTap >= 0) { if (gapAt(ev.x, ev.y, 0f) == penTap) insertPage(penTap + 1); penTap = -1 }
                 else if (lasing) { lasing = false; laser.up() }
                 else if (guide != null) guide!!.finish()
                 else if (styling) { styling = false; endErase() }
@@ -615,7 +635,7 @@ class PageView(context: Context, private val store: Store) :
     private fun somethingIn(r: RectF): Boolean {
         if (scene.items.any { it.pictured && scene.k(it).let { k -> scene.ox(it) + it.right * k > r.left && scene.ox(it) + it.left * k < r.right && scene.oy(it) + it.bottom * k > r.top && scene.oy(it) + it.top * k < r.bottom } }) return true
         val st = stack ?: return false
-        return st.pages[st.at((camera.y - Big.ZERO) + r.centerY() / camera.scale)].pdf != null
+        return !free(st.pages[st.at((camera.y - Big.ZERO) + r.centerY() / camera.scale)])
     }
 
     /** What is in this part of the screen as a sharp picture: the page and all on it, or only what is selected. */
@@ -1113,7 +1133,7 @@ class PageView(context: Context, private val store: Store) :
                     zoomed = true
                 }
                 val before = pull
-                stack?.let { if (!zoomed) pull += max(0.0, ((c.y - it.bound(c, width.toDouble(), usable.toDouble()).y) * c.scale) * 0.55).toFloat() }
+                stack?.let { if (!zoomed) pull += max(0.0, ((c.y - it.bound(c, width.toDouble(), usable.toDouble()).y) * c.scale) * GIVE).toFloat() }
                 if (before < PULL * dp && pull >= PULL * dp) performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 look(c)
             }
@@ -1137,8 +1157,8 @@ class PageView(context: Context, private val store: Store) :
     /** Finger movement left for scrolling after easing back any pull. */
     private fun dragged(dy: Float): Double {
         if (pull <= 0 || dy <= 0) return dy.toDouble()
-        val used = min(pull / 0.55f, dy)
-        pull -= used * 0.55f
+        val used = min(pull / GIVE, dy)
+        pull -= used * GIVE
         return (dy - used).toDouble()
     }
 
@@ -1160,14 +1180,38 @@ class PageView(context: Context, private val store: Store) :
         animate { t -> pull = from * (1 - (t / 0.18)).coerceAtLeast(0.0).toFloat(); dry.invalidate(); pull > 0 }
     }
 
-    /** Which page's "+" (in the gap below it) is at this point, or -1. */
-    private fun plusAt(x: Float, y: Float): Int {
+    /** Which page has the strip below it at this point, or -1. A finger may miss the strip by [slack]. The end of the note has none: there you pull. */
+    private fun gapAt(x: Float, y: Float, slack: Float): Int {
         val st = stack ?: return -1
-        val n = st.at((camera.y - Big.ZERO) + y / camera.scale)
-        return if (hypot(x - plusX(), y - plusY(st, n)) < 21 * dp && y > plusY(st, n) - st.gap * camera.scale / 2) n else -1
+        val at = (camera.y - Big.ZERO) + (y + slack) / camera.scale; val n = st.at(at)
+        for (k in intArrayOf(n - 1, n)) if (k in 0 until st.pages.size - 1) {
+            val top = ((st.tops[k] + st.pages[k].h - (camera.y - Big.ZERO)) * camera.scale).toFloat(); val b = top + (st.gap * camera.scale).toFloat()
+            if (y > top - slack && y < b + slack) return k
+        }
+        return -1
     }
-    private fun plusX() = ((PAGE_W / 2 - (camera.x - Big.ZERO)) * camera.scale).toFloat().coerceIn(30 * dp, width - 30 * dp)
-    private fun plusY(st: Stack, n: Int) = ((st.tops[n] + st.pages[n].h + st.gap / 2 - (camera.y - Big.ZERO)) * camera.scale).toFloat()
+    /** One tap between two pages puts a new one there. */
+    private fun insertPage(at: Int) { performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); gapHint = false; addPage(at); onInserted() }
+    var onInserted: () -> Unit = {}
+    /** Until it has been done once, the strip between pages says what a tap there does. */
+    var gapHint = true
+
+    // ---- the bar at the right edge
+
+    private var barAt = 0L
+    private var barY = 0f
+    private var barring = false
+    private fun bar(): RectF? {
+        val st = stack ?: return null; val all = (st.height * camera.scale).toFloat(); val h = usable
+        if (all < h * 1.05f) return null
+        val len = max(44 * dp, h * h / all); val f = ((camera.y - Big.ZERO) * camera.scale / (all - h)).toFloat().coerceIn(0f, 1f)
+        return RectF(width - 11 * dp, 6 * dp + f * (h - len - 12 * dp), width - 7.5f * dp, 6 * dp + f * (h - len - 12 * dp) + len)
+    }
+    private fun slideBar(ev: MotionEvent) {
+        if (ev.actionMasked == MotionEvent.ACTION_MOVE) { val st = stack ?: return; val b = bar() ?: return
+            val all = st.height * camera.scale; look(camera.pan(0.0, -(ev.y - barY) * (all - usable) / (usable - b.height() - 12 * dp))); barY = ev.y }
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) barring = false
+    }
 
     private fun measure(ev: MotionEvent, skip: Int) {
         var x = 0f; var y = 0f; var n = 0
@@ -1179,7 +1223,7 @@ class PageView(context: Context, private val store: Store) :
     }
 
     private fun tap(x: Float, y: Float) {
-        if (paged) { val n = plusAt(x, y); if (n >= 0) { addPage(n + 1); return } }
+        if (paged) { val n = if (reading) -1 else gapAt(x, y, 9 * dp); if (n >= 0) { insertPage(n + 1); return } }
         if (tool == Tool.TEXT) { write(x, y); return }
         if (tool == Tool.LASSO && !reading) { tapPick(x, y); return }
         if (paged) return
@@ -1288,7 +1332,7 @@ class PageView(context: Context, private val store: Store) :
         private val spot = RectF()
 
         private fun drawSheets(canvas: Canvas, st: Stack) {
-            canvas.drawColor(0xFFEDEEF0.toInt())
+            canvas.drawColor(0xFFE6E6E8.toInt())
             canvas.save()
             canvas.translate(0f, -pull)
             val s = camera.scale.toFloat()
@@ -1315,24 +1359,28 @@ class PageView(context: Context, private val store: Store) :
                 // Every page carries its number in its bottom right corner. While that corner is below the screen, the number waits at the screen's edge.
                 val foot = min(y + p.h.toFloat() * s, usable + pull) - 14 * dp
                 if (!magnified && foot > y + 34 * dp) { small.color = 0xFF9A9AA0.toInt(); canvas.drawText("${n + 1}/${st.pages.size}", min(x + PAGE_W.toFloat() * s, width.toFloat()) - 18 * dp, foot, small) }
-                if (!magnified) plus(canvas, plusX(), plusY(st, n), min(13 * dp, (st.gap * camera.scale * 0.38).toFloat()), 0xFF8A929E.toInt(), Color.WHITE)
+                if (!magnified && gapHint && n < st.pages.size - 1) { val top = y + p.h.toFloat() * s; val b = (st.gap * camera.scale).toFloat()
+                    small.color = 0xFF8E8E93.toInt(); small.textAlign = Paint.Align.CENTER; small.textSize = min(11 * dp, b * .66f); canvas.drawText("Tap here to add a page", width / 2f, top + b * .5f + small.textSize * .36f, small); small.textAlign = Paint.Align.RIGHT; small.textSize = 16 * dp }
             }
             canvas.restore()
+            if (magnified) return
             if (pull > 0) {
-                val part = (pull / (PULL * dp)).coerceAtMost(1f)
-                val cy = usable - max(pull / 2, 30 * dp)
-                plus(canvas, width / 2f, cy, 22 * dp, if (part < 1) 0xFF3E7BFA.toInt() else Color.WHITE, if (part < 1) Color.WHITE else 0xFF3E7BFA.toInt())
-                ring.color = 0xFF3E7BFA.toInt(); ring.strokeWidth = 3 * dp
-                canvas.drawArc(width / 2f - 22 * dp, cy - 22 * dp, width / 2f + 22 * dp, cy + 22 * dp, -90f, 360 * part, false, ring)
-                ring.strokeWidth = 1.5f * dp
+                // As in Samsung Notes: the page lifts off a grey space with a ring that fills up around an arrow.
+                val part = (pull / (PULL * dp)).coerceAtMost(1f); val cx = width / 2f; val r = 17.5f * dp; val cy = usable - pull + max(70 * dp, min(97 * dp, pull * .62f))
+                val tone = if (part < 1) 0xFF69696C.toInt() else 0xFF2E2E30.toInt(); val a = (part * 3).coerceAtMost(1f)
+                ring.color = tone; ring.alpha = (a * 255).toInt(); ring.strokeCap = Paint.Cap.ROUND; ring.strokeWidth = 1.6f * dp
+                canvas.drawArc(cx - r, cy - r, cx + r, cy + r, 90f, 360 * part, false, ring)
+                canvas.drawLine(cx, cy + r * .62f, cx, cy - r * .3f, ring); canvas.drawLine(cx, cy - r * .3f, cx - r * .34f, cy + r * .04f, ring); canvas.drawLine(cx, cy - r * .3f, cx + r * .34f, cy + r * .04f, ring)
+                ring.alpha = 255; ring.strokeWidth = 1.5f * dp
+                small.color = tone; small.alpha = (a * 255).toInt(); small.textAlign = Paint.Align.CENTER; small.textSize = 13.5f * dp
+                canvas.drawText(if (part < 1) "Drag for new page." else "Release for new page.", cx, cy + r + 19 * dp, small); small.textAlign = Paint.Align.RIGHT; small.textSize = 16 * dp; small.alpha = 255
             }
-        }
-
-        private fun plus(canvas: Canvas, x: Float, y: Float, r: Float, ink: Int, back: Int) {
-            fill.color = back; canvas.drawCircle(x, y, r, fill)
-            ring.color = ink; ring.strokeCap = Paint.Cap.ROUND
-            canvas.drawLine(x - r * .42f, y, x + r * .42f, y, ring)
-            canvas.drawLine(x, y - r * .42f, x, y + r * .42f, ring)
+            val since = SystemClock.uptimeMillis() - barAt
+            if (since < 1300 || barring) bar()?.let { b ->
+                fill.color = 0xFF4B4B50.toInt(); fill.alpha = if (barring || since < 1000) 255 else ((1300 - since) * 255 / 300).toInt().coerceIn(0, 255)
+                canvas.drawRoundRect(b, 2 * dp, 2 * dp, fill); fill.alpha = 255
+                if (since < 1000) postInvalidateDelayed(1010 - since) else postInvalidateOnAnimation()
+            }
         }
 
         private fun drawInk(canvas: Canvas, page: String?) {
@@ -1462,14 +1510,14 @@ class PageView(context: Context, private val store: Store) :
             val nx = (width / gap).toInt() + 2; val ny = (height / gap).toInt() + 2
             if (marks.size < nx * ny * 2) marks = FloatArray(nx * ny * 2)
             if (paper == Papers.GRID) {
-                grid.color = Color.argb((alpha * .55f).toInt(), 0, 0, 0)
+                val v = if (Papers.dark(tint)) 255 else 0; grid.color = Color.argb((alpha * .55f).toInt(), v, v, v)
                 for (a in 0 until nx) canvas.drawRect(x0 + a * gap, 0f, x0 + a * gap + max(1f, dp * .6f), height.toFloat(), grid)
                 for (b in 0 until ny) canvas.drawRect(0f, y0 + b * gap, width.toFloat(), y0 + b * gap + max(1f, dp * .6f), grid)
                 return
             }
             var n = 0
             for (a in 0 until nx) for (b in 0 until ny) { marks[n++] = x0 + a * gap; marks[n++] = y0 + b * gap }
-            grid.color = Color.argb(alpha.toInt(), 0, 0, 0)
+            val v = if (Papers.dark(tint)) 255 else 0; grid.color = Color.argb(alpha.toInt(), v, v, v)
             canvas.drawPoints(marks, 0, n, grid)
         }
     }
@@ -1519,6 +1567,8 @@ class PageView(context: Context, private val store: Store) :
         const val NONE = 0; const val LOOP = 1; const val DRAG = 2; const val TURN = 3; const val SIZE = 4
         /** How far across the pad writing goes before the box moves along. */
         const val MARK = .93f
+        /** The strip between pages, in page units, as in Samsung Notes. */
+        const val GAP = 21.4
         private var clip: Clip? = null
     }
 }

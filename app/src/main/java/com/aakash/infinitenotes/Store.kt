@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 const val INFINITE = 0
 const val PAGED = 1
 
-class NoteInfo(val id: String, val title: String, val folder: String?, val kind: Int, val updated: Long, val created: Long, val fav: Boolean)
+class NoteInfo(val id: String, val title: String, val folder: String?, val kind: Int, val updated: Long, val created: Long, val fav: Boolean, val cover: String? = null)
 class FolderInfo(val id: String, val name: String, val count: Int, val color: Int, val parent: String?)
 class Counts(val all: Int, val imported: Int, val trash: Int, val folders: List<FolderInfo>)
 
@@ -40,7 +40,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
  * Saves each change the moment it happens, off the main thread and in order.
  * Nothing is really removed, only marked as deleted: undo stays cheap and sync can pass deletions on.
  */
-class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 4) {
+class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 5) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     init { Photos.app = context }
@@ -52,7 +52,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY, note TEXT, x TEXT, y TEXT, scale REAL, z REAL," +
             " kind INTEGER, color INTEGER, width REAL, pts BLOB, deleted INTEGER, updated INTEGER)")
         db.execSQL("CREATE INDEX item_note ON item(note, deleted, z)")
-        onUpgrade(db, 1, 4)
+        onUpgrade(db, 1, 5)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -77,6 +77,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             db.execSQL("UPDATE note SET imported=created WHERE id IN (SELECT note FROM page WHERE pdf IS NOT NULL)")
         }
         if (old < 4) db.execSQL("ALTER TABLE item ADD COLUMN text TEXT")
+        if (old < 5) db.execSQL("ALTER TABLE note ADD COLUMN cover TEXT")
     }
 
     private fun <T> ask(work: (SQLiteDatabase) -> T, done: (T) -> Unit) = io.execute { val r = work(writableDatabase); main.post { done(r) } }
@@ -104,8 +105,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             is Where.Search -> { args = arrayOf(where.text, where.text); "deleted=0 AND (instr(lower(title),lower(?))>0 OR id IN (SELECT note FROM item WHERE deleted=0 AND (kind&15)=$TEXT AND instr(lower(text),lower(?))>0))" }
         }
         val order = (if (favFirst) "fav DESC," else "") + if (where is Where.Imported) "imported DESC" else sort.sql
-        folders to db.rawQuery("SELECT id,title,folder,kind,updated,created,fav FROM note WHERE $filter ORDER BY $order", args)
-            .all { NoteInfo(it.getString(0), it.getString(1), it.getString(2), it.getInt(3), it.getLong(4), it.getLong(5), it.getInt(6) == 1) }
+        folders to db.rawQuery("SELECT id,title,folder,kind,updated,created,fav,cover FROM note WHERE $filter ORDER BY $order", args)
+            .all { NoteInfo(it.getString(0), it.getString(1), it.getString(2), it.getInt(3), it.getLong(4), it.getLong(5), it.getInt(6) == 1, it.getString(7)) }
     }) { (f, n) -> done(f, n) }
 
     fun counts(done: (Counts) -> Unit) = ask({ db ->
@@ -136,11 +137,14 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.rawQuery("SELECT title,fav,folder FROM note WHERE id=?", arrayOf(id)).use { if (it.moveToFirst()) Triple(it.getString(0), it.getInt(1) == 1, it.getString(2)) else Triple("", false, null) }
     }) { (t, f, d) -> done(t, f, d) }
 
+    fun setCover(id: String, cover: String?) = run("UPDATE note SET cover=? WHERE id=?", cover, id)
+    fun cover(id: String, done: (String?) -> Unit) = ask({ db -> db.rawQuery("SELECT cover FROM note WHERE id=?", arrayOf(id)).use { if (it.moveToFirst()) it.getString(0) else null } }, done)
+
     fun duplicate(id: String) = io.execute {
         val db = writableDatabase; val to = UUID.randomUUID().toString(); val now = System.currentTimeMillis()
         db.beginTransaction()
         try {
-            db.execSQL("INSERT INTO note(id,x,y,scale,title,folder,kind,paper,tint,created,updated) SELECT ?,x,y,scale,title||' (copy)',folder,kind,paper,tint,?,? FROM note WHERE id=?", arrayOf<Any>(to, now, now, id))
+            db.execSQL("INSERT INTO note(id,x,y,scale,title,folder,kind,paper,tint,cover,created,updated) SELECT ?,x,y,scale,title||' (copy)',folder,kind,paper,tint,cover,?,? FROM note WHERE id=?", arrayOf<Any>(to, now, now, id))
             val pages = db.rawQuery("SELECT id FROM page WHERE note=? AND deleted=0", arrayOf(id)).all { it.getString(0) as String? } + null
             for (p in pages) {
                 val q = if (p == null) null else UUID.randomUUID().toString()
@@ -161,8 +165,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         for (t in listOf("item", "page")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
         db.execSQL("UPDATE note SET deleted=2, title='' WHERE id=?", arrayOf(id))
         thumb(id).delete()
-        for (f in shots) if (db.rawQuery("SELECT 1 FROM item WHERE (kind&15)=$IMAGE AND instr(text,?)>0 LIMIT 1", arrayOf(f)).use { !it.moveToFirst() }) Photos.file(f).delete()
-        for (f in pdfs) if (db.rawQuery("SELECT 1 FROM page WHERE pdf=? LIMIT 1", arrayOf(f)).use { !it.moveToFirst() }) Pdfs.file(context, f).delete()
+        for (f in shots) if (db.rawQuery("SELECT 1 FROM item WHERE (kind&15)=$IMAGE AND instr(text,?)>0 UNION SELECT 1 FROM note WHERE instr(cover,?)>0 LIMIT 1", arrayOf(f, f)).use { !it.moveToFirst() }) Photos.file(f).delete()
+        for (f in pdfs) if (!Styles.own(f) && db.rawQuery("SELECT 1 FROM page WHERE pdf=? LIMIT 1", arrayOf(f)).use { !it.moveToFirst() }) Pdfs.file(context, f).delete()
     }
 
     /** Removes only the folder; what was inside moves up one level. */

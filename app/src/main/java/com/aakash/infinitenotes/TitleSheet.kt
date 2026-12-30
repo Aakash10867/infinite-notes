@@ -21,7 +21,7 @@ import android.widget.ScrollView
 /** The title bar pulled open: a large title, the star and the folder. Slides down over a dimmed page; push it up to close. */
 @SuppressLint("ViewConstructor")
 class TitleSheet(private val act: Activity, private val host: FrameLayout, title: String, private var fav: Boolean, private var folder: FolderInfo?,
-                 private val store: Store, private val note: String, private val closed: (String, Boolean, String?) -> Unit) : FrameLayout(act) {
+                 private val store: Store, private val note: String, private val cover: () -> Unit, private val closed: (String, Boolean, String?) -> Unit) : FrameLayout(act) {
     private val keys = act.getSystemService(InputMethodManager::class.java)
     private val card = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.WHITE); isClickable = true; isFocusableInTouchMode = true }
     private val tall = px(242)
@@ -54,6 +54,7 @@ class TitleSheet(private val act: Activity, private val host: FrameLayout, title
                 postDelayed({ if (!closing) pickFolder(host, v, store, folder?.id) { f -> folder = f; store.move(note, f?.id); place() } }, if (typing) 320 else 0)
             }
         }, LinearLayout.LayoutParams(-2, px(44)))
+        row.addView(View(act), LinearLayout.LayoutParams(0, 1, 1f)); row.addView(act.iconButton(R.drawable.ic_notebook, "Edit cover", INK, 44, 10) { close(); cover() }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginEnd = px(10) })
         card.addView(row, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(37) })
         addView(card, LayoutParams(-1, tall)); shine(); place()
     }

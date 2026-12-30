@@ -11,27 +11,33 @@ object Papers {
     const val BLANK = 0; const val GRID = 3; const val DOTS = 5
     const val LINED = 12
     /** Numbers are saved with each page, so they never change meaning; new papers go at the end. */
-    val names = listOf("Blank", "College ruled", "College (narrow)", "Grid (small)", "Grid (fine)", "Dots (small)", "Cornell", "To-do",
-        "Two columns", "Graph paper", "Music", "Day planner",
+    private val names = listOf("Blank page", "College ruled", "College (narrow)", "Grid (small)", "Grid (fine)", "Dots (small)", "Cornell", "To-do",
+        "Two columns", "Graph paper", "Music (small)", "Day planner",
         "Lined", "Lined (narrow)", "Lined (wide)", "Grid", "Grid (narrow)", "Grid (wide)", "Dot", "Dot (narrow)", "Dot (wide)")
-    /** As offered: Samsung's basic papers in Samsung's order, then our own. */
-    val order = listOf(0, 12, 13, 14, 15, 16, 17, 18, 19, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+    fun name(id: Int) = names.getOrNull(id) ?: Templates.name(id) ?: ""
 
     // Measured from Samsung Notes: the first line, then the space between lines. A page is 1000 wide.
     private const val FIRST = 28f
     private const val GREY = 0xFFCACACA.toInt()
     private fun step(paper: Int) = when (paper) { 12, 15 -> 63.75f; 13, 16 -> 44.4f; 14, 17 -> 105.6f; 18 -> 74.2f; 19 -> 59.3f; else -> 104f }
     private fun first(paper: Int) = if (step(paper) > 80) 66f else FIRST
-    val tints = intArrayOf(-1, 0xFFFFF8E7.toInt(), 0xFFF1F8EE.toInt(), 0xFFEEF5FD.toInt(), 0xFFFCF0F3.toInt(), 0xFFF1F1F1.toInt())
+    /** Samsung's page colours, three rows of six. The first is plain white. */
+    val tints = intArrayOf(-1, 0xFFE5E5E5.toInt(), 0xFFF3E3D3.toInt(), 0xFFF3D9D9.toInt(), 0xFFC9DADC.toInt(), 0xFF000000.toInt(),
+        0xFFFFC39A.toInt(), 0xFFFFE98F.toInt(), 0xFFC5EEE3.toInt(), 0xFFC7DFF8.toInt(), 0xFFE3DBF8.toInt(), 0xFFFFC9CB.toInt(),
+        0xFFEEC8BC.toInt(), 0xFFA8CCCE.toInt(), 0xFFB0B4CA.toInt(), 0xFF7AB890.toInt(), 0xFF6592B2.toInt(), 0xFFCD8F90.toInt())
+    fun dark(tint: Int) = Color.luminance(tint) < .2f
 
     private const val LINE = 0xFFC9D3E2.toInt()
     private const val FAINT = 0xFFE3E8F0.toInt()
     private const val RED = 0xFFF0B4B0.toInt()
 
     /** The first ruled line and the space between lines, in page units, for papers you can type on the lines of. */
-    fun ruled(paper: Int): Pair<Float, Float>? = when (paper) { 1 -> 120f to 40f; 2 -> 100f to 28f; 3, 5 -> 40f to 40f; 4 -> 25f to 25f; 6 -> 170f to 40f; 8 -> 150f to 40f; in 12..20 -> first(paper) to step(paper); else -> null }
+    fun ruled(paper: Int): Pair<Float, Float>? = when (paper) { 1 -> 120f to 40f; 2 -> 100f to 28f; 3, 5 -> 40f to 40f; 4 -> 25f to 25f; 6 -> 170f to 40f; 8 -> 150f to 40f; in 12..20 -> first(paper) to step(paper); else -> Templates.ruled(paper) }
     /** Where typing starts on this paper. */
     fun margin(paper: Int) = when (paper) { 1, 2 -> 124f; 6 -> 294f; else -> 48f }
+
+    /** The same line on dark paper. */
+    private fun mix(v: Int) = Color.rgb((Color.red(v) * .42f).toInt(), (Color.green(v) * .42f).toInt(), (Color.blue(v) * .42f).toInt())
 
     /** Fills the page's rectangle, whose corner is at ([x], [y]) and where one page unit is [s] pixels. */
     fun draw(c: Canvas, p: Page, x: Float, y: Float, s: Float, paint: Paint) {
@@ -39,9 +45,12 @@ object Papers {
         paint.style = Paint.Style.FILL; paint.color = p.tint
         c.drawRect(x, y, x + w * s, y + h * s, paint)
         if (p.paper == BLANK) return
+        if (p.paper > 20) { Templates.draw(c, p, x, y, s, paint); return }
+        val dark = dark(p.tint)
+        fun on(v: Int) = if (dark) mix(v) else v
         paint.strokeWidth = maxOf(1f, 1.1f * s)
-        fun hl(at: Float, a: Float = 0f, b: Float = w, col: Int = LINE) { paint.color = col; c.drawLine(x + a * s, y + at * s, x + b * s, y + at * s, paint) }
-        fun vl(at: Float, a: Float = 0f, b: Float = h, col: Int = LINE) { paint.color = col; c.drawLine(x + at * s, y + a * s, x + at * s, y + b * s, paint) }
+        fun hl(at: Float, a: Float = 0f, b: Float = w, col: Int = LINE) { paint.color = on(col); c.drawLine(x + a * s, y + at * s, x + b * s, y + at * s, paint) }
+        fun vl(at: Float, a: Float = 0f, b: Float = h, col: Int = LINE) { paint.color = on(col); c.drawLine(x + at * s, y + a * s, x + at * s, y + b * s, paint) }
         fun lines(from: Float, step: Float, a: Float = 0f, b: Float = w, to: Float = h - 30) { var q = from; while (q < to) { hl(q, a, b); q += step } }
         fun grid(step: Float, col: Int) {
             var q = step; while (q < w) { vl(q, col = col); q += step }
@@ -54,7 +63,7 @@ object Papers {
                 if (p.paper > 14) { q = w % gap / 2; while (q < w) { vl(q, col = GREY); q += gap } }
             }
             in 18..20 -> {
-                val gap = step(p.paper); val side = w % gap / 2; paint.color = 0xFFB0B0B0.toInt()
+                val gap = step(p.paper); val side = w % gap / 2; paint.color = on(0xFFB0B0B0.toInt())
                 var b = first(p.paper); while (b < h - 8) { var a = side; while (a < w) { c.drawCircle(x + a * s, y + b * s, maxOf(.7f, 2.2f * s), paint); a += gap }; b += gap }
             }
             1 -> { lines(120f, 40f); vl(110f, col = RED) }
@@ -62,7 +71,7 @@ object Papers {
             3 -> grid(40f, LINE)
             4 -> grid(25f, FAINT)
             5 -> {
-                paint.color = 0xFFB4BECC.toInt()
+                paint.color = on(0xFFB4BECC.toInt())
                 var b = 40f
                 while (b < h) { var a = 40f; while (a < w) { c.drawCircle(x + a * s, y + b * s, maxOf(.6f, 1.8f * s), paint); a += 40f }; b += 40f }
             }

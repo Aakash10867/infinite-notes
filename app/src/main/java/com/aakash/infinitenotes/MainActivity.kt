@@ -100,6 +100,8 @@ class MainActivity : Activity(), PenDesk {
         page.onArea = { r -> choices.show(r, listOf("Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Tap with the lasso to paste") },
             "Share" to { _ -> Export.share(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))) }, "Save as image" to { _ -> Export.gallery(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))); page.unpick() })) }
         page.onPinned = { r, i -> choices.show(r, listOf("Unlock" to { _ -> page.unlock(i) })) }
+        val seen = getSharedPreferences("hints", MODE_PRIVATE); page.gapHint = !seen.getBoolean("gap", false)
+        page.onInserted = { seen.edit().putBoolean("gap", true).apply(); snack("Page added", "Undo") { page.undo() } }
         page.onHold = { page.tool = Tool.LASSO; applyTools() }
         page.onPad = { y -> padHead.visibility = if (y == null) View.GONE else View.VISIBLE; if (y != null) padHead.translationY = y; bar?.visibility = if (y != null || page.reading) View.GONE else View.VISIBLE; applyTools() }
         page.onBlank = { x, y -> if (page.canPaste) choices.show(android.graphics.RectF(x, y + px(40), x, y + px(40)), listOf("Paste" to { _ -> page.paste(x, y) })) else choices.hide() }
@@ -246,7 +248,7 @@ class MainActivity : Activity(), PenDesk {
         val note = page.note
         store.counts { c ->
             if (sheet != null || page.note != note) return@counts
-            sheet = TitleSheet(this, frame, savedTitle, fav, c.folders.find { it.id == folder }, store, note) { t, f, d ->
+            sheet = TitleSheet(this, frame, savedTitle, fav, c.folders.find { it.id == folder }, store, note, { openStyle(title, cover = true) }) { t, f, d ->
                 sheet = null; if (t != savedTitle) store.rename(note, t)
                 if (page.note == note) { named(t); fav = f; folder = d }
             }.also { it.open() }
@@ -284,6 +286,7 @@ class MainActivity : Activity(), PenDesk {
         val dropper = (0 until frame.childCount).firstNotNullOfOrNull { frame.getChildAt(it) as? ColourPicker.Dropper }
         val cropper = (0 until frame.childCount).firstNotNullOfOrNull { frame.getChildAt(it) as? Cropper }
         when {
+            browser != null -> browser!!.back()
             top != null -> top.close()
             dropper != null -> dropper!!.cancel()
             sheet != null -> sheet!!.close()
@@ -319,13 +322,15 @@ class MainActivity : Activity(), PenDesk {
     private fun insert(anchor: View) = Panel.menu(frame, anchor, listOf(
         Choice("PDF", R.drawable.ic_pdf_add) { ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE), 11) },
         Choice("Image", R.drawable.ic_image) {
-            ask(if (Build.VERSION.SDK_INT >= 33) Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*").putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, 20)
-                else Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 12) },
+            ask(photos(20), 12) },
         Choice("Camera", R.drawable.ic_camera) {
             val f = java.io.File(Export.folder(this), "camera.jpg").also { it.delete(); shot = it }; val to = Export.uri(this, f)
             ask(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, to)
                 .apply { clipData = android.content.ClipData.newRawUri("", to); addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION) }, 13) },
         Choice("Document scan", R.drawable.ic_scan) { scan() }))
+
+    private fun photos(most: Int) = if (Build.VERSION.SDK_INT >= 33) Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*").apply { if (most > 1) putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, most) }
+        else Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, most > 1)
 
     @Suppress("DEPRECATION")
     private fun ask(i: Intent, code: Int) { page.finishText(); runCatching { startActivityForResult(i, code) }.onFailure { say("No app on this tablet can do that") } }
@@ -351,6 +356,8 @@ class MainActivity : Activity(), PenDesk {
             13 -> shot?.let { takePictures(listOf(android.net.Uri.fromFile(it))) }
             14 -> com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult.fromActivityResultIntent(data)?.let { r ->
                 val pdf = r.pdf; if (page.stack != null && pdf != null) takePdf(pdf.uri) else takePictures(r.pages?.map { it.imageUri } ?: emptyList()) }
+            NoteStyle.FILE -> data?.data?.let(::takeStyle)
+            NoteStyle.PHOTO -> data?.data?.let { u -> kotlin.concurrent.thread { val p = runCatching { Photos.take(u) }.getOrNull(); runOnUiThread { if (p != null) style?.photo(p.id) else say("This picture can't be opened") } } }
             Export.PLACE -> Export.placed(this, code, data)
         }
     }
@@ -404,7 +411,7 @@ class MainActivity : Activity(), PenDesk {
         Choice("Share") { forms(anchor, { Export.share(this, it) }, { Export.share(this, it) }) },
         Choice("Save as file") { forms(anchor, { Export.saveAs(this, it[0]) }, { Export.gallery(this, it) }) },
         Choice("Print") { export({ listOf(Export.pdf(this, it)) }) { Export.print(this, it[0]) } },
-        Choice("Note style") { showPapers(anchor) },
+        Choice("Note style") { openStyle(anchor) }, Choice("Page settings") { pageSettings(anchor) },
         Choice(if (fav) "Remove from favourites" else "Add to favourites") { fav = !fav; store.favourite(page.note, fav) },
         Choice("Move to recycle bin") { store.trash(page.note, true); leave() }))
 
@@ -449,32 +456,49 @@ class MainActivity : Activity(), PenDesk {
 
     private fun mark(on: Boolean) { pagesButton.background = if (on) Ui.ripple(Ui.oval(0xFFD6D6DA.toInt()), 22 * dp, false) else Ui.ripple(null, 22 * dp, false) }
 
-    /** Paper choices as pictures. A tap changes this page; holding changes every page. */
-    private fun showPapers(anchor: View) {
-        val sheets = page.stack
-        val now = sheets?.pages?.get(page.current)
-        var tint = now?.tint ?: page.tint
-        val paper = now?.paper ?: page.paper
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(18), px(20), px(18), px(16)) }
+    // ---------------------------------------------------------------- page styles
+
+    private var style: NoteStyle? = null
+    private fun openStyle(anchor: View, cover: Boolean = false) {
+        page.finishText(); page.unpick()
+        style = NoteStyle(this, frame, page, store, savedTitle, { ask -> if (ask == NoteStyle.PHOTO) ask(photos(1), NoteStyle.PHOTO)
+            else ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/*")).addCategory(Intent.CATEGORY_OPENABLE), NoteStyle.FILE) },
+            { url -> browser = Browser(this, url, { style?.arrived() }, { browser = null }).also { frame.addView(it, FrameLayout.LayoutParams(-1, -1)) } }) { style = null }.also { it.open(anchor, cover) }
+    }
+    private var browser: Browser? = null
+
+    /** A PDF or picture chosen as a page style. */
+    fun takeStyle(uri: android.net.Uri) = kotlin.concurrent.thread {
+        val name = runCatching { contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull() ?: uri.lastPathSegment ?: "My style"
+        val f = java.io.File(cacheDir, "chosen.tmp")
+        val got = runCatching { contentResolver.openInputStream(uri)!!.use { a -> f.outputStream().use { a.copyTo(it) } }; Styles.add(applicationContext, f, name) }.getOrNull(); f.delete()
+        runOnUiThread { if (got != null) style?.arrived() else say("This file can't be used as a page style") }
+    }
+
+    /** Samsung's page settings: so far the page colour, for this page or all of them. */
+    private fun pageSettings(anchor: View) {
         lateinit var panel: Panel
-        box.addView(label("Note style", 19f, bold = true).apply { setPadding(px(6), 0, 0, px(10)) })
-        val grid = GridLayout(this).apply { columnCount = 4 }
-        val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        fun fill() {
-            grid.removeAllViews(); row.removeAllViews()
-            for (n in if (sheets == null) listOf(Papers.DOTS, Papers.GRID, Papers.BLANK) else Papers.order)
-                grid.addView(LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL; contentDescription = Papers.names[n]; springy(.94f)
-                    addView(PaperSwatch(this@MainActivity, n, tint, n == paper), LinearLayout.LayoutParams(px(72), px(96)))
-                    addView(label(Papers.names[n], 11.5f).apply { gravity = Gravity.CENTER; maxLines = 1 }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8) })
-                    setOnClickListener { page.setPaper(n, tint, false); panel.close() }
-                    setOnLongClickListener { page.setPaper(n, tint, true); panel.close(); true }
-                }, GridLayout.LayoutParams().apply { width = px(76); height = -2 })
-            for (c in Papers.tints) row.addView(ColorDot(this, c, 13f, c == tint).apply { setOnClickListener { tint = c; fill() } }, LinearLayout.LayoutParams(px(46), px(46)))
-        }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(24), px(18), px(24), px(12)) }
+        box.addView(panelHead("Page settings") { panel }, LinearLayout.LayoutParams(-1, px(28)))
+        box.addView(label("Background colour", 14f, Ui.SOFT), LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(18); bottomMargin = px(12) })
+        var all = true; val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; box.addView(holder)
+        fun fill() { holder.removeAllViews(); val now = page.stack?.pages?.get(page.current)?.tint ?: page.tint
+            for (r in 0..2) holder.addView(LinearLayout(this).apply { clipToOutline = true; background = Ui.round(0, 10 * dp); for (i in 0..5) { val c = Papers.tints[r * 6 + i]
+                addView(FrameLayout(this@MainActivity).apply { setBackgroundColor(c); contentDescription = "Page colour ${r * 6 + i + 1}"; setOnClickListener { page.setTint(c, all); fill() }
+                    if (c == now) addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.ic_check); imageTintList = ColorStateList.valueOf(if (Papers.dark(c)) Color.WHITE else INK) }, FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER)) }, LinearLayout.LayoutParams(0, px(52), 1f)) } }, LinearLayout.LayoutParams(-1, px(52)).apply { bottomMargin = px(12) }) }
         fill()
-        box.addView(grid, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL }); box.addView(row, LinearLayout.LayoutParams(-1, -2))
-        panel = Panel.at(frame, anchor, android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(box) }, 352, over = true, color = Ui.MENU)
+        if (page.stack != null) box.addView(switchRow("All pages", true) { all = it }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(-1, px(46)))
+        panel = Panel.at(frame, anchor, box, 340, over = true, color = Ui.PANEL)
+    }
+
+    /** A short message with one thing to do about it. */
+    private fun snack(text: String, action: String, f: () -> Unit) {
+        (area.findViewWithTag<View>("snack"))?.let { area.removeView(it) }
+        val v = LinearLayout(this).apply { tag = "snack"; gravity = Gravity.CENTER_VERTICAL; background = Ui.round(0xF02F2F32.toInt(), 22 * dp); elevation = 8 * dp; setPadding(px(20), 0, px(8), 0) }
+        fun gone() = v.animate().alpha(0f).translationY(20 * dp).setDuration(180).withEndAction { area.removeView(v) }.start()
+        v.addView(label(text, 14.5f)); v.addView(label(action, 14.5f, 0xFF8DB1FF.toInt(), true).apply { gravity = Gravity.CENTER; contentDescription = action + " add"; setPadding(px(14), 0, px(14), 0); background = Ui.ripple(null, 18 * dp); setOnClickListener { f(); gone() } }, LinearLayout.LayoutParams(-2, px(36)))
+        area.addView(v, FrameLayout.LayoutParams(-2, px(44), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(28) })
+        v.alpha = 0f; v.translationY = 20 * dp; v.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(Ui.EASE).start(); v.postDelayed({ if (v.parent != null) gone() }, 4000)
     }
 
     // ---------------------------------------------------------------- tool strip
@@ -837,20 +861,6 @@ class MainActivity : Activity(), PenDesk {
         }
     }
 
-    private class PaperSwatch(c: Context, val paper: Int, val tint: Int, val on: Boolean) : View(c) {
-        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        override fun onDraw(canvas: Canvas) {
-            val m = 5 * dp; val s = ((width - 2 * m) / PAGE_W).toFloat()
-            canvas.save()
-            canvas.clipRect(m, m, width - m, height - m)
-            // Drawn larger than life, so the pattern is easy to tell apart.
-            Papers.draw(canvas, Page("", (height - 2 * m) / s.toDouble() / 2, paper, tint), m, m, s * 2, p)
-            canvas.restore()
-            p.style = Paint.Style.STROKE; p.color = if (on) BLUE else 0xFF5A5A5E.toInt(); p.strokeWidth = (if (on) 2.5f else 1f) * dp
-            canvas.drawRoundRect(m, m, width - m, height - m, 4 * dp, 4 * dp, p)
-            p.style = Paint.Style.FILL
-        }
-    }
 }
 
 /** Pads a view so nothing sits under the status bar, camera or navigation bar. */

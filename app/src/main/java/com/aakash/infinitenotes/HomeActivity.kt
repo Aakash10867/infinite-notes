@@ -535,14 +535,14 @@ class HomeActivity : Activity() {
         }
 
         private fun load(n: NoteInfo, side: Int) {
-            val file = store.thumb(n.id); val key = n.id + file.lastModified()
+            val file = store.thumb(n.id); val key = n.id + if (n.cover != null) n.cover + n.title else file.lastModified()
             fun put(b: Bitmap) { picture.setImageBitmap(b); picture.imageMatrix = Matrix().apply { val s = side / b.width.toFloat(); setScale(s, s) } }
             val had = pictures.get(key)
             if (picture.tag != key) { picture.tag = key; picture.setImageDrawable(null) }
             if (had != null) { put(had); return }
             // Not on the save queue: opening a note must never wait for thumbnails.
             decoder.execute {
-                val b = BitmapFactory.decodeFile(file.path) ?: return@execute
+                val b = (if (n.cover != null) Covers.of(n.cover)?.let { Covers.picture(it, side, side, n.title) } else BitmapFactory.decodeFile(file.path)) ?: return@execute
                 runOnUiThread { pictures.put(key, b); if (picture.tag == key) put(b) }
             }
         }
