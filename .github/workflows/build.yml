@@ -1,6 +1,7 @@
 name: APK
 on:
   push:
+    branches-ignore: [builds]
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,3 +52,17 @@ jobs:
           path: |
             shots
             app/build/reports/androidTests
+  publish:
+    needs: [apk, tablet]
+    if: always() && needs.apk.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      # One commit, replaced each time, so old APKs never pile up in the repo.
+      - run: |
+          cd out && git init -q -b builds && git add -A
+          git -c user.name=build -c user.email=build@users.noreply.github.com commit -qm "Build ${{ github.run_number }} from ${{ github.sha }}"
+          git push -qf https://x-access-token:${{ github.token }}@github.com/${{ github.repository }} builds
