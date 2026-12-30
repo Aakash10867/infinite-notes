@@ -68,7 +68,9 @@ class ColourPicker(private val act: Activity, private val host: FrameLayout, pri
         val pill = View(act).apply { background = Ui.round(0xFF505053.toInt(), px(20).toFloat()) }
         tabs.addView(pill, FrameLayout.LayoutParams(px(156), -1))
         val spectrumBox = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; visibility = View.INVISIBLE; alpha = 0f }
+        val names = LinearLayout(act)
         fun show(second: Boolean, move: Boolean) {
+            for (i in 0..1) (names.getChildAt(i) as android.widget.TextView).setTextColor(if ((i == 1) == second) Ui.TEXT else Ui.SOFT)
             val to = if (second) px(156).toFloat() else 0f
             if (move) pill.animate().translationX(to).setDuration(280).setInterpolator(Ui.EASE).start() else pill.translationX = to
             for ((v, on) in listOf(swatches to !second, spectrumBox to second)) {
@@ -76,7 +78,6 @@ class ColourPicker(private val act: Activity, private val host: FrameLayout, pri
                 v.animate().alpha(if (on) 1f else 0f).setDuration(if (move) 180 else 0).withEndAction { if (!on) v.visibility = View.INVISIBLE }.start()
             }
         }
-        val names = LinearLayout(act)
         for ((i, n) in listOf("Swatches", "Spectrum").withIndex()) names.addView(act.label(n, 15f, bold = true).apply { gravity = Gravity.CENTER; contentDescription = "$n tab"; setOnClickListener { show(i == 1, true) } }, LinearLayout.LayoutParams(px(156), -1))
         tabs.addView(names); box.addView(tabs, LinearLayout.LayoutParams(px(312), px(40)))
 
@@ -159,7 +160,7 @@ class ColourPicker(private val act: Activity, private val host: FrameLayout, pri
             for (n in 0 until 169) { p.color = GRID[n]; c.drawRect(n % 13 * s, n / 13 * s, n % 13 * s + s + 1, n / 13 * s + s + 1, p) }
             c.restore()
             if (at >= 0) {
-                val x = at % 13 * s; val y = at / 13 * s; val o = 1.5f * dp
+                val o = 1.5f * dp; val x = (at % 13 * s).coerceIn(o + dp, width - s - o - dp); val y = (at / 13 * s).coerceIn(o + dp, height - s - o - dp)
                 p.color = GRID[at]; c.drawRoundRect(x - o, y - o, x + s + o, y + s + o, 4 * dp, 4 * dp, p)
                 p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * dp; p.color = Color.WHITE; c.drawRoundRect(x - o, y - o, x + s + o, y + s + o, 4 * dp, 4 * dp, p)
             }
