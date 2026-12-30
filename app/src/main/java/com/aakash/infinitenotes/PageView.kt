@@ -30,9 +30,12 @@ import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 
 /** How far to pull up, in dp, before letting go adds a sheet. */
 private const val PULL = 90f
+private const val MIN_ZOOM = 0.75
+private const val MAX_ZOOM = 6.0
 
 enum class Tool { PEN, HIGHLIGHTER, ERASER }
 
@@ -48,6 +51,9 @@ class PageView(context: Context, private val store: Store) :
     var highlighterWidth = 30f
     var eraserRadius = 20f
     var eraseWhole = false
+    var eraseHighlighterOnly = false
+    /** Reading: the pen moves the page instead of writing. */
+    var reading = false
     var onChange: () -> Unit = {}
 
     var scene = Scene()
@@ -248,7 +254,7 @@ class PageView(context: Context, private val store: Store) :
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         val type = ev.getToolType(ev.actionIndex)
-        if (type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER) pen(ev) else finger(ev)
+        if (!reading && type == MotionEvent.TOOL_TYPE_STYLUS || !reading && type == MotionEvent.TOOL_TYPE_ERASER) pen(ev) else finger(ev)
         return true
     }
 
@@ -362,6 +368,7 @@ class PageView(context: Context, private val store: Store) :
 
     private fun rub(x: Float, y: Float) {
         for (i in scene.items.toTypedArray()) {
+            if (eraseHighlighterOnly && i.kind != HIGHLIGHTER) continue
             val k = scene.k(i)
             // Leave alone ink from far deeper or far shallower levels: you cannot see it here.
             if (k < 0.02 || k > 400 || !scene.visible(i, width.toFloat(), height.toFloat(), eraserRadius)) continue
@@ -385,6 +392,15 @@ class PageView(context: Context, private val store: Store) :
         }
         eraseX = x; eraseY = y
         dry.invalidate()
+    }
+
+    /** Clears the ink on this page, or on the whole infinite page. Undo brings it back. */
+    fun eraseAll() {
+        val on = stack?.let { it.pages[current].id }
+        val gone = scene.items.filter { it.page == on && (!eraseHighlighterOnly || it.kind == HIGHLIGHTER) }
+        if (gone.isEmpty()) return
+        val e = Edit(gone, emptyList())
+        swap(e.removed, e.added, null); remember(e)
     }
 
     private fun endErase() {
@@ -436,7 +452,12 @@ class PageView(context: Context, private val store: Store) :
                 var c = camera.pan((midX - ox).toDouble(), dragged(midY - oy))
                 if (ev.pointerCount > 1 && os > 20 * dp && span > 20 * dp) {
                     var f = (span / os).toDouble()
-                    if (paged) f = (c.scale * f).coerceIn(fitScale * 0.5, fitScale * 8) / c.scale
+                    if (paged) {
+                        // Past the limits the page resists, then springs back when you let go.
+                        val z = c.scale / fitScale
+                        if (z < MIN_ZOOM && f < 1 || z > MAX_ZOOM && f > 1) f = f.pow(0.35)
+                        f = (z * f).coerceIn(MIN_ZOOM * 0.6, MAX_ZOOM * 1.6) / z
+                    }
                     c = c.zoom(midX.toDouble(), midY.toDouble(), f)
                     zoomed = true
                 }
@@ -448,6 +469,7 @@ class PageView(context: Context, private val store: Store) :
             MotionEvent.ACTION_UP -> {
                 fingers = 0
                 if (pull > 0) { release(); return }
+                if (zoomed && paged) { settle(); return }
                 if (!moved) tap(ev.x, ev.y) else if (!zoomed) {
                     speed?.computeCurrentVelocity(1000)
                     fling(speed?.xVelocity ?: 0f, speed?.yVelocity ?: 0f)
@@ -467,6 +489,18 @@ class PageView(context: Context, private val store: Store) :
         val used = min(pull / 0.55f, dy)
         pull -= used * 0.55f
         return (dy - used).toDouble()
+    }
+
+    /** Back inside the zoom limits, and exactly to page width when you end up close to it. */
+    private fun settle() {
+        val z = camera.scale / fitScale
+        val to = if (abs(z - 1) < 0.07) 1.0 else z.coerceIn(MIN_ZOOM, MAX_ZOOM)
+        if (abs(z - to) < 1e-4) return
+        val from = camera; val x = midX.toDouble(); val y = midY.toDouble()
+        animate { t ->
+            val u = (t / 0.26).coerceAtMost(1.0); val e = 1 - (1 - u).pow(3)
+            look(from.zoom(x, y, (to / z).pow(e))); u < 1
+        }
     }
 
     private fun release() {
@@ -559,6 +593,7 @@ class PageView(context: Context, private val store: Store) :
         private val grid = Paint().apply { strokeCap = Paint.Cap.ROUND; strokeWidth = 1.6f * dp }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * dp }
+        private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 16 * dp; textAlign = Paint.Align.RIGHT }
         private val picture = Paint(Paint.FILTER_BITMAP_FLAG)
         private var marks = FloatArray(0)
         var dots: List<Dot> = emptyList()
@@ -569,6 +604,10 @@ class PageView(context: Context, private val store: Store) :
             if (st == null) { canvas.drawColor(tint); drawGrid(canvas); drawInk(canvas, null) } else drawSheets(canvas, st)
             if (budget == 0) postInvalidateOnAnimation()
             if (st == null) drawDots(canvas)
+            val t = depth(); if (t.isNotEmpty()) {
+                small.color = 0xFF9A9AA0.toInt()
+                canvas.drawText(t, width - 18 * dp, height - 14 * dp, small)
+            }
             if (erasing) {
                 fill.color = 0x22000000; canvas.drawCircle(eraseX, eraseY, eraserRadius, fill)
                 ring.color = 0x88000000.toInt(); canvas.drawCircle(eraseX, eraseY, eraserRadius, ring)
@@ -709,7 +748,7 @@ class PageView(context: Context, private val store: Store) :
 
     /** How deep we are, short enough for a small label. */
     fun depth(): String {
-        stack?.let { return "${current + 1} / ${it.pages.size}" }
+        stack?.let { return "${current + 1}/${it.pages.size}" }
         val s = camera.scale
         val e = ln(s) / ln(10.0)
         if (abs(e) >= 6) {

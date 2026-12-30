@@ -17,8 +17,22 @@ import java.util.concurrent.TimeUnit
 const val INFINITE = 0
 const val PAGED = 1
 
-class NoteInfo(val id: String, val title: String, val folder: String?, val kind: Int, val updated: Long)
-class FolderInfo(val id: String, val name: String, val count: Int)
+class NoteInfo(val id: String, val title: String, val folder: String?, val kind: Int, val updated: Long, val created: Long, val fav: Boolean)
+class FolderInfo(val id: String, val name: String, val count: Int, val color: Int, val parent: String?)
+class Counts(val all: Int, val imported: Int, val trash: Int, val folders: List<FolderInfo>)
+
+/** What the library is showing. */
+sealed class Where {
+    object All : Where()
+    object Imported : Where()
+    object Trash : Where()
+    object Folders : Where()
+    class In(val folder: FolderInfo) : Where()
+    class Search(val text: String) : Where()
+}
+enum class Sort(val label: String, val sql: String) {
+    MODIFIED("Date modified", "updated DESC"), CREATED("Date created", "created DESC"), TITLE("Title", "title COLLATE NOCASE")
+}
 /** Everything about a note except its ink. */
 class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?, val pages: List<Page>)
 
@@ -26,7 +40,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
  * Saves each change the moment it happens, off the main thread and in order.
  * Nothing is really removed, only marked as deleted: undo stays cheap and sync can pass deletions on.
  */
-class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 2) {
+class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 3) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
@@ -37,7 +51,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY, note TEXT, x TEXT, y TEXT, scale REAL, z REAL," +
             " kind INTEGER, color INTEGER, width REAL, pts BLOB, deleted INTEGER, updated INTEGER)")
         db.execSQL("CREATE INDEX item_note ON item(note, deleted, z)")
-        onUpgrade(db, 1, 2)
+        onUpgrade(db, 1, 3)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -55,6 +69,12 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             db.execSQL("INSERT OR IGNORE INTO note(id) SELECT DISTINCT note FROM item")
             db.execSQL("UPDATE note SET title='First mind map', created=$now, updated=$now")
         }
+        if (old < 3) {
+            db.execSQL("ALTER TABLE folder ADD COLUMN color INTEGER NOT NULL DEFAULT ${Ui.FOLDERS[0]}")
+            db.execSQL("ALTER TABLE note ADD COLUMN fav INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE note ADD COLUMN imported INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE note SET imported=created WHERE id IN (SELECT note FROM page WHERE pdf IS NOT NULL)")
+        }
     }
 
     private fun <T> ask(work: (SQLiteDatabase) -> T, done: (T) -> Unit) = io.execute { val r = work(writableDatabase); main.post { done(r) } }
@@ -64,15 +84,31 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
 
     // ---------------------------------------------------------------- library
 
-    fun notes(folder: String?, trash: Boolean, done: (List<FolderInfo>, List<NoteInfo>) -> Unit) = ask({ db ->
-        val folders = if (trash) emptyList() else db.rawQuery("SELECT id,name,(SELECT COUNT(*) FROM note WHERE folder=folder.id AND deleted=0)" +
-            " FROM folder WHERE deleted=0 AND IFNULL(parent,'')=? ORDER BY name COLLATE NOCASE", arrayOf(folder ?: ""))
-            .all { FolderInfo(it.getString(0), it.getString(1), it.getInt(2)) }
-        val where = if (trash) "deleted=1" else "deleted=0 AND IFNULL(folder,'')=?"
-        folders to db.rawQuery("SELECT id,title,folder,kind,updated FROM note WHERE $where ORDER BY updated DESC",
-            if (trash) emptyArray() else arrayOf(folder ?: ""))
-            .all { NoteInfo(it.getString(0), it.getString(1), it.getString(2), it.getInt(3), it.getLong(4)) }
+    private val folderSql = "SELECT id,name,(SELECT COUNT(*) FROM note WHERE folder=folder.id AND deleted=0),color,parent FROM folder WHERE deleted=0"
+    private fun folder(c: Cursor) = FolderInfo(c.getString(0), c.getString(1), c.getInt(2), c.getInt(3), c.getString(4))
+
+    fun library(where: Where, sort: Sort, favFirst: Boolean, done: (List<FolderInfo>, List<NoteInfo>) -> Unit) = ask({ db ->
+        val parent = when (where) { is Where.Folders -> ""; is Where.In -> where.folder.id; else -> null }
+        val folders = if (parent == null) emptyList() else
+            db.rawQuery("$folderSql AND IFNULL(parent,'')=? ORDER BY name COLLATE NOCASE", arrayOf(parent)).all(::folder)
+        var args = emptyArray<String>()
+        val filter = when (where) {
+            is Where.All -> "deleted=0"
+            is Where.Imported -> "deleted=0 AND imported>0"
+            is Where.Trash -> "deleted=1"
+            is Where.Folders -> "0"
+            is Where.In -> { args = arrayOf(where.folder.id); "deleted=0 AND folder=?" }
+            is Where.Search -> { args = arrayOf(where.text); "deleted=0 AND instr(lower(title),lower(?))>0" }
+        }
+        val order = (if (favFirst) "fav DESC," else "") + if (where is Where.Imported) "imported DESC" else sort.sql
+        folders to db.rawQuery("SELECT id,title,folder,kind,updated,created,fav FROM note WHERE $filter ORDER BY $order", args)
+            .all { NoteInfo(it.getString(0), it.getString(1), it.getString(2), it.getInt(3), it.getLong(4), it.getLong(5), it.getInt(6) == 1) }
     }) { (f, n) -> done(f, n) }
+
+    fun counts(done: (Counts) -> Unit) = ask({ db ->
+        fun n(w: String) = db.rawQuery("SELECT COUNT(*) FROM note WHERE $w", null).use { it.moveToFirst(); it.getInt(0) }
+        Counts(n("deleted=0"), n("deleted=0 AND imported>0"), n("deleted=1"), db.rawQuery("$folderSql ORDER BY name COLLATE NOCASE", null).all(::folder))
+    }, done)
 
     fun allFolders(done: (List<Pair<String, String>>) -> Unit) = ask({ db ->
         val rows = db.rawQuery("SELECT id,IFNULL(parent,''),name FROM folder WHERE deleted=0 ORDER BY name COLLATE NOCASE", null)
@@ -82,9 +118,9 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         walk("", ""); out as List<Pair<String, String>>
     }, done)
 
-    fun create(kind: Int, title: String, folder: String?, pages: List<Page>): String {
+    fun create(kind: Int, title: String, folder: String?, pages: List<Page>, imported: Boolean = false): String {
         val id = UUID.randomUUID().toString(); val now = System.currentTimeMillis()
-        run("INSERT INTO note(id,title,folder,kind,created,updated) VALUES(?,?,?,?,?,?)", id, title, folder, kind, now, now)
+        run("INSERT INTO note(id,title,folder,kind,created,updated,imported) VALUES(?,?,?,?,?,?,?)", id, title, folder, kind, now, now, if (imported) now else 0)
         savePages(id, pages)
         return id
     }
@@ -92,9 +128,41 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun rename(id: String, title: String) = run("UPDATE note SET title=? WHERE id=?", title, id)
     fun move(id: String, folder: String?) = run("UPDATE note SET folder=? WHERE id=?", folder, id)
     fun trash(id: String, gone: Boolean) = run("UPDATE note SET deleted=? WHERE id=?", if (gone) 1 else 0, id)
-    fun addFolder(name: String, parent: String?) =
-        run("INSERT INTO folder VALUES(?,?,?,0,?)", UUID.randomUUID().toString(), parent, name, System.currentTimeMillis())
-    fun renameFolder(id: String, name: String) = run("UPDATE folder SET name=? WHERE id=?", name, id)
+    fun favourite(id: String, on: Boolean) = run("UPDATE note SET fav=? WHERE id=?", if (on) 1 else 0, id)
+    fun addFolder(name: String, parent: String?, color: Int = Ui.FOLDERS[0]) =
+        run("INSERT INTO folder(id,parent,name,deleted,updated,color) VALUES(?,?,?,0,?,?)", UUID.randomUUID().toString(), parent, name, System.currentTimeMillis(), color)
+    fun editFolder(id: String, name: String, color: Int) = run("UPDATE folder SET name=?, color=? WHERE id=?", name, color, id)
+
+    fun title(id: String, done: (String, Boolean) -> Unit) = ask({ db ->
+        db.rawQuery("SELECT title,fav FROM note WHERE id=?", arrayOf(id)).use { if (it.moveToFirst()) it.getString(0) to (it.getInt(1) == 1) else "" to false }
+    }) { (t, f) -> done(t, f) }
+
+    fun duplicate(id: String) = io.execute {
+        val db = writableDatabase; val to = UUID.randomUUID().toString(); val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            db.execSQL("INSERT INTO note(id,x,y,scale,title,folder,kind,paper,tint,created,updated) SELECT ?,x,y,scale,title||' (copy)',folder,kind,paper,tint,?,? FROM note WHERE id=?", arrayOf<Any>(to, now, now, id))
+            val pages = db.rawQuery("SELECT id FROM page WHERE note=? AND deleted=0", arrayOf(id)).all { it.getString(0) as String? } + null
+            for (p in pages) {
+                val q = if (p == null) null else UUID.randomUUID().toString()
+                if (p != null) db.execSQL("INSERT INTO page SELECT ?,?,ord,h,paper,tint,pdf,pdfpage,0,? FROM page WHERE id=?", arrayOf<Any?>(q, to, now, p))
+                db.execSQL("INSERT INTO item(id,note,x,y,scale,z,kind,color,width,pts,deleted,updated,page) SELECT lower(hex(randomblob(16))),?,x,y,scale,z,kind,color,width,pts,0,?,? FROM item WHERE note=? AND deleted=0 AND IFNULL(page,'')=?",
+                    arrayOf<Any?>(to, now, q, id, p ?: ""))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        runCatching { thumb(id).copyTo(thumb(to), true) }
+    }
+
+    /** Removes a note for good, with its ink and any PDF nothing else uses. */
+    fun purge(id: String) = io.execute {
+        val db = writableDatabase
+        val pdfs = db.rawQuery("SELECT DISTINCT pdf FROM page WHERE note=? AND pdf IS NOT NULL", arrayOf(id)).all { it.getString(0) }
+        for (t in listOf("item", "page")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
+        db.execSQL("UPDATE note SET deleted=2, title='' WHERE id=?", arrayOf(id))
+        thumb(id).delete()
+        for (f in pdfs) if (db.rawQuery("SELECT 1 FROM page WHERE pdf=? LIMIT 1", arrayOf(f)).use { !it.moveToFirst() }) Pdfs.file(context, f).delete()
+    }
 
     /** Removes only the folder; what was inside moves up one level. */
     fun removeFolder(id: String) = io.execute {

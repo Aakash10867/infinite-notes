@@ -1,98 +1,108 @@
 package com.aakash.infinitenotes
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.ActivityOptions
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
+import android.graphics.*
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
-import android.text.InputType
+import android.text.Editable
+import android.text.TextUtils
+import android.text.TextWatcher
 import android.util.LruCache
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
-import android.widget.BaseAdapter
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.GridView
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
-import android.widget.PopupWindow
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.aakash.infinitenotes.core.Page
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
 
-/** The library: folders first, then notes as pictures, newest first. */
+/** The library: side rail, folders as coloured tiles, notes as pictures. */
 class HomeActivity : Activity() {
     private val store by lazy { Store.get(this) }
+    private val prefs by lazy { getSharedPreferences("library", MODE_PRIVATE) }
     private val dp get() = resources.displayMetrics.density
     private fun px(v: Number) = (v.toFloat() * dp).toInt()
 
-    private val path = ArrayList<FolderInfo>()
-    private var trash = false
-    private var folders: List<FolderInfo> = emptyList()
-    private var notes: List<NoteInfo> = emptyList()
+    private var where: Where = Where.All
+    private var counts = Counts(0, 0, 0, emptyList())
+    private var items: List<Any> = emptyList()
+    private val chosen = LinkedHashSet<String>()
+    private var selecting = false
     private val pictures = LruCache<String, Bitmap>(80)
+    private var sort = Sort.MODIFIED
+    private var favFirst = false
+    private var small = false
 
+    private lateinit var root: FrameLayout
+    private lateinit var body: FrameLayout
+    private lateinit var grid: RecyclerView
+    private lateinit var layout: GridLayoutManager
+    private lateinit var rail: Rail
     private lateinit var title: TextView
-    private lateinit var back: View
-    private lateinit var tools: View
-    private lateinit var add: View
-    private lateinit var empty: View
-
-    private val adapter = object : BaseAdapter() {
-        override fun getCount() = folders.size + notes.size
-        override fun getItem(n: Int): Any = if (n < folders.size) folders[n] else notes[n - folders.size]
-        override fun getItemId(n: Int) = n.toLong()
-        override fun getView(n: Int, old: View?, parent: ViewGroup) = (old as? Card ?: Card()).also { it.show(getItem(n)) }
-    }
+    private lateinit var subtitle: TextView
+    private lateinit var bar: FrameLayout
+    private lateinit var add: ImageView
+    private lateinit var actions: LinearLayout
+    private lateinit var empty: TextView
+    private var scrolled = 0
+    private val headH get() = px(if (resources.configuration.screenHeightDp < 520) 178 else 282)
+    private val narrow get() = resources.configuration.screenWidthDp < 600
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val root = FrameLayout(this).apply { setBackgroundColor(0xFFF6F6F8.toInt()); keepClearOfBars() }
-        window.statusBarColor = 0xFFF6F6F8.toInt()
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(12), px(10), px(12), px(4)) }
-        back = icon(R.drawable.ic_back, "Back") { up() }
-        title = TextView(this).apply { textSize = 26f; setTextColor(INK); typeface = android.graphics.Typeface.create("sans-serif-medium", 0); setPadding(px(10), 0, 0, 0); maxLines = 1 }
-        val right = LinearLayout(this)
-        right.addView(icon(R.drawable.ic_folder_new, "New folder") { ask("New folder", "") { store.addFolder(it, path.lastOrNull()?.id); refresh() } })
-        right.addView(icon(R.drawable.ic_trash, "Trash") { trash = true; refresh() })
-        tools = right
-        head.addView(back); head.addView(title, LinearLayout.LayoutParams(0, -2, 1f)); head.addView(right)
-        column.addView(head)
-        val grid = GridView(this).apply {
-            numColumns = GridView.AUTO_FIT; columnWidth = px(168); stretchMode = GridView.STRETCH_SPACING_UNIFORM
-            verticalSpacing = px(8); setPadding(px(14), px(8), px(14), px(100)); clipToPadding = false
-            selector = ColorDrawable(0)
+        sort = Sort.entries[prefs.getInt("sort", 0)]; favFirst = prefs.getBoolean("fav", false); small = prefs.getBoolean("small", false)
+        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); keepClearOfBars() }
+        body = FrameLayout(this)
+        root.addView(body, FrameLayout.LayoutParams(-1, -1))
+        layout = GridLayoutManager(this, 1)
+        grid = RecyclerView(this).apply {
+            layoutManager = layout; adapter = cards; clipToPadding = false; isVerticalScrollBarEnabled = false
+            itemAnimator?.apply { addDuration = 200; removeDuration = 140; moveDuration = 260; changeDuration = 120 }
+            addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(v: RecyclerView, dx: Int, dy: Int) { scrolled = if (!v.canScrollVertically(-1)) 0 else max(0, scrolled + dy); moveHead() }
+            })
         }
-        grid.adapter = adapter
-        column.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(column)
-        empty = ImageView(this).apply { setImageResource(R.drawable.ic_paper); alpha = .15f }
-        root.addView(empty, FrameLayout.LayoutParams(px(110), px(110), Gravity.CENTER))
+        body.addView(grid, FrameLayout.LayoutParams(-1, -1))
+        title = label("", 30f, bold = true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        subtitle = label("", 15f, Ui.SOFT).apply { gravity = Gravity.CENTER }
+        body.addView(title, FrameLayout.LayoutParams(-1, -2)); body.addView(subtitle, FrameLayout.LayoutParams(-1, -2))
+        bar = FrameLayout(this)
+        body.addView(bar, FrameLayout.LayoutParams(-1, px(56)))
+        empty = label("", 16f, Ui.SOFT).apply { gravity = Gravity.CENTER }
+        body.addView(empty, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+
+        actions = LinearLayout(this).apply { background = Ui.round(0xFF38383A.toInt(), px(30).toFloat()); setPadding(px(14), 0, px(14), 0); translationY = px(120).toFloat(); isClickable = true }
+        body.addView(actions, FrameLayout.LayoutParams(-2, px(60), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(14) })
         add = ImageView(this).apply {
-            setImageResource(R.drawable.ic_plus); imageTintList = ColorStateList.valueOf(Color.WHITE)
-            contentDescription = "New note"; scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(px(17), px(17), px(17), px(17)); elevation = 6 * dp
-            background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFFF7A3D.toInt()) }, null)
-            setOnClickListener { showNew(it) }
+            setImageResource(R.drawable.ic_compose); contentDescription = "New note"; setPadding(px(17), px(17), px(17), px(17))
+            background = Ui.ripple(Ui.oval(Ui.RAIL), px(28).toFloat()); elevation = 6 * dp; springy(); setOnClickListener { showNew() }
         }
-        root.addView(add, FrameLayout.LayoutParams(px(62), px(62), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(26), px(26)) })
+        body.addView(add, FrameLayout.LayoutParams(px(56), px(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(28), px(28)) })
+        rail = Rail()
+        root.addView(rail, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
+        root.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ -> if (r - l != or - ol) root.post { arrange(r - l) } }
         if (state == null) incoming(intent)
     }
 
@@ -108,52 +118,269 @@ class HomeActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     @Suppress("MissingSuperCall")
-    override fun onBackPressed() { if (!up()) moveTaskToBack(true) }
-
-    private fun up(): Boolean {
-        if (trash) trash = false else if (path.isNotEmpty()) path.removeAt(path.size - 1) else return false
-        refresh(); return true
-    }
-
-    private fun refresh() {
-        val where = path.lastOrNull(); val bin = trash
-        title.text = if (bin) "Trash" else where?.name ?: "Notes"
-        back.visibility = if (bin || where != null) View.VISIBLE else View.GONE
-        tools.visibility = if (bin) View.GONE else View.VISIBLE
-        add.visibility = tools.visibility
-        store.notes(where?.id, bin) { f, n ->
-            if (path.lastOrNull() !== where || trash != bin) return@notes
-            folders = f; notes = n
-            empty.visibility = if (f.isEmpty() && n.isEmpty()) View.VISIBLE else View.GONE
-            adapter.notifyDataSetChanged()
+    override fun onBackPressed() {
+        val top = Panel.top(root)
+        when {
+            top != null -> top.close()
+            selecting -> select(false)
+            rail.open -> rail.toggle()
+            where is Where.In -> go(counts.folders.find { it.id == (where as Where.In).folder.parent }?.let { Where.In(it) } ?: Where.Folders)
+            where !is Where.All -> go(Where.All)
+            else -> moveTaskToBack(true)
         }
     }
 
-    private fun open(id: String) = startActivity(Intent(this, MainActivity::class.java).putExtra("note", id).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+    // ---------------------------------------------------------------- layout
 
-    private fun now() = SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(Date())
+    /** Chooses how many cards fit. Tiles and cards share one grid, so a row is split into small spans. */
+    private fun arrange(width: Int) {
+        if (width == 0) return
+        val left = if (narrow) 0 else px(84)
+        (body.layoutParams as FrameLayout.LayoutParams).marginStart = left
+        val room = (width - left - px(36)) / dp
+        val perRow = max(2, Math.round(room / (if (small) 142f else 212f)))
+        val tiles = max(3, (room / 92).toInt())
+        layout.spanCount = perRow * tiles
+        layout.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+            override fun getSpanSize(n: Int) = if (items.getOrNull(n) is FolderInfo) perRow else tiles
+        }
+        cardW = (px(room)) / perRow
+        grid.setPadding(px(18), headH, px(18), px(110))
+        val short = headH < px(200)
+        (title.layoutParams as FrameLayout.LayoutParams).topMargin = px(if (short) 24 else 92)
+        (subtitle.layoutParams as FrameLayout.LayoutParams).topMargin = px(if (short) 66 else 138)
+        body.requestLayout()
+        cards.notifyDataSetChanged(); moveHead()
+        rail.settle()
+    }
+    private var cardW = 0
+
+    /** The title drifts up and fades as you scroll; the buttons stop at the top. */
+    private fun moveHead() {
+        val rest = headH - px(60)
+        bar.translationY = max(px(2), rest - scrolled).toFloat()
+        val seen = (1 - scrolled / (rest * .55f)).coerceIn(0f, 1f)
+        for (v in listOf(title, subtitle)) { v.translationY = -scrolled * .6f; v.alpha = seen; v.scaleX = .9f + .1f * seen; v.scaleY = v.scaleX }
+        bar.background = if (scrolled > rest) android.graphics.drawable.ColorDrawable(0xF0000000.toInt()) else null
+    }
+
+    private fun go(to: Where) {
+        val same = where == to; where = to; selecting = false; chosen.clear()
+        if (!same) { scrolled = 0; grid.scrollToPosition(0); moveHead() }
+        // A short cross-fade, moving slightly in the direction of travel.
+        if (!same) { grid.animate().cancel(); grid.alpha = 0f; grid.translationY = px(18).toFloat(); fadeIn = true }
+        refresh()
+    }
+    private var fadeIn = false
+
+    private fun refresh() {
+        val asked = where
+        store.counts { c ->
+            counts = c
+            (where as? Where.In)?.let { w -> c.folders.find { it.id == w.folder.id }?.let { if (where === asked) where = Where.In(it) } }
+            rail.fill(); header()
+        }
+        store.library(asked, sort, favFirst) { f, n ->
+            if (asked !== where && !(asked is Where.In && (where as? Where.In)?.folder?.id == asked.folder.id)) return@library
+            show(f + n)
+            if (fadeIn) { fadeIn = false; grid.animate().alpha(1f).translationY(0f).setDuration(260).setInterpolator(Ui.EASE).start() }
+            header()
+        }
+    }
+
+    private fun show(new: List<Any>) {
+        val old = items
+        fun id(a: Any) = if (a is FolderInfo) a.id else (a as NoteInfo).id
+        items = new
+        DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize() = old.size
+            override fun getNewListSize() = new.size
+            override fun areItemsTheSame(a: Int, b: Int) = id(old[a]) == id(new[b])
+            override fun areContentsTheSame(a: Int, b: Int) = false
+            override fun getChangePayload(a: Int, b: Int) = "same"
+        }).dispatchUpdatesTo(cards)
+        empty.text = if (new.isNotEmpty()) "" else when (where) { is Where.Trash -> "Recycle bin is empty"; is Where.Folders -> "No folders"; is Where.Search -> ""; else -> "No notes" }
+    }
+
+    private fun header() {
+        fun n(c: Int, w: String) = "$c $w" + if (c == 1) "" else "s"
+        val w = where
+        title.text = if (selecting) (if (chosen.isEmpty()) "Select notes" else "${chosen.size} selected") else when (w) {
+            is Where.All -> "All notes"; is Where.Imported -> "Recently imported"; is Where.Trash -> "Recycle bin"
+            is Where.Folders -> "Folders"; is Where.In -> w.folder.name; is Where.Search -> "Search"
+        }
+        subtitle.text = if (selecting) "" else if (w is Where.Folders) n(items.size, "folder") else n(items.count { it is NoteInfo }, "note")
+        val kind = if (selecting) "select" + chosen.size + items.size else if (w is Where.Search) "search" else "plain" + ((w as? Where.In)?.folder?.let { it.id + it.name + it.color } ?: w)
+        if (bar.tag != kind) { bar.tag = kind; bar.removeAllViews(); if (selecting) selectBar() else if (w is Where.Search) searchBar() else plainBar(w) }
+        val on = selecting && chosen.isNotEmpty()
+        if (on) fillActions()
+        actions.animate().translationY(if (on) 0f else px(120).toFloat()).setDuration(300).setInterpolator(Ui.EASE).start()
+        val canAdd = !selecting && w !is Where.Trash
+        add.animate().scaleX(if (canAdd) 1f else 0f).scaleY(if (canAdd) 1f else 0f).setDuration(220).setInterpolator(Ui.EASE).start()
+        add.isEnabled = canAdd
+    }
+
+    // ---------------------------------------------------------------- the row under the title
+
+    private fun plainBar(w: Where) {
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(8), 0, px(16), 0) }
+        if (narrow) row.addView(iconButton(R.drawable.ic_menu, "Menu", Ui.TEXT) { rail.toggle() })
+        val trail = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        if (w is Where.In) {
+            trail.setPadding(px(8), 0, px(18), 0)
+            trail.addView(iconButton(R.drawable.ic_home, "Folders", Ui.SOFT, 40, 10) { go(Where.Folders) })
+            val chain = ArrayList<FolderInfo>(); var f: FolderInfo? = w.folder
+            while (f != null && chain.size < 20) { chain.add(0, f); f = counts.folders.find { it.id == f!!.parent } }
+            for (c in chain) {
+                trail.addView(label("›", 20f, Ui.SOFT), LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(4); marginEnd = px(8); bottomMargin = px(2) })
+                trail.addView(ImageView(this).apply { setImageResource(R.drawable.ic_folder_solid); imageTintList = ColorStateList.valueOf(c.color) }, LinearLayout.LayoutParams(px(24), px(24)))
+                trail.addView(label(c.name, 14f, bold = true).apply { setPadding(px(8), px(10), px(4), px(10)); setOnClickListener { if (c.id != w.folder.id) go(Where.In(c)) } })
+            }
+            row.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false; background = Ui.round(Ui.MENU, px(24).toFloat()); clipToOutline = true; addView(trail, FrameLayout.LayoutParams(-2, -1))
+            }, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(12) })
+        } else row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        if (w !is Where.Trash) {
+            row.addView(iconButton(R.drawable.ic_pdf_add, "Import PDF", Ui.TEXT) { pickPdf() })
+            row.addView(iconButton(R.drawable.ic_search, "Search", Ui.TEXT) { go(Where.Search("")) })
+        }
+        row.addView(iconButton(R.drawable.ic_more, "More options", Ui.TEXT, 40) { more(it) })
+        bar.addView(row, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun more(anchor: View) {
+        val w = where
+        val rows = ArrayList<Choice>()
+        fun row(t: String, on: Boolean = false, act: () -> Unit) { rows.add(Choice(t, checked = on, act = act)) }
+        if (items.any { it is NoteInfo }) row("Select") { select(true) }
+        if (w is Where.Trash) { if (items.isNotEmpty()) row("Empty") { confirm("Delete everything in the recycle bin?") { items.forEach { store.purge((it as NoteInfo).id) }; refresh() } } }
+        else {
+            row("View") { Panel.menu(root, anchor, listOf(false to "Large pictures", true to "Small pictures").map { (s, n) ->
+                Choice(n, checked = small == s) { small = s; prefs.edit().putBoolean("small", s).apply(); arrange(root.width - root.paddingLeft - root.paddingRight) } }) }
+            row("Sort") { Panel.menu(root, anchor, Sort.entries.map { s -> Choice(s.label, checked = sort == s) { sort = s; prefs.edit().putInt("sort", s.ordinal).apply(); refresh() } }) }
+            row("Create folder") { newFolder((w as? Where.In)?.folder?.id) }
+            row("Manage folders") { rail.manage() }
+            row("Pin favourites to top", favFirst) { favFirst = !favFirst; prefs.edit().putBoolean("fav", favFirst).apply(); refresh() }
+        }
+        if (rows.isNotEmpty()) Panel.menu(root, anchor, rows)
+    }
+
+    private fun searchBar() {
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; background = Ui.round(Ui.MENU, px(24).toFloat()) }
+        val keys = getSystemService(InputMethodManager::class.java)
+        val field = EditText(this).apply {
+            hint = "Search titles"; setHintTextColor(Ui.SOFT); setTextColor(Ui.TEXT); textSize = 16f; background = null; isSingleLine = true; contentDescription = "Search titles"
+            addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(e: Editable) { where = Where.Search(e.toString().trim()); refresh() }
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            })
+        }
+        row.addView(iconButton(R.drawable.ic_back, "Close search", Ui.TEXT) { keys.hideSoftInputFromWindow(field.windowToken, 0); go(Where.All) })
+        row.addView(field, LinearLayout.LayoutParams(0, -1, 1f))
+        bar.addView(row, FrameLayout.LayoutParams(-1, px(48), Gravity.CENTER_VERTICAL).apply { marginStart = px(8); marginEnd = px(20) })
+        field.requestFocus(); field.postDelayed({ keys.showSoftInput(field, 0) }, 120)
+    }
+
+    // ---------------------------------------------------------------- selecting
+
+    private fun select(on: Boolean, first: String? = null) {
+        selecting = on; chosen.clear(); if (first != null) chosen.add(first)
+        header(); cards.notifyItemRangeChanged(0, items.size, "same")
+    }
+
+    private fun toggle(id: String) { if (!chosen.remove(id)) chosen.add(id); header(); cards.notifyItemRangeChanged(0, items.size, "same") }
+
+    private fun selectBar() {
+        val all = items.filterIsInstance<NoteInfo>().map { it.id }
+        val on = all.isNotEmpty() && chosen.containsAll(all)
+        bar.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; contentDescription = "Select all"
+            addView(Check(on, false), LinearLayout.LayoutParams(px(24), px(24))); addView(label("All", 12f).apply { gravity = Gravity.CENTER })
+            setOnClickListener { chosen.clear(); if (!on) chosen.addAll(all); header(); cards.notifyItemRangeChanged(0, items.size, "same") }
+        }, FrameLayout.LayoutParams(px(60), -2, Gravity.CENTER_VERTICAL).apply { marginStart = px(10) })
+        bar.addView(label("Cancel", 17f, bold = true).apply { setPadding(px(14), px(10), px(14), px(10)); background = Ui.ripple(null, px(20).toFloat()); setOnClickListener { select(false) } },
+            FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = px(14) })
+    }
+
+    private fun fillActions() {
+        actions.removeAllViews()
+        fun act(res: Int, name: String, f: (View) -> Unit) = actions.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; contentDescription = name; background = Ui.ripple(null, px(16).toFloat())
+            addView(ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(Ui.TEXT) }, LinearLayout.LayoutParams(px(23), px(23)))
+            addView(label(name, 12f)); springy(); setOnClickListener(f)
+        }, LinearLayout.LayoutParams(px(72), -1))
+        val ids = chosen.toList()
+        val one = items.filterIsInstance<NoteInfo>().find { it.id == ids.singleOrNull() }
+        fun done() { select(false); refresh() }
+        if (where is Where.Trash) {
+            act(R.drawable.ic_restore, "Restore") { ids.forEach { store.trash(it, false) }; done() }
+            act(R.drawable.ic_trash, "Delete") { confirm(if (ids.size == 1) "Delete this note for good?" else "Delete ${ids.size} notes for good?") { ids.forEach(store::purge); done() } }
+            return
+        }
+        act(R.drawable.ic_move, "Move") { v -> store.allFolders { all ->
+            Panel.menu(root, v, (listOf(null to "No folder") + all.map { it.first as String? to it.second }).map { (id, n) ->
+                Choice(n, R.drawable.ic_folder_line) { ids.forEach { store.move(it, id) }; done() } }, above = true)
+        } }
+        act(R.drawable.ic_trash, "Delete") { ids.forEach { store.trash(it, true) }; done() }
+        act(R.drawable.ic_more, "More") { v ->
+            val notes = items.filterIsInstance<NoteInfo>().filter { it.id in chosen }
+            val fav = notes.all { it.fav }
+            val rows = ArrayList<Choice>()
+            if (one != null) rows.add(Choice("Rename") { Panel.ask(root, "Rename", one.title) { t, _ -> store.rename(one.id, t); done() } })
+            rows.add(Choice(if (ids.size == 1) "Duplicate note" else "Duplicate notes") { ids.forEach(store::duplicate); done() })
+            rows.add(Choice(if (fav) "Remove from favourites" else "Add to favourites") { ids.forEach { store.favourite(it, !fav) }; done() })
+            if (one != null) rows.add(Choice("Details") { details(one) })
+            Panel.menu(root, v, rows, above = true)
+        }
+    }
+
+    private fun confirm(text: String, yes: () -> Unit) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(24), px(24), px(24), px(10)) }
+        box.addView(label(text, 17f))
+        val row = LinearLayout(this); lateinit var p: Panel
+        for ((n, c, f) in listOf(Triple("Cancel", Ui.TEXT, {}), Triple("Delete", 0xFFFF6B61.toInt(), yes))) row.addView(label(n, 16f, c, true).apply {
+            gravity = Gravity.CENTER; background = Ui.ripple(null, px(20).toFloat()); setOnClickListener { p.close(); f() } }, LinearLayout.LayoutParams(0, px(48), 1f))
+        box.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14) })
+        p = Panel.middle(root, box, 340)
+    }
+
+    private fun details(n: NoteInfo) {
+        val f = SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault())
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(24), px(22), px(24), px(24)) }
+        box.addView(label(n.title.ifEmpty { "Untitled" }, 19f, bold = true))
+        for ((k, v) in listOf("Folder" to (counts.folders.find { it.id == n.folder }?.name ?: "None"), "Type" to if (n.kind == INFINITE) "Infinite page" else "Pages",
+            "Created" to f.format(Date(n.created)), "Modified" to f.format(Date(n.updated)))) {
+            box.addView(label(k, 12f, Ui.SOFT), LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(14) }); box.addView(label(v, 16f))
+        }
+        Panel.middle(root, box, 340)
+    }
 
     // ---------------------------------------------------------------- new notes
 
-    private fun showNew(anchor: View) {
-        val row = LinearLayout(this).apply { setPadding(px(12), px(12), px(12), px(12)) }
-        val popup = PopupWindow(row, -2, -2, true).apply {
-            setBackgroundDrawable(GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = 24 * dp }); elevation = 12 * dp
-        }
-        fun choice(res: Int, name: String, act: () -> Unit) = row.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; contentDescription = name
-            background = RippleDrawable(ColorStateList.valueOf(0x22000000), null, GradientDrawable().apply { setColor(-1); cornerRadius = 18 * dp })
-            addView(ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(0xFFFF7A3D.toInt()) }, LinearLayout.LayoutParams(px(46), px(46)))
-            addView(TextView(context).apply { text = name; textSize = 13f; setTextColor(INK); gravity = Gravity.CENTER; setPadding(0, px(6), 0, 0) })
-            setOnClickListener { popup.dismiss(); act() }
-        }, LinearLayout.LayoutParams(px(96), px(100)))
-        choice(R.drawable.ic_paper, "Pages") { open(store.create(PAGED, now(), path.lastOrNull()?.id, listOf(Page(UUID.randomUUID().toString())))) }
-        choice(R.drawable.ic_infinite, "Infinite") { open(store.create(INFINITE, now(), path.lastOrNull()?.id, emptyList())) }
-        choice(R.drawable.ic_pdf, "PDF") {
-            @Suppress("DEPRECATION")
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE), 1)
-        }
-        popup.showAsDropDown(anchor, -px(240), -px(200))
+    private fun turn(res: Int) { add.animate().rotation(if (res == R.drawable.ic_close) 90f else 0f).setDuration(220).setInterpolator(Ui.EASE).start()
+        add.setImageResource(res); add.imageTintList = if (res == R.drawable.ic_close) ColorStateList.valueOf(Ui.TEXT) else null }
+
+    private fun showNew() {
+        val folder = (where as? Where.In)?.folder?.id
+        turn(R.drawable.ic_close)
+        Panel.menu(root, add, listOf(
+            Choice("Note", R.drawable.ic_notes) { open(store.create(PAGED, now(), folder, listOf(Page(UUID.randomUUID().toString(), paper = 1))), add) },
+            Choice("Infinite page", R.drawable.ic_infinite) { open(store.create(INFINITE, now(), folder, emptyList()), add) },
+            Choice("Import PDF", R.drawable.ic_pdf_add) { pickPdf() }), above = true) { turn(R.drawable.ic_compose) }
+    }
+
+    private fun newFolder(parent: String?) = Panel.ask(root, "Create folder", "", Ui.FOLDERS[counts.folders.size % Ui.FOLDERS.size]) { n, c -> store.addFolder(n, parent, c); refresh() }
+
+    private fun now() = SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(Date())
+
+    /** The note grows out of whatever was tapped. */
+    private fun open(id: String, from: View) = startActivity(Intent(this, MainActivity::class.java).putExtra("note", id).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+        ActivityOptions.makeScaleUpAnimation(from, 0, 0, from.width, from.height).toBundle())
+
+    private fun pickPdf() {
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE), 1)
     }
 
     @Deprecated("Deprecated in Java")
@@ -164,7 +391,7 @@ class HomeActivity : Activity() {
     }
 
     private fun import(uri: Uri) {
-        val id = UUID.randomUUID().toString(); val folder = path.lastOrNull()?.id
+        val id = UUID.randomUUID().toString(); val folder = (where as? Where.In)?.folder?.id
         store.background {
             val note = runCatching {
                 val file = Pdfs.file(this, id)
@@ -173,11 +400,11 @@ class HomeActivity : Activity() {
                     val name = runCatching {
                         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
                     }.getOrNull()
-                    store.create(PAGED, name?.removeSuffix(".pdf") ?: now(), folder, Pdfs.sheets(this, id))
+                    store.create(PAGED, name?.removeSuffix(".pdf") ?: now(), folder, Pdfs.sheets(this, id), imported = true)
                 } catch (e: Throwable) { file.delete(); throw e }
             }.getOrNull()
             runOnUiThread {
-                if (note != null) open(note)
+                if (note != null) open(note, add)
                 else Toast.makeText(this, "This PDF can't be opened. It may be locked with a password.", Toast.LENGTH_LONG).show()
             }
         }
@@ -185,95 +412,242 @@ class HomeActivity : Activity() {
 
     // ---------------------------------------------------------------- cards
 
-    private inner class Card : LinearLayout(this) {
-        private val picture = ImageView(context)
-        private val name = TextView(context).apply { textSize = 14f; setTextColor(INK); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.CENTER }
-        private val date = TextView(context).apply { textSize = 12f; setTextColor(0xFF8A8A8A.toInt()); maxLines = 1; gravity = Gravity.CENTER }
+    private class Holder(v: View) : RecyclerView.ViewHolder(v)
+
+    private val cards = object : RecyclerView.Adapter<Holder>() {
+        override fun getItemCount() = items.size
+        override fun getItemViewType(n: Int) = if (items[n] is FolderInfo) 0 else 1
+        override fun onCreateViewHolder(p: ViewGroup, t: Int) = Holder(if (t == 0) Tile() else Card())
+        override fun onBindViewHolder(h: Holder, n: Int) { val i = items[n]; if (i is FolderInfo) (h.itemView as Tile).show(i) else (h.itemView as Card).show(i as NoteInfo) }
+    }
+
+    /** A coloured folder with paper peeking out behind a frosted front. */
+    private inner class Tile : View(this) {
+        private lateinit var f: FolderInfo
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG); private val path = Path(); private val r = RectF()
+        init { layoutParams = ViewGroup.LayoutParams(-1, px(94)); springy(.94f) }
+
+        fun show(i: FolderInfo) {
+            f = i; contentDescription = i.name; invalidate()
+            setOnClickListener { go(Where.In(i)) }
+            setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); folderMenu(this, i); true }
+        }
+
+        override fun onDraw(c: Canvas) {
+            val s = min(width - 12 * dp, 80 * dp); val x = (width - s) / 2; val y = 6 * dp; val u = s / 80
+            p.shader = null; p.style = Paint.Style.FILL
+            path.reset(); r.set(x, y, x + s, y + s); path.addRoundRect(r, 9 * u, 9 * u, Path.Direction.CW)
+            c.save(); c.clipPath(path)
+            c.drawColor(f.color)
+            p.color = 0xCCFFFFFF.toInt(); c.drawRoundRect(x + 40 * u, y + 14 * u, x + 64 * u, y + 70 * u, 2 * u, 2 * u, p)
+            p.color = Color.WHITE; c.drawRoundRect(x + 16 * u, y + 9 * u, x + 60 * u, y + 70 * u, 2 * u, 2 * u, p)
+            // Frosted front, with the paper showing through as a soft light band.
+            val edge = mix(f.color, 0xFF3C3C40.toInt(), .62f); val mid = 0xFF6A6A6C.toInt()
+            path.reset(); path.moveTo(x, y + 18 * u); path.lineTo(x + 34 * u, y + 18 * u)
+            path.cubicTo(x + 42 * u, y + 18 * u, x + 42 * u, y + 27 * u, x + 51 * u, y + 27 * u)
+            path.lineTo(x + s, y + 27 * u); path.lineTo(x + s, y + s); path.lineTo(x, y + s); path.close()
+            p.shader = LinearGradient(x, 0f, x + s, 0f, intArrayOf(edge, edge, mid, mid, edge, edge), floatArrayOf(0f, .12f, .3f, .62f, .82f, 1f), Shader.TileMode.CLAMP)
+            c.drawPath(path, p); p.shader = null
+            p.color = 0xFFC9C9CC.toInt(); p.textSize = 11 * u; p.typeface = Typeface.DEFAULT; c.drawText("${f.count}", x + 9 * u, y + 33 * u, p)
+            p.color = Color.WHITE; p.textSize = 12.5f * u; p.typeface = Ui.medium
+            c.drawText(TextUtils.ellipsize(f.name, android.text.TextPaint(p), s - 17 * u, TextUtils.TruncateAt.END).toString(), x + 9 * u, y + 70 * u, p)
+            c.restore()
+        }
+    }
+
+    private fun mix(a: Int, b: Int, t: Float) = android.animation.ArgbEvaluator().evaluate(t, a, b) as Int
+
+    private fun folderMenu(v: View, f: FolderInfo) = Panel.menu(root, v, listOf(
+        Choice("Rename or recolour") { Panel.ask(root, "Folder", f.name, f.color) { n, c -> store.editFolder(f.id, n, c); refresh() } },
+        Choice("Create subfolder") { newFolder(f.id) },
+        Choice("Remove folder, keep notes") { store.removeFolder(f.id); if ((where as? Where.In)?.folder?.id == f.id) go(Where.Folders) else refresh() }))
+
+    private inner class Card : FrameLayout(this) {
+        private val picture = ImageView(context).apply {
+            clipToOutline = true; background = Ui.round(Color.WHITE, 12 * dp); scaleType = ImageView.ScaleType.MATRIX
+        }
+        private val name = context.label("", 14.5f, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER }
+        private val date = context.label("", 12f, Ui.SOFT).apply { gravity = Gravity.CENTER }
+        private val star = ImageView(context).apply { setImageResource(R.drawable.ic_star_on) }
+        private val check = Check(false, true)
 
         init {
-            orientation = VERTICAL
-            layoutParams = android.widget.AbsListView.LayoutParams(px(168), px(248))
-            setPadding(px(8), px(8), px(8), px(4))
-            picture.clipToOutline = true
-            addView(picture, LayoutParams(-1, px(190)))
-            addView(name, LayoutParams(-1, -2).apply { topMargin = px(5) }); addView(date, LayoutParams(-1, -2))
+            layoutParams = ViewGroup.LayoutParams(-1, -2); setPadding(px(10), px(3), px(10), px(22)); springy(.96f)
+            addView(picture); addView(name); addView(date)
+            addView(star, LayoutParams(px(20), px(20), Gravity.END).apply { setMargins(0, px(8), px(8), 0) })
+            addView(check, LayoutParams(px(24), px(24)).apply { setMargins(px(6), px(6), 0, 0) })
         }
 
-        fun show(what: Any) {
-            picture.setImageDrawable(null)
-            contentDescription = null
-            if (what is FolderInfo) {
-                picture.background = null
-                picture.setPadding(px(18), px(18), px(18), px(18)); picture.scaleType = ImageView.ScaleType.FIT_CENTER
-                picture.setImageResource(R.drawable.ic_folder)
-                name.text = what.name; date.text = "${what.count}"
-                contentDescription = what.name
-                setOnClickListener { path.add(what); refresh() }
-                setOnLongClickListener {
-                    PopupMenu(context, this).apply {
-                        menu.add("Rename").setOnMenuItemClickListener { ask("Rename folder", what.name) { store.renameFolder(what.id, it); refresh() }; true }
-                        menu.add("Remove folder, keep notes").setOnMenuItemClickListener { store.removeFolder(what.id); refresh(); true }
-                    }.show(); true
-                }
-            } else if (what is NoteInfo) {
-                picture.background = GradientDrawable().apply { setColor(-1); cornerRadius = 12 * dp; setStroke(px(1), 0xFFE2E3E7.toInt()) }
-                picture.setPadding(px(1), px(1), px(1), px(1)); picture.scaleType = ImageView.ScaleType.MATRIX
-                name.text = what.title.ifEmpty { "Untitled" }; contentDescription = what.title
-                date.text = SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(what.updated))
-                load(what)
-                setOnClickListener { if (trash) restore(what) else open(what.id) }
-                setOnLongClickListener { if (trash) restore(what) else menu(what); true }
+        fun show(n: NoteInfo) {
+            val side = cardW - px(20)
+            picture.layoutParams = LayoutParams(-1, side)
+            name.layoutParams = LayoutParams(-1, -2).apply { topMargin = side + px(11) }
+            date.layoutParams = LayoutParams(-1, -2).apply { topMargin = side + px(33) }
+            contentDescription = n.title; name.text = n.title.ifEmpty { "Untitled" }
+            date.text = SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(if (sort == Sort.CREATED) n.created else n.updated))
+            star.visibility = if (n.fav) VISIBLE else GONE
+            check.set(n.id in chosen)
+            if (selecting != (check.visibility == VISIBLE)) {
+                check.animate().cancel()
+                if (selecting) { check.visibility = VISIBLE; check.scaleX = 0f; check.scaleY = 0f; check.animate().scaleX(1f).scaleY(1f).setDuration(240).setInterpolator(Ui.BOUNCE).withEndAction(null).start() }
+                else check.visibility = GONE
             }
+            load(n, side)
+            setOnClickListener { if (selecting) toggle(n.id) else if (where is Where.Trash) select(true, n.id) else open(n.id, picture) }
+            setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); if (!selecting) select(true, n.id) else toggle(n.id); true }
         }
 
-        private fun load(n: NoteInfo) {
+        private fun load(n: NoteInfo, side: Int) {
             val file = store.thumb(n.id); val key = n.id + file.lastModified()
-            picture.tag = key
-            fun put(b: Bitmap) {
-                picture.setImageBitmap(b)
-                val s = (px(168) - px(16)) / b.width.toFloat()
-                picture.imageMatrix = android.graphics.Matrix().apply { setScale(s, s) }
-            }
-            pictures.get(key)?.let { put(it); return }
+            fun put(b: Bitmap) { picture.setImageBitmap(b); picture.imageMatrix = Matrix().apply { val s = side / b.width.toFloat(); setScale(s, s) } }
+            val had = pictures.get(key)
+            if (picture.tag != key) { picture.tag = key; picture.setImageDrawable(null) }
+            if (had != null) { put(had); return }
             store.background {
                 val b = BitmapFactory.decodeFile(file.path) ?: return@background
                 runOnUiThread { pictures.put(key, b); if (picture.tag == key) put(b) }
             }
         }
+    }
 
-        private fun restore(n: NoteInfo) {
-            AlertDialog.Builder(context).setTitle(n.title).setPositiveButton("Restore") { _, _ -> store.trash(n.id, false); refresh() }
-                .setNegativeButton("Cancel", null).show()
+    /** The round tick on a card, or the "All" circle. */
+    private inner class Check(private var on: Boolean, private val onPaper: Boolean) : View(this) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        init { visibility = if (onPaper) GONE else VISIBLE }
+        fun set(v: Boolean) { if (v != on) { on = v; invalidate(); scaleX = .7f; scaleY = .7f; animate().scaleX(1f).scaleY(1f).setDuration(240).setInterpolator(Ui.BOUNCE).start() } }
+        override fun onDraw(c: Canvas) {
+            val x = width / 2f; val r = x - 2 * dp
+            p.style = Paint.Style.FILL
+            if (on) { p.color = BLUE; c.drawCircle(x, x, r, p) } else if (onPaper) { p.color = 0x66808080; c.drawCircle(x, x, r, p) }
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * dp; p.strokeCap = Paint.Cap.ROUND
+            p.color = if (on) BLUE else 0xFF8A8A8E.toInt(); c.drawCircle(x, x, r, p)
+            if (on) { p.color = Color.WHITE; p.strokeWidth = 2 * dp; c.drawLine(x - 4.5f * dp, x, x - 1.2f * dp, x + 3.4f * dp, p); c.drawLine(x - 1.2f * dp, x + 3.4f * dp, x + 4.8f * dp, x - 3.2f * dp, p) }
+        }
+    }
+
+    // ---------------------------------------------------------------- side rail
+
+    /** Icons that widen into names. Tap the menu icon, or drag the rail sideways. */
+    private inner class Rail : FrameLayout(this) {
+        private val sheet = FrameLayout(context).apply { background = Ui.round(Ui.RAIL, 24 * dp); clipToOutline = true; isClickable = true; elevation = 8 * dp }
+        private val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(6), 0, px(20)) }
+        private var at = 0f                 // 0 closed, 1 open
+        private var run: android.animation.ValueAnimator? = null
+        private val fades = ArrayList<View>(); private val folds = ArrayList<View>()
+        private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+        private var downX = 0f; private var downY = 0f; private var from = 0f; private var dragging = false
+        private var speed: android.view.VelocityTracker? = null
+        val open get() = at > .5f
+
+        init {
+            sheet.addView(ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(list, LayoutParams(px(300), -2)) }, LayoutParams(px(300), -1))
+            addView(sheet, LayoutParams(px(72), -1).apply { setMargins(px(10), px(4), 0, px(10)) })
         }
 
-        private fun menu(n: NoteInfo) = PopupMenu(context, this).apply {
-            menu.add("Rename").setOnMenuItemClickListener { ask("Rename", n.title) { store.rename(n.id, it); refresh() }; true }
-            menu.add("Move to folder").setOnMenuItemClickListener {
-                store.allFolders { all ->
-                    val names = listOf("Notes") + all.map { it.second }
-                    AlertDialog.Builder(context).setTitle("Move to").setItems(names.toTypedArray()) { _, i ->
-                        store.move(n.id, if (i == 0) null else all[i - 1].first); refresh()
-                    }.show()
-                }; true
+        fun toggle() = slide(if (open) 0f else 1f)
+        fun settle() = place(at)
+
+        private fun slide(to: Float) {
+            run?.cancel()
+            run = android.animation.ValueAnimator.ofFloat(at, to).apply { duration = 340; interpolator = Ui.EASE; addUpdateListener { place(it.animatedValue as Float) }; start() }
+        }
+
+        private fun place(t: Float) {
+            at = t
+            sheet.layoutParams.width = px(72 + 228 * t); sheet.requestLayout()
+            sheet.translationX = if (narrow) -(1 - t) * px(90) else 0f
+            for (v in fades) v.alpha = ((t - .25f) / .75f).coerceIn(0f, 1f)
+            for (v in folds) v.visibility = if (t > .02f) VISIBLE else GONE
+            sheet.elevation = (2 + 10 * t) * dp
+        }
+
+        fun fill() {
+            list.removeAllViews(); fades.clear(); folds.clear()
+            list.addView(FrameLayout(context).apply {
+                addView(iconButton(R.drawable.ic_menu, "Menu", Ui.TEXT) { toggle() }, LayoutParams(px(44), px(44), Gravity.CENTER_VERTICAL).apply { marginStart = px(14) })
+            }, LinearLayout.LayoutParams(-1, px(66)).apply { bottomMargin = px(8) })
+            row(R.drawable.ic_notes, "All notes", counts.all, where is Where.All) { go(Where.All) }
+            row(R.drawable.ic_imported, "Recently imported", counts.imported, where is Where.Imported) { go(Where.Imported) }
+            row(R.drawable.ic_trash, "Recycle bin", counts.trash, where is Where.Trash) { go(Where.Trash) }
+            list.addView(object : View(context) {
+                private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF6E6E72.toInt() }
+                override fun onDraw(c: Canvas) { var x = 15 * dp; val end = sheet.width - 15 * dp; while (x < end) { c.drawCircle(x, height / 2f, .9f * dp, p); x += 4.6f * dp } }
+            }, LinearLayout.LayoutParams(-1, px(14)))
+            row(R.drawable.ic_folder_solid, "Folders", counts.folders.size, where is Where.Folders || where is Where.In) { go(Where.Folders) }
+            fun tree(parent: String?, depth: Int) { for (f in counts.folders) if (f.parent == parent) {
+                row(R.drawable.ic_folder_line, f.name, f.count, false, f.color, 34 + depth * 18, f) { go(Where.In(f)) }.also { folds.add(it) }; tree(f.id, depth + 1) } }
+            tree(null, 0)
+            list.addView(label("Manage folders", 15f, bold = true).apply {
+                gravity = Gravity.CENTER; background = Ui.ripple(Ui.round(0xFF606063.toInt(), px(20).toFloat()), px(20).toFloat()); springy(.95f)
+                setOnClickListener { manage() }; folds.add(this); fades.add(this)
+            }, LinearLayout.LayoutParams(px(200), px(40)).apply { marginStart = px(50); topMargin = px(18) })
+            place(at)
+        }
+
+        private fun row(res: Int, name: String, count: Int, on: Boolean, tint: Int = Ui.TEXT, inset: Int = 0, folder: FolderInfo? = null, act: () -> Unit): View {
+            val r = FrameLayout(context).apply { contentDescription = "Go to $name" }
+            r.addView(object : View(context) {
+                private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.RAIL_ON }
+                override fun onDraw(c: Canvas) { if (on) c.drawRoundRect(14 * dp, 6 * dp, sheet.width - 14 * dp, height - 6 * dp, 10 * dp, 10 * dp, p) }
+            }, LayoutParams(-1, -1))
+            r.addView(ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(tint) }, LayoutParams(px(22), px(22), Gravity.CENTER_VERTICAL).apply { marginStart = px(25 + inset) })
+            val t = label(name, 16.5f, bold = on).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+            r.addView(t, LayoutParams(px(176 - inset), -2, Gravity.CENTER_VERTICAL).apply { marginStart = px(66 + inset) })
+            val c = label("$count", 13f, Ui.SOFT); r.addView(c, LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = px(27) })
+            fades.add(t); fades.add(c)
+            r.setOnClickListener { if (open) slide(0f); act() }
+            if (folder != null) r.setOnLongClickListener { folderMenu(r, folder); true }
+            list.addView(r, LinearLayout.LayoutParams(-1, px(52)))
+            return r
+        }
+
+        fun manage() {
+            val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(px(10), px(18), px(10), px(12)) }
+            lateinit var panel: Panel
+            box.addView(label("Folders", 19f, bold = true).apply { setPadding(px(14), 0, 0, px(8)) })
+            fun tree(parent: String?, depth: Int) { for (f in counts.folders) if (f.parent == parent) {
+                box.addView(LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL; setPadding(px(14 + depth * 18), 0, 0, 0)
+                    addView(ImageView(context).apply { setImageResource(R.drawable.ic_folder_line); imageTintList = ColorStateList.valueOf(f.color) }, LinearLayout.LayoutParams(px(22), px(22)))
+                    addView(label(f.name, 16f).apply { setPadding(px(14), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(iconButton(R.drawable.ic_more, "Options for ${f.name}", Ui.SOFT) { panel.close(); folderMenu(it, f) })
+                }, LinearLayout.LayoutParams(-1, px(50))); tree(f.id, depth + 1) } }
+            tree(null, 0)
+            box.addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(px(14), 0, 0, 0); background = Ui.ripple(null, px(14).toFloat()); contentDescription = "Create folder"
+                addView(ImageView(context).apply { setImageResource(R.drawable.ic_plus); imageTintList = ColorStateList.valueOf(Ui.TEXT) }, LinearLayout.LayoutParams(px(22), px(22)))
+                addView(label("Create folder", 16f).apply { setPadding(px(14), 0, 0, 0) })
+                setOnClickListener { panel.close(); newFolder(null) }
+            }, LinearLayout.LayoutParams(-1, px(50)))
+            panel = Panel.middle(root, ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(box) }, 340)
+        }
+
+        // Dragging: anywhere on the rail, or outside it while it is open.
+        private fun mine(e: MotionEvent) = e.x < sheet.x + sheet.width || open
+
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; from = at; dragging = false; speed?.recycle(); speed = android.view.VelocityTracker.obtain() }
+                MotionEvent.ACTION_MOVE -> if (mine(e) && kotlin.math.abs(e.x - downX) > slop && kotlin.math.abs(e.x - downX) > kotlin.math.abs(e.y - downY)) { dragging = true; run?.cancel(); return true }
             }
-            menu.add("Move to trash").setOnMenuItemClickListener { store.trash(n.id, true); refresh(); true }
-        }.show()
-    }
+            return false
+        }
 
-    private fun ask(title: String, now: String, done: (String) -> Unit) {
-        val field = EditText(this).apply { setText(now); setSelectAllOnFocus(true); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; isSingleLine = true }
-        val box = FrameLayout(this).apply { setPadding(px(22), px(8), px(22), 0); addView(field) }
-        val d = AlertDialog.Builder(this).setTitle(title).setView(box).setNegativeButton("Cancel", null)
-            .setPositiveButton("OK") { _, _ -> field.text.toString().trim().let { if (it.isNotEmpty()) done(it) } }.create()
-        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-        d.show(); field.requestFocus()
-    }
-
-    private fun icon(res: Int, name: String, click: (View) -> Unit) = ImageView(this).apply {
-        setImageResource(res); imageTintList = ColorStateList.valueOf(INK); contentDescription = name; tooltipText = name
-        setPadding(px(10), px(10), px(10), px(10))
-        background = RippleDrawable(ColorStateList.valueOf(0x22000000), null, GradientDrawable().apply { setColor(-1); cornerRadius = 14 * dp })
-        layoutParams = LinearLayout.LayoutParams(px(46), px(46))
-        setOnClickListener(click)
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN && !mine(e)) return false
+            speed?.addMovement(e)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    if (!dragging && kotlin.math.abs(e.x - downX) > slop) dragging = true
+                    if (dragging) place((from + (e.x - downX) / px(228)).coerceIn(0f, 1f))
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    speed?.computeCurrentVelocity(1000); val v = speed?.xVelocity ?: 0f
+                    if (dragging) slide(if (v > 500 * dp) 1f else if (v < -500 * dp) 0f else if (at > .5f) 1f else 0f) else if (open) slide(0f)
+                    dragging = false
+                }
+            }
+            return true
+        }
     }
 }

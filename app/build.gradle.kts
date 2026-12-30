@@ -10,7 +10,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.1"
+        versionName = "2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -36,6 +36,7 @@ dependencies {
     implementation("androidx.ink:ink-nativeloader:$ink")
     implementation("androidx.ink:ink-rendering:$ink")
     implementation("androidx.ink:ink-strokes:$ink")
+    implementation("androidx.recyclerview:recyclerview:1.4.0")
     implementation("androidx.input:input-motionprediction:1.0.1")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
