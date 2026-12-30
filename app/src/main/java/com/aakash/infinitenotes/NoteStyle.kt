@@ -171,13 +171,23 @@ class NoteStyle(private val act: Activity, private val frame: FrameLayout, priva
             c.drawColor(Color.WHITE); val key = "${s.pdf}/${s.pdfPage}"; val b = pictures.get(key)
             if (b != null) c.drawBitmap(b, null, RectF(r.left, r.top, r.right, r.top + r.width() * b.height / b.width), p)
             else kotlin.concurrent.thread { runCatching { PdfRenderer(ParcelFileDescriptor.open(Pdfs.file(act, s.pdf), ParcelFileDescriptor.MODE_READ_ONLY)).use { d -> val h = d.openPage(s.pdfPage).use { PAGE_W * it.height / it.width }; Pdfs.draw(d, s.pdfPage, RectF(0f, 0f, PAGE_W.toFloat(), h.toFloat()), .35) } }.getOrNull()?.let { act.runOnUiThread { pictures.put(key, it); invalidate() } } } }
+        // Painted once into a picture: many clips and gradients at a time are heavy work for a graphics chip.
+        private var done: Bitmap? = null
+        private var stale = true
+        override fun invalidate() { stale = true; super.invalidate() }
+        override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { stale = true }
         override fun onDraw(c: Canvas) {
+            if (width == 0 || height == 0) return
+            if (stale || done == null) { stale = false; done = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { paint(Canvas(it)) } }
+            c.drawBitmap(done!!, 0f, 0f, null)
+        }
+        private fun paint(c: Canvas) {
             val m = 3.5f * dp; r.set(m, m, width - m, height - m)
             when (what) {
                 PAGE -> if (mine != null) { clip(c, 5 * dp) { sheet(c, mine) }; rim(c, same(mine) && (pageChanged || now?.pdf == null || Styles.own(now.pdf)), 5 * dp) } else { r.set(0f, 0f, width.toFloat(), height.toFloat()); back(c); val h = height - 20 * dp; val w = h / 1.414f; r.set((width - w) / 2, 10 * dp, (width + w) / 2, 10 * dp + h); clip(c, 7 * dp) { sheet(c, style) } }
                 COVER -> { r.set(0f, 0f, width.toFloat(), height.toFloat()); back(c); val v = cover
                     if (v == null) { p.color = 0xFF454548.toInt(); c.drawCircle(width / 2f, height / 2f, 17 * dp, p); plus(c, 8 * dp) }
-                    else { val h = height - 20 * dp; r.set((width - h) / 2, 10 * dp, (width + h) / 2, 10 * dp + h); clip(c, 9 * dp) { c.translate(r.left, r.top); Covers.draw(c, r.width(), r.height(), v, title); if (v.photo.isNotEmpty() && Photos.get(v.photo, r.width()) == null) postInvalidateDelayed(120) } } }
+                    else { val h = height - 20 * dp; r.set((width - h) / 2, 10 * dp, (width + h) / 2, 10 * dp + h); clip(c, 9 * dp) { c.translate(r.left, r.top); Covers.draw(c, r.width(), r.height(), v, title); if (v.photo.isNotEmpty() && Photos.get(v.photo, r.width()) == null) postDelayed({ invalidate() }, 150) } } }
                 PLUS -> { p.color = Color.BLACK; c.drawRoundRect(r, 5 * dp, 5 * dp, p); rim(c, false, 5 * dp); plus(c, 10 * dp) }
                 THEME -> { val t = Covers.themes[theme]; for (i in 0..3) { p.color = t[i]; c.drawArc(r, i * 90f - 90, 90f, true, p) }; if (cover?.theme == theme && cover?.photo?.isEmpty() == true) rim(c, true, r.width() / 2) }
                 DESIGN -> { clip(c, 9 * dp) { c.translate(r.left, r.top); Covers.draw(c, r.width(), r.height(), Covers.Cover(cover?.theme ?: 0, theme)) }; if (cover?.design == theme && cover?.photo?.isEmpty() == true) rim(c, true, 9 * dp) }
