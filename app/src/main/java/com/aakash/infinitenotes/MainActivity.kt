@@ -298,7 +298,7 @@ class MainActivity : Activity() {
         page.eraseWhole = kit.eraseWhole; page.eraseHighlighterOnly = kit.eraseHighlighterOnly
         page.laser.style = kit.laserStyle; page.laser.rainbow = kit.laserRainbow; page.laser.color = kit.laserColor
         for ((t, v) in tools) v.show(t == page.tool, when (t) { Tool.PEN -> kit.pen.color; Tool.HIGHLIGHTER -> kit.high.color; Tool.LASER -> kit.laserColor; else -> Color.WHITE })
-        fun lit(v: ImageView, on: Boolean) { v.background = if (on) Ui.ripple(Ui.oval(0xFF505052.toInt()), px(17).toFloat()).let { android.graphics.drawable.InsetDrawable(it, px(5)) } else Ui.ripple(null, px(21).toFloat()) }
+        fun lit(v: ImageView, on: Boolean) { v.background = if (on) Ui.ripple(Ui.oval(0xFF505052.toInt()), px(17).toFloat()).let { android.graphics.drawable.InsetDrawable(it, px(5)) } else Ui.ripple(null, px(21).toFloat()); v.setPadding(px(11), px(11), px(11), px(11)) }
         lock.setImageResource(if (page.locked) R.drawable.ic_lock_page else R.drawable.ic_unlock_page); lit(lock, page.locked); lit(shapes, kit.fixShapes)
 
         val writing = page.tool == Tool.PEN || page.tool == Tool.HIGHLIGHTER

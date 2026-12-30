@@ -48,7 +48,11 @@ class TitleSheet(private val act: Activity, private val host: FrameLayout, title
         row.addView(LinearLayout(act).apply {
             gravity = Gravity.CENTER_VERTICAL; contentDescription = "Folder"; setPadding(px(7), 0, px(12), 0); background = Ui.ripple(null, px(20).toFloat(), false)
             addView(ImageView(act).apply { setImageResource(R.drawable.ic_folder_line); imageTintList = ColorStateList.valueOf(0xFF9A9A9E.toInt()) }, LinearLayout.LayoutParams(px(23), px(23)).apply { marginEnd = px(6) }); addView(name)
-            setOnClickListener { v -> keys.hideSoftInputFromWindow(windowToken, 0); pickFolder(host, v, store, folder?.id) { f -> folder = f; store.move(note, f?.id); place() } }
+            setOnClickListener { v ->
+                // Let the keyboard leave first, so the list has the whole screen.
+                val typing = field.hasFocus(); keys.hideSoftInputFromWindow(windowToken, 0); card.requestFocus()
+                postDelayed({ if (!closing) pickFolder(host, v, store, folder?.id) { f -> folder = f; store.move(note, f?.id); place() } }, if (typing) 320 else 0)
+            }
         }, LinearLayout.LayoutParams(-2, px(44)))
         card.addView(row, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(37) })
         addView(card, LayoutParams(-1, tall)); shine(); place()

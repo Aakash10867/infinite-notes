@@ -177,7 +177,7 @@ class ColourPicker(private val act: Activity, private val host: FrameLayout, pri
     /** Hue across, from white at the top to full colour at the bottom. */
     private class Spectrum(c: Context, private val pick: (Float, Float) -> Unit) : View(c) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG); private var h = 0f; private var s = 0f; private var now = 0
-        private val m get() = 13 * dp
+        private val m get() = 16 * dp
         private var field: Bitmap? = null
         fun show(h: Float, s: Float, now: Int) { this.h = h; this.s = s; this.now = now; invalidate() }
         override fun onSizeChanged(w: Int, hh: Int, a: Int, b: Int) {
@@ -223,8 +223,8 @@ class ColourPicker(private val act: Activity, private val host: FrameLayout, pri
             val r = 54 * dp; val cy = if (y > 130 * dp) y - 78 * dp else y + 78 * dp; val z = 7f
             m.setScale(z, z); m.postTranslate(x - x * z, cy - y * z); glass.setLocalMatrix(m)
             p.style = Paint.Style.FILL; p.color = 0x33000000; c.drawCircle(x, cy + 2 * dp, r + 9 * dp, p)
-            p.color = Color.WHITE; c.drawCircle(x, cy, r + 8 * dp, p); p.color = color; c.drawCircle(x, cy, r + 6.5f * dp, p)
-            p.color = Color.WHITE; p.shader = glass; c.drawCircle(x, cy, r - 2 * dp, p); p.shader = null
+            p.color = 0xFF8A8A8E.toInt(); c.drawCircle(x, cy, r + 9 * dp, p); p.color = Color.WHITE; c.drawCircle(x, cy, r + 8 * dp, p); p.color = color; c.drawCircle(x, cy, r + 6.5f * dp, p)
+            p.color = 0xFF8A8A8E.toInt(); c.drawCircle(x, cy, r - dp, p); p.color = Color.WHITE; p.shader = glass; c.drawCircle(x, cy, r - 2 * dp, p); p.shader = null
             p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f * dp; p.color = Color.WHITE; c.drawRect(x - z / 2 - dp, cy - z / 2 - dp, x + z / 2 + dp, cy + z / 2 + dp, p)
             p.strokeWidth = dp; p.color = 0xFF333333.toInt(); c.drawRect(x - z / 2 - 2 * dp, cy - z / 2 - 2 * dp, x + z / 2 + 2 * dp, cy + z / 2 + 2 * dp, p)
         }
