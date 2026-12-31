@@ -145,13 +145,14 @@ object Tex {
     fun bare(t: String) = t.length in 1..80 && "\\(" !in t && t.split(' ').all { it.isEmpty() || STRONG.containsMatchIn(it) || WEAK.matches(it) } && t.any { it.isDigit() || it in "=+-*/^\\" }
     /** Marks formulas that stand bare in a sentence, so that they are drawn as formulas. */
     fun mark(t: String): String {
-        if ("\\(" in t || "\\[" in t || !STRONG.containsMatchIn(t)) return t
+        if ("\\(" in t || "\\[" in t || !STRONG.containsMatchIn(t) && " = " !in t) return t
         // Things in braces may hold spaces; they stay in one piece.
         val w = ArrayList<String>(); var d = 0; var b = StringBuilder(); for (c in t) { if (c == '{') d++; if (c == '}') d--; if (c == ' ' && d <= 0) { w.add(b.toString()); b = StringBuilder() } else b.append(c) }; w.add(b.toString())
-        val strong = w.map { STRONG.containsMatchIn(it) }; val on = BooleanArray(w.size) { strong[it] }
-        for (n in w.indices) if (strong[n]) { var k = n - 1; while (k >= 0 && !on[k] && WEAK.matches(w[k]) && w[k] !in setOf("a", "A", "I") && !w[k].endsWith(",")) on[k--] = true; k = n + 1; while (k < w.size && !on[k] && WEAK.matches(w[k]) && w[k] !in setOf("a", "A", "I") && !w[k - 1].endsWith(",")) on[k++] = true }
+        fun comma(x: String) = x.endsWith(",") && !x.endsWith("\\,")
+        val strong = w.indices.map { n -> STRONG.containsMatchIn(w[n]) || w[n] == "=" && n > 0 && n < w.size - 1 && listOf(w[n - 1], w[n + 1]).all { it.isNotEmpty() && WEAK.matches(it) || STRONG.containsMatchIn(it) } }; val on = BooleanArray(w.size) { strong[it] }
+        for (n in w.indices) if (strong[n]) { var k = n - 1; while (k >= 0 && !on[k] && WEAK.matches(w[k]) && w[k] !in setOf("a", "A", "I") && !comma(w[k])) on[k--] = true; k = n + 1; while (k < w.size && !on[k] && WEAK.matches(w[k]) && w[k] !in setOf("a", "A", "I") && !comma(w[k - 1])) on[k++] = true }
         val o = StringBuilder(); var n = 0
-        while (n < w.size) { if (n > 0) o.append(' '); if (!on[n]) { o.append(w[n++]); continue }; val s = n; while (n + 1 < w.size && on[n + 1] && !w[n].endsWith(",")) n++; val x = w.subList(s, n + 1).joinToString(" "); val end = x.takeLastWhile { it in ".,;:" }; o.append("\\(").append(x.dropLast(end.length)).append("\\)").append(end); n++ }
+        while (n < w.size) { if (n > 0) o.append(' '); if (!on[n]) { o.append(w[n++]); continue }; val s = n; while (n + 1 < w.size && on[n + 1] && !comma(w[n])) n++; val x = w.subList(s, n + 1).joinToString(" "); val end = if (x.endsWith("\\,")) "" else x.takeLastWhile { it in ".,;:" }; o.append("\\(").append(x.dropLast(end.length)).append("\\)").append(end); n++ }
         return o.toString()
     }
 
