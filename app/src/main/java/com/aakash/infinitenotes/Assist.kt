@@ -39,7 +39,7 @@ class Assist(private val app: Context, private val note: String) {
         if (on.isNotEmpty() && on.all { it.typed } && !printed(n, s.page!!)) { fun y(i: Item) = (i.y - Big.ZERO) + (i.pts.y[2] / 2) / i.scale
             fun x(i: Item) = i.x - Big.ZERO
             val rows = ArrayList<ArrayList<Item>>(); for (i in on.sortedBy(::y)) { val r = rows.lastOrNull(); if (r != null && y(i) - y(r[0]) < .5 * i.pts.y[2] / i.scale) r.add(i) else rows.add(arrayListOf(i)) }
-            return Stuff(n, rows.joinToString("\n") { r -> r.sortedBy(::x).joinToString(" ") { it.text ?: "" } }, emptyList(), "") }
+            return Stuff(n, rows.joinToString("\n") { r -> r.sortedBy(::x).joinToString(" ") { when (it.text) { "•" -> "-"; "–" -> "--"; else -> it.text ?: "" } } }, emptyList(), "") }
         if (s.page != null || n.kind == INFINITE) { val p = Export.reading(app, n, s.page).take(4).map { small(it, 2200) }; if (p.isEmpty()) throw Trouble("There is nothing here yet"); return Stuff(n, "", p, if (p.size > 1) "The pictures show one long page from top to bottom." else "") }
         Reader.printNow(app, note); val parts = store.material(note); val order = n.pages.map { it.id }
         // Writing by hand is seen as it is, as far as that many pictures can be sent; everything else goes as text.
