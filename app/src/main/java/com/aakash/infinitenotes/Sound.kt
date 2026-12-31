@@ -29,7 +29,7 @@ import java.util.UUID
 import kotlin.math.sqrt
 
 /** A recording that belongs to a note. [parts] says which moment of the day each stretch of it began, for matching it with the pen. */
-class Sound(val id: String, val note: String, val title: String, val began: Long, val length: Long, val parts: List<Pair<Long, Long>>, val live: Boolean, val names: String, val said: Boolean) {
+class Sound(val id: String, val note: String, val title: String, val began: Long, val length: Long, val parts: List<Pair<Long, Long>>, val live: Boolean, val names: String, val said: Boolean, val notes: Boolean = false) {
     /** Where in the recording something written at [wall] belongs, or -1. */
     fun at(wall: Long): Long {
         if (wall <= 0) return -1
@@ -115,7 +115,7 @@ object Tape {
     @Volatile private var stopping = false
 
     fun start(c: Context, note: String) { if (id != null) return; id = UUID.randomUUID().toString(); this.note = note; ms = 0; paused = false; stopping = false; parts.clear(); synchronized(levels) { levels.clear() }; began = System.currentTimeMillis()
-        Store.get(c).addSound(Sound(id!!, note, "", began, 0, emptyList(), true, "", false)); c.startForegroundService(Intent(c, RecordService::class.java)); tell() }
+        Store.get(c).addSound(Sound(id!!, note, "", began, 0, emptyList(), true, "", false, Prefs.get(c).lecture)); c.startForegroundService(Intent(c, RecordService::class.java)); tell() }
     fun pause(on: Boolean) { if (id == null || paused == on) return; paused = on; tell() }
     fun stop() { if (id != null) stopping = true }
 
@@ -193,9 +193,9 @@ object Speech {
             var did = false
             for (s in store.unsaid()) {
                 val live = s.id == Tape.id; val f = Sound.file(app, s.id); val had = store.pieces(s.id); val covered = had.maxOfOrNull { it.to } ?: 0L; val long = if (live) Tape.ms - 2000 else s.length
-                val (from, to) = com.aakash.infinitenotes.core.Talk.next(covered, long, live, piece) ?: run { if (!live) { store.said(s.id); index(store, s, had) }; null } ?: continue
+                val (from, to) = com.aakash.infinitenotes.core.Talk.next(covered, long, live, if (live && s.notes) Lecture.step else piece) ?: run { if (!live) { store.said(s.id); index(store, s, had); Lecture.catchUp(app) }; null } ?: continue
                 at = s.id; tell(); val sound = Sound.cut(f, from, to); val says = if (sound.size < 200) emptyList() else Ai.hear(app, sound, from, to)
-                store.addPiece(s.id, com.aakash.infinitenotes.core.Talk.Piece(from, to, says)); index(store, s, store.pieces(s.id)); did = true; tell(); break
+                store.addPiece(s.id, com.aakash.infinitenotes.core.Talk.Piece(from, to, says)); index(store, s, store.pieces(s.id)); did = true; tell(); if (s.notes) Lecture.catchUp(app); break
             }
             if (!did) return
         }

@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 const val INFINITE = 0
 const val PAGED = 1
 
-class NoteInfo(val id: String, val title: String, val folder: String?, val kind: Int, val updated: Long, val created: Long, val fav: Boolean, val cover: String? = null)
+class NoteInfo(val id: String, val title: String, val folder: String?, val kind: Int, val updated: Long, val created: Long, val fav: Boolean, val cover: String? = null, val locked: Boolean = false)
 class FolderInfo(val id: String, val name: String, val count: Int, val color: Int, val parent: String?)
 class Counts(val all: Int, val imported: Int, val trash: Int, val folders: List<FolderInfo>)
 
@@ -40,7 +40,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
  * Saves each change the moment it happens, off the main thread and in order.
  * Nothing is really removed, only marked as deleted: undo stays cheap and sync can pass deletions on.
  */
-class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 10) {
+class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 11) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     init { Photos.app = context }
@@ -52,7 +52,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY, note TEXT, x TEXT, y TEXT, scale REAL, z REAL," +
             " kind INTEGER, color INTEGER, width REAL, pts BLOB, deleted INTEGER, updated INTEGER)")
         db.execSQL("CREATE INDEX item_note ON item(note, deleted, z)")
-        onUpgrade(db, 1, 10)
+        onUpgrade(db, 1, 11)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -89,6 +89,12 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             db.execSQL("CREATE TABLE sound(id TEXT PRIMARY KEY, note TEXT, title TEXT, began INTEGER, length INTEGER, parts TEXT, live INTEGER, names TEXT, said INTEGER, deleted INTEGER, updated INTEGER)")
             db.execSQL("CREATE TABLE speech(sound TEXT, at INTEGER, till INTEGER, says TEXT, PRIMARY KEY(sound, at))")
         }
+        if (old < 11) {
+            db.execSQL("ALTER TABLE note ADD COLUMN locked INTEGER NOT NULL DEFAULT 0"); db.execSQL("ALTER TABLE sound ADD COLUMN notes INTEGER NOT NULL DEFAULT 0")
+            // Notes of a lecture: those made in class (done=0) and the finished ones, and the photos taken for them.
+            db.execSQL("CREATE TABLE lesson(sound TEXT, done INTEGER, till INTEGER, title TEXT, text TEXT, PRIMARY KEY(sound, done))")
+            db.execSQL("CREATE TABLE shot(sound TEXT, n INTEGER, at INTEGER, file TEXT, used INTEGER, PRIMARY KEY(sound, n))")
+        }
     }
 
     private fun <T> ask(work: (SQLiteDatabase) -> T, done: (T) -> Unit) = io.execute { val r = work(writableDatabase); main.post { done(r) } }
@@ -118,15 +124,15 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
                 fun all(column: String) = words.joinToString(" AND ", "(", ")") { "instr($column,?)>0" }
                 val ink = if (where.text.isBlank()) emptyList() else (inked(db, "ink:%") + inked(db, "say:%")).filter { Words.all(it.second, words) }.map { it.first.split(':')[1] }.distinct().take(400)
                 args = Array(words.size * 4) { words[it % words.size] } + ink
-                "deleted=0 AND (${all("lower(title)")} OR id IN (SELECT note FROM item WHERE deleted=0 AND (kind&15)=$TEXT AND ${all("lower(text)")})" +
+                "deleted=0 AND (${all("lower(title)")} OR locked=0 AND (id IN (SELECT note FROM item WHERE deleted=0 AND (kind&15)=$TEXT AND ${all("lower(text)")})" +
                     " OR id IN (SELECT note FROM page WHERE deleted=0 AND pdf IS NOT NULL AND pdf||'#'||pdfpage IN (SELECT src FROM seen WHERE ${all("text")}))" +
                     " OR id IN (SELECT note FROM item WHERE deleted=0 AND (kind&15)=$IMAGE AND $shot IN (SELECT src FROM seen WHERE ${all("seen.text")}))" +
-                    " OR id IN (${ink.joinToString(",") { "?" }}))"
+                    " OR id IN (${ink.joinToString(",") { "?" }})))"
             }
         }
         val order = (if (favFirst) "fav DESC," else "") + if (where is Where.Imported) "imported DESC" else sort.sql
-        folders to db.rawQuery("SELECT id,title,folder,kind,updated,created,fav,cover FROM note WHERE $filter ORDER BY $order", args)
-            .all { NoteInfo(it.getString(0), it.getString(1), it.getString(2), it.getInt(3), it.getLong(4), it.getLong(5), it.getInt(6) == 1, it.getString(7)) }
+        folders to db.rawQuery("SELECT id,title,folder,kind,updated,created,fav,cover,locked FROM note WHERE $filter ORDER BY $order", args)
+            .all { NoteInfo(it.getString(0), it.getString(1), it.getString(2), it.getInt(3), it.getLong(4), it.getLong(5), it.getInt(6) == 1, it.getString(7), it.getInt(8) == 1) }
     }) { (f, n) -> done(f, n) }
 
     // ---------------------------------------------------------------- what scans and pictures say
@@ -183,16 +189,33 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
 
     // ---------------------------------------------------------------- recordings
 
-    private val soundSql = "SELECT id,note,title,began,length,parts,live,names,said FROM sound WHERE deleted=0"
-    private fun sound(c: Cursor) = Sound(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), Sound.unpack(c.getString(5)), c.getInt(6) == 1, c.getString(7), c.getInt(8) == 1)
-    fun addSound(s: Sound) = run("INSERT INTO sound VALUES(?,?,?,?,?,?,?,?,0,0,?)", s.id, s.note, s.title, s.began, s.length, Sound.pack(s.parts), if (s.live) 1 else 0, s.names, System.currentTimeMillis())
+    private val soundSql = "SELECT id,note,title,began,length,parts,live,names,said,notes FROM sound WHERE deleted=0"
+    private fun sound(c: Cursor) = Sound(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), Sound.unpack(c.getString(5)), c.getInt(6) == 1, c.getString(7), c.getInt(8) == 1, c.getInt(9) == 1)
+    fun addSound(s: Sound) = run("INSERT INTO sound(id,note,title,began,length,parts,live,names,said,deleted,updated,notes) VALUES(?,?,?,?,?,?,?,?,0,0,?,?)", s.id, s.note, s.title, s.began, s.length, Sound.pack(s.parts), if (s.live) 1 else 0, s.names, System.currentTimeMillis(), if (s.notes) 1 else 0)
     fun keepSound(id: String, length: Long, parts: List<Pair<Long, Long>>, live: Boolean) = run("UPDATE sound SET length=?, parts=?, live=?, updated=? WHERE id=?", length, Sound.pack(parts), if (live) 1 else 0, System.currentTimeMillis(), id)
     fun nameSound(id: String, title: String) = run("UPDATE sound SET title=? WHERE id=?", title, id)
     fun nameVoices(id: String, names: String) = run("UPDATE sound SET names=? WHERE id=?", names, id)
     fun dropSound(id: String, gone: Boolean) = run("UPDATE sound SET deleted=? WHERE id=?", if (gone) 1 else 0, id)
     fun sounds(note: String, done: (List<Sound>) -> Unit) = ask({ db -> db.rawQuery("$soundSql AND note=? ORDER BY began", arrayOf(note)).all(::sound) }, done)
     fun speech(id: String, done: (List<Talk.Piece>) -> Unit) = ask({ pieces(id) }, done)
+    fun oneSound(id: String, done: (Sound?) -> Unit) = ask({ db -> db.rawQuery("$soundSql AND id=?", arrayOf(id)).all(::sound).firstOrNull() }, done)
+    fun wantNotes(id: String) = run("UPDATE sound SET notes=1 WHERE id=?", id)
+    /** Notes of a lecture as far as they are, how much of the recording they cover, and what it was about. */
+    class Taught(val lines: List<Lesson.Line>, val till: Long, val title: String)
+    class Shot(val n: Int, val at: Long, val file: String, val used: Boolean)
+    /** The notes made in class, the finished ones, and the photos. */
+    fun taught(id: String, done: (Taught?, Taught?, List<Shot>) -> Unit) = ask({ Triple(lesson(id, false), lesson(id, true), shots(id)) }) { (a, b, c) -> done(a, b, c) }
     // These run on the thread that asks.
+    fun lesson(id: String, done: Boolean): Taught? = writableDatabase.rawQuery("SELECT text,till,title FROM lesson WHERE sound=? AND done=?", arrayOf(id, if (done) "1" else "0")).use { if (it.moveToFirst()) Taught(Lesson.unpack(it.getString(0)), it.getLong(1), it.getString(2)) else null }
+    fun saveLesson(id: String, done: Boolean, t: Taught) = writableDatabase.execSQL("INSERT OR REPLACE INTO lesson(sound,done,till,title,text) VALUES(?,?,?,?,?)", arrayOf<Any>(id, if (done) 1 else 0, t.till, t.title, Lesson.pack(t.lines)))
+    fun dropLesson(id: String) = writableDatabase.execSQL("DELETE FROM lesson WHERE sound=? AND done=1", arrayOf(id))
+    fun shots(id: String) = writableDatabase.rawQuery("SELECT n,at,file,used FROM shot WHERE sound=? ORDER BY n", arrayOf(id)).all { Shot(it.getInt(0), it.getLong(1), it.getString(2), it.getInt(3) == 1) }
+    fun addShot(id: String, at: Long, file: String): Int { val n = (shots(id).maxOfOrNull { it.n } ?: 0) + 1; writableDatabase.execSQL("INSERT INTO shot VALUES(?,?,?,?,0)", arrayOf<Any>(id, n, at, file)); return n }
+    fun usedShot(id: String, n: Int) = writableDatabase.execSQL("UPDATE shot SET used=1 WHERE sound=? AND n=?", arrayOf<Any>(id, n))
+    /** Recordings whose notes are wanted and not finished. */
+    fun untaught() = writableDatabase.rawQuery("$soundSql AND notes=1 AND id NOT IN (SELECT sound FROM lesson WHERE done=1) AND note IN (SELECT id FROM note WHERE deleted=0) ORDER BY live DESC, began DESC", null).all(::sound)
+    /** What was written by hand in a note, as far as it has been read. */
+    fun handwriting(note: String) = inked(writableDatabase, "ink:$note:%").joinToString("\n") { (_, _, l) -> l.split('\n').joinToString("\n") { it.substringAfter('\t', "") } }
     fun liveSounds() = writableDatabase.rawQuery("$soundSql AND live=1", null).all(::sound)
     fun unsaid() = writableDatabase.rawQuery("$soundSql AND said=0 AND note IN (SELECT id FROM note WHERE deleted=0) ORDER BY live DESC, began DESC", null).all(::sound)
     fun pieces(id: String): List<Talk.Piece> = writableDatabase.rawQuery("SELECT at,till,says FROM speech WHERE sound=? ORDER BY at", arrayOf(id)).all { Talk.Piece(it.getLong(0), it.getLong(1), Talk.unpack(it.getString(2))) }
@@ -213,6 +236,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
 
     fun rename(id: String, title: String) = run("UPDATE note SET title=? WHERE id=?", title, id)
     fun move(id: String, folder: String?) = run("UPDATE note SET folder=? WHERE id=?", folder, id)
+    fun lock(id: String, on: Boolean) = run("UPDATE note SET locked=? WHERE id=?", if (on) 1 else 0, id)
+    fun locked(id: String, done: (Boolean) -> Unit) = ask({ db -> db.rawQuery("SELECT locked FROM note WHERE id=?", arrayOf(id)).use { it.moveToFirst() && it.getInt(0) == 1 } }, done)
     fun trash(id: String, gone: Boolean) = run("UPDATE note SET deleted=? WHERE id=?", if (gone) 1 else 0, id)
     fun favourite(id: String, on: Boolean) = run("UPDATE note SET fav=? WHERE id=?", if (on) 1 else 0, id)
     fun addFolder(name: String, parent: String?, color: Int = Ui.FOLDERS[0]): String {
@@ -234,7 +259,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         val db = writableDatabase; val to = UUID.randomUUID().toString(); val now = System.currentTimeMillis()
         db.beginTransaction()
         try {
-            db.execSQL("INSERT INTO note(id,x,y,scale,title,folder,kind,paper,tint,cover,view,created,updated) SELECT ?,x,y,scale,title||' (copy)',folder,kind,paper,tint,cover,view,?,? FROM note WHERE id=?", arrayOf<Any>(to, now, now, id))
+            db.execSQL("INSERT INTO note(id,x,y,scale,title,folder,kind,paper,tint,cover,view,locked,created,updated) SELECT ?,x,y,scale,title||' (copy)',folder,kind,paper,tint,cover,view,locked,?,? FROM note WHERE id=?", arrayOf<Any>(to, now, now, id))
             val pages = db.rawQuery("SELECT id FROM page WHERE note=? AND deleted=0", arrayOf(id)).all { it.getString(0) as String? } + null
             for (p in pages) {
                 val q = if (p == null) null else UUID.randomUUID().toString()
@@ -251,11 +276,11 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun purge(id: String) = io.execute {
         val db = writableDatabase
         val pdfs = db.rawQuery("SELECT DISTINCT pdf FROM page WHERE note=? AND pdf IS NOT NULL", arrayOf(id)).all { it.getString(0) }
-        val shots = db.rawQuery("SELECT DISTINCT text FROM item WHERE note=? AND (kind&15)=$IMAGE", arrayOf(id)).all { it.getString(0).substringBefore('|') }.toSet()
+        val shots = (db.rawQuery("SELECT DISTINCT text FROM item WHERE note=? AND (kind&15)=$IMAGE", arrayOf(id)).all { it.getString(0).substringBefore('|') } + db.rawQuery("SELECT file FROM shot WHERE sound IN (SELECT id FROM sound WHERE note=?)", arrayOf(id)).all { it.getString(0) }).toSet()
         for (t in listOf("item", "page")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
         db.execSQL("UPDATE note SET deleted=2, title='' WHERE id=?", arrayOf(id))
         thumb(id).delete(); db.execSQL("DELETE FROM seen WHERE src LIKE ?", arrayOf("ink:$id:%")); db.execSQL("DELETE FROM seen WHERE src LIKE ?", arrayOf("say:$id:%"))
-        for (s in db.rawQuery("SELECT id FROM sound WHERE note=?", arrayOf(id)).all { it.getString(0) }) { Sound.file(context, s).delete(); db.execSQL("DELETE FROM speech WHERE sound=?", arrayOf(s)); db.execSQL("DELETE FROM sound WHERE id=?", arrayOf(s)) }
+        for (s in db.rawQuery("SELECT id FROM sound WHERE note=?", arrayOf(id)).all { it.getString(0) }) { Sound.file(context, s).delete(); for (t in listOf("speech", "lesson", "shot")) db.execSQL("DELETE FROM $t WHERE sound=?", arrayOf(s)); db.execSQL("DELETE FROM sound WHERE id=?", arrayOf(s)) }
         for (f in shots) if (db.rawQuery("SELECT 1 FROM item WHERE (kind&15)=$IMAGE AND instr(text,?)>0 UNION SELECT 1 FROM note WHERE instr(cover,?)>0 LIMIT 1", arrayOf(f, f)).use { !it.moveToFirst() }) { Photos.file(f).delete(); db.execSQL("DELETE FROM seen WHERE src=?", arrayOf(f)) }
         for (f in pdfs) if (!Styles.own(f) && db.rawQuery("SELECT 1 FROM page WHERE pdf=? LIMIT 1", arrayOf(f)).use { !it.moveToFirst() }) { Pdfs.file(context, f).delete(); db.execSQL("DELETE FROM seen WHERE src LIKE ?||'#%'", arrayOf(f)) }
     }

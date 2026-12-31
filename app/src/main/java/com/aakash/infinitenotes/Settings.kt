@@ -49,6 +49,8 @@ class Prefs private constructor(c: Context) {
     var hideStrip get() = p.getBoolean("hideStrip", false); set(v) = put { putBoolean("hideStrip", v) }
     var hideBar get() = p.getBoolean("hideBar", false); set(v) = put { putBoolean("hideBar", v) }
     var blockBack get() = p.getBoolean("blockBack", false); set(v) = put { putBoolean("blockBack", v) }
+    /** Notes are made while a lecture is being recorded. */
+    var lecture get() = p.getBoolean("lecture", true); set(v) = put { putBoolean("lecture", v) }
     var hideNav get() = p.getBoolean("hideNav", true); set(v) = put { putBoolean("hideNav", v) }
 
     /** The tools in their order; those after [LINE] are off the toolbar. */
@@ -222,6 +224,7 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
             l.removeAllViews()
             card(l, null, *Service.entries.map { service(it, asking) }.toTypedArray())
             trouble?.let { l.addView(act.label(it, 14f, 0xFFFF8A7E.toInt()).apply { contentDescription = "AI trouble" }, LinearLayout.LayoutParams(-1, -2).apply { marginStart = px(14); topMargin = px(12) }) }
+            card(l, "Recordings", flip("Lecture notes", set.lecture) { set.lecture = it })
             val used = Ai.used(act).filter { it.second > 0 }.sortedByDescending { it.second.toFloat() / Ladder.limits(it.first).second }
             if (used.isNotEmpty()) card(l, "Used today", *used.map { (m, n) -> meter(m, n, Ladder.limits(m).second) }.toTypedArray())
         }

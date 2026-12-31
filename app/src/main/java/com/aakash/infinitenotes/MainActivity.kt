@@ -67,6 +67,7 @@ class MainActivity : Activity(), PenDesk {
     private lateinit var widths: LinearLayout
     private var savedTitle = ""
     private var fav = false
+    private var sealed = false
     private var full = false
     private lateinit var kit: Tools
     lateinit var sounds: SoundDesk
@@ -133,6 +134,7 @@ class MainActivity : Activity(), PenDesk {
         if (finder != null) closeFinder()
         page.open(note); if (!find.isNullOrBlank()) store.hits(note, find) { if (page.note == note) page.show(it) };  lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
         sheet?.close()
+        store.locked(note) { on -> if (page.note == note) sealed = on; if (on && page.note == note && Lock.passed != note) leave() }
         store.title(note) { t, f, d -> if (page.note == note) { named(t); fav = f; folder = d } }
         read(false); if (::sounds.isInitialized) sounds.open(note)
         refresh()
@@ -368,6 +370,7 @@ class MainActivity : Activity(), PenDesk {
         val cropper = (0 until frame.childCount).firstNotNullOfOrNull { frame.getChildAt(it) as? Cropper }
         when {
             browser != null -> browser!!.back()
+            Viewer.close(frame) -> Unit
             top != null -> if (!SettingsSheet.back(top)) top.close()
             dropper != null -> dropper!!.cancel()
             sheet != null -> sheet!!.close()
@@ -404,14 +407,20 @@ class MainActivity : Activity(), PenDesk {
         head.addView(iconButton(R.drawable.ic_more, "More options", INK, 40) { more(it) })
     }
 
+    private fun camera(code: Int) {
+        val f = java.io.File(Export.folder(this), "camera.jpg").also { it.delete(); shot = it }; val to = Export.uri(this, f)
+        ask(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, to)
+            .apply { clipData = android.content.ClipData.newRawUri("", to); addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION) }, code)
+    }
+    /** A photo of the board, for the notes of the lecture. */
+    fun boardPhoto() = camera(17)
+    fun aiSettings() = settings(SettingsSheet.AI)
+
     private fun insert(anchor: View) = Panel.menu(frame, anchor, listOf(
         Choice("PDF", R.drawable.ic_pdf_add) { ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE), 11) },
         Choice("Image", R.drawable.ic_image) {
             ask(photos(20), 12) },
-        Choice("Camera", R.drawable.ic_camera) {
-            val f = java.io.File(Export.folder(this), "camera.jpg").also { it.delete(); shot = it }; val to = Export.uri(this, f)
-            ask(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, to)
-                .apply { clipData = android.content.ClipData.newRawUri("", to); addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION) }, 13) },
+        Choice("Camera", R.drawable.ic_camera) { camera(13) },
         Choice("Document scan", R.drawable.ic_scan) { scan() },
         Choice("Voice recording", R.drawable.ic_mic) { sounds.record() },
         Choice("Audio file", R.drawable.ic_audio) { ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*", "application/ogg")).addCategory(Intent.CATEGORY_OPENABLE), 15) }))
@@ -440,6 +449,7 @@ class MainActivity : Activity(), PenDesk {
         when (code) {
             11 -> data?.data?.let(::takePdf)
             15 -> data?.data?.let(sounds::take)
+            17 -> shot?.let { sounds.shot(android.net.Uri.fromFile(it)) }
             12 -> takePictures(data?.clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } } ?: listOfNotNull(data?.data))
             13 -> shot?.let { takePictures(listOf(android.net.Uri.fromFile(it))) }
             14 -> com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult.fromActivityResultIntent(data)?.let { r ->
@@ -502,6 +512,7 @@ class MainActivity : Activity(), PenDesk {
         if (page.canEnd) Choice("End page here") { page.endPage(); snack("Page ended", "Undo") { page.undo() } } else if (page.canContinue) Choice("Make infinite again") { page.makeInfinite() } else null,
         Choice("Note style") { openStyle(anchor) }, Choice("Page settings") { pageSettings(anchor) }, Choice("Settings") { settings(SettingsSheet.HOME) },
         Choice(if (fav) "Remove from favourites" else "Add to favourites") { fav = !fav; store.favourite(page.note, fav) },
+        Choice(if (sealed) "Unlock note" else "Lock note") { val on = !sealed; Lock.set(this, store, listOf(page.note), on) { sealed = on; Lock.passed = page.note } },
         Choice("Move to recycle bin") { store.trash(page.note, true); leave() }))
 
     /** Hides the tools; the pen then scrolls like a finger. */
@@ -598,7 +609,7 @@ class MainActivity : Activity(), PenDesk {
     private lateinit var custom: View
     private fun applySettings() { page.hideStrip = set.hideStrip; page.hideBar = set.hideBar; arrange() }
     private fun settings(at: Int) { page.finishText(); page.unpick(); page.closePad(); SettingsSheet(this, frame, at) { applySettings() } }
-    override fun onResume() { super.onResume(); if (::custom.isInitialized) applySettings(); if (::sounds.isInitialized) sounds.come(); Speech.catchUp(applicationContext) }
+    override fun onResume() { super.onResume(); if (::custom.isInitialized) applySettings(); if (::sounds.isInitialized) sounds.come(); Speech.catchUp(applicationContext); Lecture.catchUp(applicationContext) }
 
     /** A short message with one thing to do about it. */
     fun snack(text: String, action: String, f: () -> Unit) {

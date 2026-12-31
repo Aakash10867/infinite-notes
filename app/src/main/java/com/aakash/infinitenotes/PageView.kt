@@ -860,6 +860,17 @@ class PageView(context: Context, private val store: Store) :
         setPages(st.pages.toMutableList().apply { addAll(after + 1, pages) }, added = items); goTo(whereIs(pages[0]))
     }
 
+    /** Sets the notes of a lecture on new pages at the end, or on an infinite canvas below what is on screen. What is there stays as it is. */
+    fun addLesson(title: String, lines: List<Lesson.Line>, shots: Map<Int, Photos.Pic>) {
+        finishText(); unpick(); val st = stack
+        if (st == null) { val k = width * .86 / PAGE_W; val x0 = worldX(width * .07f)
+            val low = scene.items.maxOfOrNull { i -> val f = scene.k(i); val x = scene.ox(i); val y = scene.oy(i); if (x + i.right * f > 0 && x + i.left * f < width && y + i.bottom * f > 0 && y + i.top * f < height) y + i.bottom * f else 0.0 } ?: 0.0
+            val y0 = worldY(low.toFloat()); val c = Compose(Page("", tint = tint), textSize.toFloat(), k, camera.scale, { x, y -> x0 + Big.of(x * k / camera.scale) to y0 + Big.of(y * k / camera.scale) }, false, nextZ).build(title, lines, shots); nextZ += c.items.size; change(emptyList(), c.items); return }
+        val p = another(st.pages.size).let { if (it.grow == GROWS) it else Page(it.id, it.h, it.paper, it.tint, mm = it.mm) }
+        val c = Compose(p, textSize.toFloat(), fitScale, fitScale, { x, y -> Big.of(x) to Big.of(y) }, true, nextZ).build(title, lines, shots); nextZ += c.items.size
+        setPages(st.pages + c.pages, added = c.items); goTo(whereIs(c.pages[0]))
+    }
+
     private var glows: List<Store.Hit> = emptyList()
     private var found: List<Store.Hit>? = null
     private var glowAt = 0L

@@ -261,4 +261,44 @@ class LassoTest {
         for (n in 0..2) { val c = hung.bound(com.aakash.infinitenotes.core.Camera(big(hung.stop(n, w, s)), big(y), s), w, h); org.junit.Assert.assertEquals(y, c.y.minus(big(0.0)), 1e-6) }
         val end = hung.bound(com.aakash.infinitenotes.core.Camera(big(hung.stop(1, w, s)), big(1e9), s), w, h); org.junit.Assert.assertEquals(20000 - h / s, end.y.minus(big(0.0)), 1e-6)
     }
+
+    // ---- lecture notes
+
+    private fun rows(t: String) = com.aakash.infinitenotes.core.Lesson.unpack(t.trimIndent())
+
+    @org.junit.Test fun lessonLinesSurvive() {
+        val t = "0:03 | # Risk\n0:20 | ## Kinds\n1:05 | - A point\n1:06 | -- More\n1:10 | ! Beta: how much\n1:20 | $ \\sigma^2\n1:30 | ? Why => Because\n1:40 | > On the exam\n1:50 | ~ Read chapter 3\n2:00 | [flow Rates | Up -> Down : slowly | Down -> Out]\n2:10 | [graph G | x: Risk | y: Return | Line: 0,2 3,6 | point M: 1,2]\n2:20 | [photo the table]\n1:02:30 | [photo 3 the board]"
+        val l = com.aakash.infinitenotes.core.Lesson.unpack(t); org.junit.Assert.assertEquals(com.aakash.infinitenotes.core.Lesson.Kind.entries.size + 1, l.size); org.junit.Assert.assertEquals(t, com.aakash.infinitenotes.core.Lesson.pack(l)); org.junit.Assert.assertTrue(l[11].gap); org.junit.Assert.assertEquals(3, l[12].photo); org.junit.Assert.assertEquals(3750_000L, l[12].at)
+        // What cannot be drawn is left out, and slips in the form are forgiven.
+        org.junit.Assert.assertEquals(0, rows("1:00 | [graph D | x: a | y: b | Shape: centred below zero]\nhello\n1:00 | [flow Nothing]").size)
+        org.junit.Assert.assertEquals("04:02 without a mark", 1, rows("04:02 | Just words").size)
+    }
+
+    @org.junit.Test fun lessonGoesOnAndIsRewritten() {
+        val L = com.aakash.infinitenotes.core.Lesson; val a = rows((1..20).joinToString("\n") { "0:${it + 10} | - Point $it" })
+        org.junit.Assert.assertEquals(22, L.go(a, "NEXT\n3:10 | - New\n9:59 | - Late", 180_000, 360_000)!!.also { org.junit.Assert.assertEquals(360_000L, it.last().at) }.size)
+        org.junit.Assert.assertEquals(a, L.go(a, "NONE", 0, 1)); org.junit.Assert.assertNull(L.go(a, "Sorry, I can't", 0, 1))
+        val b = L.go(a, "FROM 19\n0:29 | - Better", 180_000, 360_000)!!; org.junit.Assert.assertEquals(19, b.size); org.junit.Assert.assertEquals("Better", b.last().text)
+        org.junit.Assert.assertEquals("never further back than ten", 11, L.go(a, "FROM 2\n0:29 | - Short", 180_000, 360_000)!!.size)
+    }
+
+    @org.junit.Test fun photosAreNeverLost() {
+        val L = com.aakash.infinitenotes.core.Lesson; val a = rows("1:00 | - One\n1:10 | [photo the table of returns]\n1:20 | - Two")
+        val b = L.photo(a, 1, 95_000); org.junit.Assert.assertEquals(1, b[1].photo); org.junit.Assert.assertEquals("the table of returns", b[1].text)
+        val c = L.photo(b, 2, 100_000); org.junit.Assert.assertEquals(2, c.last().photo)
+        org.junit.Assert.assertEquals("a rewrite that forgot them", listOf(1, 2), L.settle(rows("1:00 | - One and two"), c, setOf(1, 2)).mapNotNull { it.photo.takeIf { n -> n > 0 } })
+        val d = L.settle(c + rows("1:45 | [photo 2 a chart]\n1:46 | [photo 9 nothing]"), c, setOf(1, 2)); org.junit.Assert.assertEquals(1, d.count { it.photo == 2 }); org.junit.Assert.assertEquals("a chart", d.first { it.photo == 2 }.text); org.junit.Assert.assertTrue(d.none { it.photo == 9 })
+    }
+
+    @org.junit.Test fun flowsAndGraphsFit() {
+        val m = { t: String, s: Float -> t.length * s * .5f }; val A = com.aakash.infinitenotes.core.Art
+        fun check(t: String, most: Float) { val f = com.aakash.infinitenotes.core.Flow.of(t)!!; val a = A.flow(f, most, 16f, m); org.junit.Assert.assertTrue("$t is ${a.w}", a.w <= most * 1.25f); org.junit.Assert.assertTrue(a.lines.all { l -> l.x.all { it in -1f..a.w + 1 } && l.y.all { it in -1f..a.h + 1 } })
+            val boxes = a.lines.filter { it.fill }; org.junit.Assert.assertEquals(f.names.size, boxes.size)
+            for (i in boxes) for (j in boxes) if (i !== j) org.junit.Assert.assertTrue("boxes lie over each other in $t", !(i.x.min() < j.x.max() && i.x.max() > j.x.min() && i.y.min() < j.y.max() && i.y.max() > j.y.min())) }
+        for (w in listOf(340f, 900f)) { check("T | A -> B : how | B -> C", w); check("T | Rates rise -> Bond prices fall : inversely | Rates rise -> Loans cost more | Loans cost more -> Less spending | Bond prices fall -> Less spending | Less spending -> Rates rise", w); check("T | A -> B -> C -> D -> E | A -> E", w); check("T | A -> B | C -> D | E -> D", w) }
+        org.junit.Assert.assertEquals(5, com.aakash.infinitenotes.core.Flow.of("T | A -> B -> C -> D -> E | A -> E")!!.names.size)
+        val g = A.plot(com.aakash.infinitenotes.core.Plot.of("F | x: Risk | y: Return | Efficient frontier: 0,2 1,4 3,6 6,7 | Capital line: 0,1 6,9 | point Market: 3,6")!!, 400f, 16f, m); org.junit.Assert.assertTrue(g.words.all { it.x >= -1 && it.x + m(it.text, it.size) <= 401 }); org.junit.Assert.assertTrue(g.lines.all { l -> l.x.all { it in -1f..401f } && l.y.all { it in -1f..g.h + 1 } })
+    }
+
+    @org.junit.Test fun longLecturesAreCut() { val l = (0..90).map { it * 60_000L }; val p = com.aakash.infinitenotes.core.Lesson.parts(l, 30 * 60_000L) { it }; org.junit.Assert.assertEquals(3, p.size); org.junit.Assert.assertEquals(l, p.flatten()); org.junit.Assert.assertEquals(1, com.aakash.infinitenotes.core.Lesson.parts(listOf(5L), 100L) { it }.size) }
 }

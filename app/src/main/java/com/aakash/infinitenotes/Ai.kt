@@ -73,12 +73,15 @@ object Ai {
 
     // ---- asking
 
-    /** The answer to [prompt] about [pictures]. [hard] work goes to the strongest model first. */
-    fun ask(c: Context, prompt: String, pictures: List<Bitmap> = emptyList(), hard: Boolean = false): String {
+    /** The answer to [prompt] about [pictures]. [hard] work goes to the strongest model first; [brisk] keeps it from thinking too long. */
+    fun ask(c: Context, prompt: String, pictures: List<Bitmap> = emptyList(), hard: Boolean = false, brisk: Boolean = false): String {
         val parts = JSONArray()
         for (b in pictures) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 88, it) }.let { Base64.encodeToString(it.toByteArray(), Base64.NO_WRAP) })))
         parts.put(JSONObject().put("text", prompt))
-        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts))).toString().toByteArray()
+        val plain = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+        val easy = plain.toString().toByteArray()
+        // Long pieces of writing must be ready before the server gives up, so there the strong models think less.
+        val quick = if (brisk) plain.put("generationConfig", JSONObject().put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))).toString().toByteArray() else easy
         var offline = false
         val all = try { Ladder.order(models(c), hard) } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { throw Trouble("The server isn't answering") }
         // When every model is only out of breath for this minute, one short wait is enough.
@@ -87,7 +90,7 @@ object Ai {
                 if (!room(c, m)) continue
                 val began = System.currentTimeMillis(); count(c, m)
                 try {
-                    val h = open(c, "gemini/models/$m:generateContent", if ("lite" in m) 45_000 else 120_000)
+                    val h = open(c, "gemini/models/$m:generateContent", if ("lite" in m) 60_000 else 145_000); val body = if (m.startsWith("gemini-") && "lite" !in m) quick else easy
                     h.requestMethod = "POST"; h.doOutput = true; h.setRequestProperty("Content-Type", "application/json"); h.setFixedLengthStreamingMode(body.size)
                     h.outputStream.use { it.write(body) }
                     val t = h.text(); val code = h.responseCode; refused(h)

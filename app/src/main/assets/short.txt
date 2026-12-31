@@ -1,0 +1,4 @@
+These are a student's notes of one lecture. Sum them up for the top of the page.
+The first line is "TITLE " and the lecture's subject in at most 7 words, as a student would name the file.
+Then three to six lines, each starting with "0:00 | - ", that together say what the lecture taught: the main ideas and results with their key numbers, in short sentences. Only what is in the notes. Formulas go between \( and \).
+Answer with nothing else.
