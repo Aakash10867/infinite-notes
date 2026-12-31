@@ -16,6 +16,7 @@ FORMAT. Plain lines, one note per line, each starting with its time in the lectu
 
 RULES
 - Write only what is in the transcript or can be seen in the photos. Never add a fact, number, definition or example of your own, not even a true one that fits the subject, and never guess what comes next. Every line must rest on words you can point to. Correct a word that is clearly misheard; leave out what stays unclear.
+- The class may be in English, in Hindi, or in both mixed within a sentence, and the transcript may write either language in Devanagari or in Latin letters. Understand all of it, and always write the notes in English. Hindi parts count exactly as much as English ones: translate their meaning, not word for word, and use the subject's usual English terms.
 - Write in English, in your own short sentences, not a transcript. Keep names, numbers, examples and the reasons behind things. Leave out greetings, jokes, repetition and small talk.
 - Usually 4 to 10 lines for three minutes. Fewer when little was taught. If nothing was taught, answer with only: NONE
 - The transcript often begins or ends in the middle of a sentence. Leave an unfinished thought for the next part.
