@@ -74,11 +74,17 @@ object Ai {
     // ---- asking
 
     /** The answer to [prompt] about [pictures]. [hard] work goes to the strongest model first; [brisk] keeps it from thinking too long. */
-    fun ask(c: Context, prompt: String, pictures: List<Bitmap> = emptyList(), hard: Boolean = false, brisk: Boolean = false): String {
+    fun ask(c: Context, prompt: String, pictures: List<Bitmap> = emptyList(), hard: Boolean = false, brisk: Boolean = false): String = talk(c, prompt, pictures, hard, brisk).text
+
+    /** An answer, and what the programs printed that the model ran on Google's side to get it; [out] is empty when none ran without an error. */
+    class Answer(val text: String, val out: String, val model: String)
+    /** Like [ask]; with [tool] the model may write a Python program and really run it. */
+    fun talk(c: Context, prompt: String, pictures: List<Bitmap> = emptyList(), hard: Boolean = false, brisk: Boolean = false, tool: Boolean = false): Answer {
         val parts = JSONArray()
         for (b in pictures) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 88, it) }.let { Base64.encodeToString(it.toByteArray(), Base64.NO_WRAP) })))
         parts.put(JSONObject().put("text", prompt))
         val plain = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+        if (tool) plain.put("tools", JSONArray().put(JSONObject().put("code_execution", JSONObject())))
         val easy = plain.toString().toByteArray()
         // Long pieces of writing must be ready before the server gives up, so there the strong models think less.
         val quick = if (brisk) plain.put("generationConfig", JSONObject().put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))).toString().toByteArray() else easy
@@ -95,8 +101,9 @@ object Ai {
                     h.outputStream.use { it.write(body) }
                     val t = h.text(); val code = h.responseCode; refused(h)
                     Log.i("AI", "$m $code ${System.currentTimeMillis() - began} ms")
-                    if (code == 200) { val said = said(t); if (said != null) return said; rest(c, m, 20); continue }
+                    if (code == 200) { val said = said(t); if (said != null) return Answer(said, ran(t), m); rest(c, m, 20); continue }
                     if (code == 400 && "API_KEY" in t || code == 401 || code == 403) throw Trouble("Google doesn't accept the Gemini key in Supabase")
+                    if (tool && code == 400) { Log.i("AI", "$m runs no programs"); continue }
                     // One that is too slow today would be too slow for the next part as well.
                     rest(c, m, if (brisk && code in 502..504) 900 else Ladder.rest(code, t))
                 } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { Log.i("AI", "$m ${e.javaClass.simpleName}"); offline = true; rest(c, m, if (brisk && e is java.net.SocketTimeoutException) 900 else 20) }
@@ -150,6 +157,9 @@ object Ai {
                 "error" -> { Log.i("AI", "assembly: ${j.optString("error").take(120)}"); return emptyList() } } }
         throw IOException("too slow")
     }
+
+    private fun ran(t: String): String { val p = JSONObject(t).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: return ""
+        return (0 until p.length()).mapNotNull { p.getJSONObject(it).optJSONObject("codeExecutionResult") }.filter { it.optString("outcome") == "OUTCOME_OK" }.joinToString("\n") { it.optString("output") }.trim() }
 
     /** The words of the answer, without the model's own thinking. */
     private fun said(t: String): String? {

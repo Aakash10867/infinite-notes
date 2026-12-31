@@ -34,7 +34,7 @@ class Neat(private val v: PageView) {
         fun item(i: Item, p: Hand.Path): Item { val dx = i.x - x0; val dy = i.y - y0; val o = i.pts
             return i.with(width = (p.thick / f * i.scale).toFloat(), pts = Points(FloatArray(o.size) { ((p.x[it] / f - dx) * i.scale).toFloat() }, FloatArray(o.size) { ((p.y[it] / f - dy) * i.scale).toFloat() }, o.t, o.pressure, o.tilt, o.orient)) }
     }
-    private fun frame(page: String?): Frame { val p = v.stack?.pages?.find { it.id == page }; return if (p != null) Frame(p, Big.ZERO, Big.ZERO, 1.0, dp) else Frame(null, v.camera.x, v.camera.y, v.camera.scale / dp, dp) }
+    fun frame(page: String?): Frame { val p = v.stack?.pages?.find { it.id == page }; return if (p != null) Frame(p, Big.ZERO, Big.ZERO, 1.0, dp) else Frame(null, v.camera.x, v.camera.y, v.camera.scale / dp, dp) }
     private fun ink(i: Item) = i.inked && !i.kind.high && !i.kind.pinned && !i.kind.exact
     private fun near(i: Item) = i.page != null || (i.scale / v.camera.scale).let { it in .2..5.0 }
 
@@ -142,9 +142,10 @@ class Neat(private val v: PageView) {
 
     // ---- the part of the page that is chosen
 
-    private fun screen(y: Float, f: Frame) = (((f.y0 - v.camera.y) + y / f.f + v.topOf(f.page?.id)) * v.camera.scale).toFloat()
-    private fun screenX(x: Float, f: Frame) = (((f.x0 - v.camera.x) + x / f.f + v.leftOf(f.page?.id)) * v.camera.scale).toFloat()
-    private fun local(y: Float, f: Frame) = ((y / v.camera.scale - (f.y0 - v.camera.y) - v.topOf(f.page?.id)) * f.f).toFloat()
+    fun screen(y: Float, f: Frame) = (((f.y0 - v.camera.y) + y / f.f + v.topOf(f.page?.id)) * v.camera.scale).toFloat()
+    fun screenX(x: Float, f: Frame) = (((f.x0 - v.camera.x) + x / f.f + v.leftOf(f.page?.id)) * v.camera.scale).toFloat()
+    fun localX(x: Float, f: Frame) = ((x / v.camera.scale - (f.x0 - v.camera.x) - v.leftOf(f.page?.id)) * f.f).toFloat()
+    fun local(y: Float, f: Frame) = ((y / v.camera.scale - (f.y0 - v.camera.y) - v.topOf(f.page?.id)) * f.f).toFloat()
 
     /** The band's two handles, and the pen drawn down over some lines. True when the touch is used up. */
     fun touch(e: MotionEvent): Boolean {

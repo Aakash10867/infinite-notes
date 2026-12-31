@@ -1,0 +1,92 @@
+package com.aakash.infinitenotes
+
+import android.content.Context
+import android.graphics.Bitmap
+import com.aakash.infinitenotes.core.Lesson
+import com.aakash.infinitenotes.core.Tex
+
+/** Reads, solves, proves and checks maths. Everything here waits for the internet, so it never runs on the main thread. */
+class Solver(private val c: Context) {
+    enum class Job(val label: String) { SOLVE("Solve"), PROVE("Prove"), DERIVE("Derive"), CHECK("Check my work"), HINT("Hint"), EXPLAIN("Explain"), SUBJECT("Solve for"), SIMPLIFY("Simplify"), OTHER("Another way") }
+    enum class Truth { YES, NO, OPEN }
+    /** What a program said about a result, and how it was tested. */
+    class Verdict(val truth: Truth, val how: String)
+    class Mark(val line: Int, val state: Int, val why: String, val right: String) { companion object { const val FINE = 0; const val WRONG = 1; const val AFTER = 2 } }
+
+    /** The jobs that make sense for a problem, the most likely first. */
+    fun jobs(kind: String, rows: Int): List<Job> { val k = kind.lowercase()
+        val first = when { "work" in k -> listOf(Job.CHECK, Job.SOLVE, Job.HINT, Job.EXPLAIN); "ident" in k -> listOf(Job.PROVE, Job.HINT, Job.EXPLAIN); "formula" in k -> listOf(Job.DERIVE, Job.EXPLAIN, Job.SUBJECT)
+            "expr" in k -> listOf(Job.SOLVE, Job.HINT, Job.EXPLAIN, Job.SIMPLIFY); else -> listOf(Job.SOLVE, Job.HINT, Job.EXPLAIN) }
+        return (first + (if (rows > 1) listOf(Job.CHECK) else emptyList()) + listOf(Job.SOLVE, Job.PROVE, Job.DERIVE, Job.SUBJECT, Job.SIMPLIFY)).distinct() }
+
+    fun find(p: Bitmap): List<Tex.Problem> = Tex.problems(Ai.ask(c, FIND, listOf(p)))
+
+    /** A symbol or piece written by hand, to stand at the marked place in a formula. */
+    fun piece(p: Bitmap, around: String): String = Tex.clean(Ai.ask(c, "The picture shows one piece of maths written by hand." + (if (around.isEmpty()) "" else " It will stand in place of [HERE] in this LaTeX formula: $around") + " Write that piece in LaTeX, exactly what is in the picture and nothing around it. Answer with the LaTeX only, no dollar signs, no words.", listOf(p)).lines().first { it.isNotBlank() }.trim('`', ' '))
+
+    fun said(rows: List<Tex.Row>) = rows.withIndex().joinToString("\n") { (n, r) -> "L${n + 1}: " + if (r.words) r.text else "\\[${r.text}\\]" }
+    private fun head(rows: List<Tex.Row>, picture: Boolean) = "THE PROBLEM\n${said(rows)}\n" + if (picture) "The picture shows where it stands in the notes. Use it for sketches and context; where the lines above differ from it, the lines above are right, because the student corrected them.\n" else ""
+
+    class Reply(val lines: List<Lesson.Line>, val raw: String, val model: String)
+    fun work(job: Job, rows: List<Tex.Row>, p: Bitmap?, hard: Boolean, past: List<Pair<String, String>>, extra: String = ""): Reply {
+        val ask = when (job) {
+            Job.SOLVE -> "Solve it completely. If it is an expression, work it out. If it is a law or relation with numbers given, find what is asked, with units."
+            Job.PROVE -> "Prove the statement. Start from one side and reach the other, or from known facts, whichever is clearest, and leave no step out. Name every theorem or identity you use and any condition that is needed. If the statement is false as it stands, do not force it: make the first line \"! False: \" with a counterexample worked out in numbers, then say what the correct statement probably is."
+            Job.DERIVE -> if (rows.count { !it.words } > 1) "Derive the last line from the first one. Keep every line that is given and fill in all the steps between them that were skipped." else "Derive this result from first principles. Say at the start what you begin from, such as the basic law or definition, and any assumption."
+            Job.HINT -> "The student wants to solve it alone. Give only the next small hint, one or two sentences, without the answer and without doing the step. Do not repeat hints that were already given; go one step further. Write it as one line starting with \"= \"."
+            Job.EXPLAIN -> "Explain it to a student: what it says, what every symbol means with its unit if it has one, why it is true or where it comes from in one or two sentences, and when it can be used. Do not solve it."
+            Job.SUBJECT -> "Solve for \\($extra\\): make it stand alone on one side, step by step. Give all branches and the conditions, such as what must not be zero."
+            Job.SIMPLIFY -> "Bring it to its simplest useful form, step by step. Do not solve for anything."
+            Job.OTHER -> "Do it again with a clearly different method than before."
+            Job.CHECK -> error("see marks")
+        }
+        val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nWHAT TO DO\n$ask\n" + (if (job == Job.HINT) "" else FORM) + FORMULAS, listOfNotNull(p), hard)
+        return Reply(tidy(a.text), a.text, a.model)
+    }
+
+    fun ask(q: String, rows: List<Tex.Row>, p: Bitmap?, past: List<Pair<String, String>>): Reply {
+        val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nThe student now says: $q\n\nAnswer that, as short as it can be while being complete. Every line starts with one of: \"= \" a sentence, \"- \" a point or the reason for a step, \"$ \" a formula alone on its line.\n" + FORMULAS, listOfNotNull(p), hard = true)
+        return Reply(tidy(a.text), a.text, a.model)
+    }
+    private fun story(past: List<Pair<String, String>>) = if (past.isEmpty()) "" else "\nSO FAR\n" + past.takeLast(6).joinToString("\n") { (q, a) -> "Student: $q\nYou: ${a.take(2500)}" } + "\n"
+
+    /** Lets a program test a result, apart from whoever found it. */
+    fun verify(rows: List<Tex.Row>, reply: Reply): Verdict {
+        val claim = reply.lines.firstOrNull { it.kind == Lesson.Kind.TERM }?.text ?: return Verdict(Truth.OPEN, "")
+        val a = Ai.talk(c, "THE PROBLEM\n${said(rows)}\n\nSOMEONE'S RESULT\n$claim\n\n" + VERIFY, tool = true)
+        val v = Regex("""VERDICT:\s*(TRUE|FALSE|UNKNOWN)""").findAll(a.out).lastOrNull()?.groupValues?.get(1)
+        android.util.Log.i("AI", "verified by ${a.model}: $v, printed ${a.out.take(160).replace('\n', '/')}")
+        val how = Regex("""TESTED:\s*(.+)""").find(a.text)?.groupValues?.get(1)?.trim()?.take(220) ?: ""
+        return Verdict(when (v) { "TRUE" -> Truth.YES; "FALSE" -> Truth.NO; else -> Truth.OPEN }, how)
+    }
+
+    /** Goes through a student's own lines. Null for lines nothing was said about. */
+    fun marks(rows: List<Tex.Row>, p: Bitmap?): Pair<List<Mark>, Reply> {
+        val a = Ai.talk(c, head(rows, p != null) + "\n" + MARKS + FORMULAS, listOfNotNull(p), hard = true, tool = true); val out = ArrayList<Mark>(); val rest = ArrayList<String>()
+        for (l in a.text.lines()) { val m = Regex("""^\W*L(\d+)\s*[:|]?\s*(ok|wrong|after)\b\s*\|?\s*(.*)$""", RegexOption.IGNORE_CASE).find(l.trim()); if (m == null) { rest.add(l); continue }; val n = m.groupValues[1].toInt() - 1; if (n !in rows.indices) continue
+            val f = m.groupValues[3].split(" | "); out.add(Mark(n, when (m.groupValues[2].lowercase()) { "ok" -> Mark.FINE; "wrong" -> Mark.WRONG; else -> Mark.AFTER }, Maths.tidy(f[0].trim()), f.getOrElse(1) { "" }.trim().removePrefix("\\(").removeSuffix("\\)").trim())) }
+        return out to Reply(tidy(rest.joinToString("\n")), a.text, a.model)
+    }
+
+    private fun tidy(t: String) = Lesson.loose(Maths.tidy(t)).map { x -> if (x.kind == Lesson.Kind.MATHS) Lesson.Line(0, x.kind, x.text.removePrefix("\\[").removeSuffix("\\]").removePrefix("\\(").removeSuffix("\\)").trim()) else Lesson.Line(0, x.kind, x.text.replace("\\[", "\\(").replace("\\]", "\\)")) }.filter { it.kind != Lesson.Kind.GRAPH && it.kind != Lesson.Kind.FLOW }
+
+    companion object {
+        private const val FORMULAS = "Formulas are LaTeX with common commands only: inside a sentence between \\( and \\), and on a \"$ \" line without any marks around them. No other markdown, no greeting."
+        private const val FORM = "\nHOW TO WRITE\nThe first line gives the result: \"! Answer: \" and the result in one formula or sentence (\"! Proven: \" and the statement for a proof, \"! Result: \" for a derivation, \"! Meaning: \" for an explanation).\nThen the way there, one line per step. Every line starts with one of: \"- \" the reason for the next step, in a few plain words; \"$ \" a formula alone on its line; \"## \" a heading, only when there are clearly separate parts; \"> \" a condition or a common mistake to watch out for, only if it matters.\nBefore a formula line say in a short \"- \" line what is done. Steps small enough to follow without paper.\n"
+        private const val FIND = "The picture shows a page of notes, written by hand or printed. Find the mathematics, physics and calculations on it and copy them out.\n" +
+            "Put together what belongs together: a system of equations, a worked solution of several lines, or a problem told in words with its question is ONE problem. Things that have nothing to do with each other are separate problems.\n" +
+            "For each problem write a line \"PROBLEM\" and its kind: equation (something to be solved), expression (something to be worked out: an integral, a sum, matrices, arithmetic), identity (a statement that both sides are equal, to be shown), formula (a law, definition or model), work (several lines where one follows from the other: the writer's own solution), words (a problem told in words).\n" +
+            "Under it, for every written line of the problem, one line: top left bottom right | what is written\nThe four numbers say where that line stands, in thousandths of the picture's height and width. What is written is LaTeX without dollar signs. A line made of ordinary words goes in double quotes, with its formulas between \\( and \\).\n" +
+            "Copy exactly what is there, mistakes too. Never solve, continue or correct anything.\n" +
+            "Look twice at symbols that are easily mixed up, such as a sum and an integral sign, x and a times sign, l and 1, nu and v, partial and d. When you are really not sure of one, add under that line: ? the symbol as you wrote it | what else it could be | another possibility\n" +
+            "If there is nothing of the kind on the page, answer only NONE. No other words."
+        private const val VERIFY = "Find out with a Python program whether this result is right. Do not trust it.\n" +
+            "Write the program so that it computes: solve the problem again with sympy, or put the result back into the original problem, or compare both sides at several random points with mpmath to 15 digits, whichever tests it best. For something said to be proven, test the statement itself, both symbolically and at random points inside its conditions; for something said to be false, compute the counterexample. Use the units and numbers of the problem. Compare within a sensible rounding of the result that is given. Check that no solution is missing and none is extra.\n" +
+            "The program must decide by a comparison and print as its last line VERDICT: TRUE if the result holds, VERDICT: FALSE if it does not, or VERDICT: UNKNOWN if it could not be computed. Never print a verdict that was not computed.\n" +
+            "Run it. If it fails, repair it and run it again, at most three times. Then answer with one line: TESTED: and in a few plain words how it was tested, for a student."
+        private const val MARKS = "The lines above are a student's own work. Check them one after the other: does each line follow from the ones before it and from the problem? Compute with a Python program (sympy, or numbers at random points) wherever that is possible.\n" +
+            "Answer with one line for every line L1, L2 and so on:\nL1 ok\nL2 wrong | what went wrong, in one short sentence to the student | the whole corrected line in LaTeX\nL3 after | (the line would be right if the mistake above were not there)\n" +
+            "The first line is usually what is given; it is ok unless it contradicts something. A shorter way of writing is not a mistake. Do not call something wrong when you are not sure.\n" +
+            "After that, one line starting with \"! Result: \": either that everything is right, or what the correct final answer is.\n"
+    }
+}

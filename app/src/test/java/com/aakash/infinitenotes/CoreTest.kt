@@ -341,4 +341,23 @@ class LassoTest {
         val (_, a) = H.settle(word(100f, 200f, 5, 22f, .05f), null, null, true, false)!!; val w = word(270f, 212f, 4, 22f, .06f); org.junit.Assert.assertTrue(H.follows(a, w)); org.junit.Assert.assertFalse(H.follows(a, word(100f, 250f, 4, 22f, 0f)))
         val (t, b) = H.settle(w, a, null, true, false)!!; for (k in t) org.junit.Assert.assertEquals(a.foot, k.b, 3f); org.junit.Assert.assertEquals(a.foot, b.foot, .01f); org.junit.Assert.assertTrue(b.r > a.r)
     }
+
+    // ---- formulas
+
+    @org.junit.Test fun formulasAreCutIntoSymbols() { val T = com.aakash.infinitenotes.core.Tex; val eq = { a: Any, b: Any -> org.junit.Assert.assertEquals(a, b) }
+        eq("\\frac{1}{2}m v^{2}", T.clean("\\frac12 m v^2").replace("} m", "}m")); eq("\\sum_{i=1}^{n}x_{i}", T.clean("$\\sum\\limits_{i=1}^n x_i$").replace(" ", ""))
+        eq("x^{\\frac{1}{2}}", T.clean("x^\\frac12")); eq("\\sqrt[3]{x}", T.clean("\\sqrt[3]x")); for (t in listOf("\\frac{a}{b}", "x^{2}+\\sin x", "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}", "\\left(x+1\\right)^{2}")) eq(t, T.clean(T.clean(t)))
+        eq(listOf("\\int", "0", "\\infty", "x", "2", "d", "x", "=", "12.5"), T.pieces(T.clean("\\int_0^\\infty x^2 \\, dx = 12.5")).map { it.text })
+        eq(listOf("a", "b", "c", "d"), T.pieces("\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}").map { it.text }); eq(listOf("x", "2"), T.pieces("\\left(x\\right)^{2}").map { it.text })
+        eq("{\\textcolor{0,0,9}{x}}\\mathrel{\\textcolor{0,0,9}{=}}2", T.paint("x=2") { if (it < 2) "0,0,9" else null })
+    }
+    @org.junit.Test fun symbolsAreChanged() { val T = com.aakash.infinitenotes.core.Tex; val E = { t: String, n: Int, a: Boolean -> com.aakash.infinitenotes.core.Tex.Edit(t, n, a) }; val eq = { a: Any, b: Any -> org.junit.Assert.assertEquals(a, b) }
+        eq("\\sum_{0}^{n}x", T.put(E("\\int_{0}^{n}x", 0, false), "\\sum").tex); org.junit.Assert.assertTrue("\\sum" in T.alike("\\int")); eq("\\prod", T.alike("\\int", listOf("\\prod"))[0])
+        eq("\\alpha x", T.put(E("ax", 0, false), "\\alpha").tex); eq("x+\\pi", T.put(T.put(E("x", 0, true), "+"), "\\pi").tex); eq("12", T.put(T.put(E("", -1, true), "1"), "2").tex)
+        val f = T.over(E("a+b", 0, false)); eq("\\frac{a}{\\square}+b", f.tex); eq("\\square", f.piece!!.text); eq("\\frac{a}{c}+b", T.put(f, "c").tex); eq("a+b", T.drop(f).tex)
+        val p = T.power(E("x+1", 0, false)); eq("x^{\\square}+1", p.tex); eq("x^{2}+1", T.put(p, "2").tex); eq("x+1", T.drop(p).tex); eq("x^{\\square}+1", T.drop(E("x^{2}+1", 1, false)).tex); eq("+1", T.drop(E("x^{2}+1", 0, false)).tex)
+        eq("\\sqrt{x}", T.root(E("x", 0, false)).tex); eq("\\alpha x", T.drop(E("\\alpha+x", 1, false)).tex); eq(listOf("E", "m", "c"), T.letters("E=mc^{2}")); eq(listOf("v_{0}", "g", "t"), T.letters("v_{0}+gt"))
+    }
+    @org.junit.Test fun problemsAreRead() { val p = com.aakash.infinitenotes.core.Tex.problems("PROBLEM equation\n100 50 160 400 | x^2 = \\int y\n? \\int | \\sum | S\nPROBLEM: word\n[300, 40, 380, 900] | \"A ball falls 5 m\"\n9 9 1 1 | x")
+        org.junit.Assert.assertEquals(listOf("equation", "word"), p.map { it.kind }); org.junit.Assert.assertEquals(listOf("\\sum", "S"), p[0].rows[0].doubt["\\int"]); org.junit.Assert.assertTrue(p[1].rows.single().words); org.junit.Assert.assertEquals(900, p[1].box[3]) }
 }

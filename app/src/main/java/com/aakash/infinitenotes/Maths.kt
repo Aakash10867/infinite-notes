@@ -44,6 +44,10 @@ object Maths {
         made.put(key, d ?: Unit); return d
     }
 
+    /** A formula as a drawing of its own, or null when it can't be drawn. Draw it with [paint]. */
+    fun art(latex: String, size: Float, color: Int): JLatexMathDrawable? = synchronized(lock) { runCatching { JLatexMathDrawable.builder(latex).textSize(size).color(color).padding(0).build() }.onFailure { android.util.Log.i("INK", "art ${it.javaClass.simpleName} ${it.message?.take(80)}") }.getOrNull() }
+    fun paint(d: JLatexMathDrawable, c: Canvas) = synchronized(lock) { d.setBounds(0, 0, d.intrinsicWidth, d.intrinsicHeight); d.draw(c) }
+
     private class Formula(private val d: Drawn, most: Float) : ReplacementSpan() {
         private val f = min(1f, most / max(1f, d.wide)); private val up = (d.high - d.deep) * f; private val down = d.deep * f; private val air = d.high * .04f + 1
         override fun getSize(p: Paint, t: CharSequence?, a: Int, b: Int, fm: Paint.FontMetricsInt?): Int {

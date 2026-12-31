@@ -69,6 +69,8 @@ class PageView(context: Context, private val store: Store) :
     var onChange: () -> Unit = {}
     /** What tidies handwriting and turns it into text. */
     val neat by lazy { Neat(this) }
+    /** Finds problems on the page for AI Maths. */
+    val maths by lazy { MathsFind(this) }
 
     var scene = Scene()
         private set
@@ -172,7 +174,7 @@ class PageView(context: Context, private val store: Store) :
      */
     fun open(id: String) {
         if (id == note) return
-        finishText(); unpick(); closePad(); opening?.end(); neat.close(); neat.calm(); glides.clear()
+        finishText(); unpick(); closePad(); opening?.end(); neat.close(); neat.calm(); maths.close(); maths.kept = null; glides.clear()
         stopMotion(); removeCallbacks(sharpen); removeCallbacks(advance); removeCallbacks(held)
         wet.cancelUnfinishedStrokes(); pending.clear()
         inkId = null; erasing = false; penTap = -1; fingers = 0; pull = 0f
@@ -438,6 +440,7 @@ class PageView(context: Context, private val store: Store) :
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (neat.sweep != null && neat.touch(ev)) return true
+        if (maths.state != MathsFind.State.OFF && maths.touch(ev)) return true
         val type = ev.getToolType(ev.actionIndex)
         val stylus = !reading && (type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER)
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -1737,7 +1740,7 @@ class PageView(context: Context, private val store: Store) :
             if (st == null) { canvas.drawColor(tint); drawGrid(canvas); drawInk(canvas, null) } else drawSheets(canvas, st)
             if (budget == 0) postInvalidateOnAnimation()
             if (st == null) drawDots(canvas)
-            drawChoice(canvas); neat.draw(canvas)
+            drawChoice(canvas); neat.draw(canvas); maths.draw(canvas)
             if (glows.isNotEmpty()) { val t = SystemClock.uptimeMillis() - glowAt
                 if (glowOn < 0 && t > 4500) glows = emptyList() else { fill.color = 0xFFFFC400.toInt(); val show = if (glowOn < 0) minOf(1f, t / 250f, (4500 - t) / 700f).coerceAtLeast(0f) else 1f
                     for ((n, h) in glows.withIndex()) glow(h)?.let { fill.color = if (n == glowOn) 0xFFFF8A00.toInt() else 0xFFFFC400.toInt(); fill.alpha = ((if (n == glowOn) 120 else 95) * show).toInt(); it.inset(-4 * dp, -2 * dp); if (it.bottom > 0 && it.top < height) canvas.drawRoundRect(it, 4 * dp, 4 * dp, fill) }; fill.alpha = 255; if (glowOn < 0) postInvalidateOnAnimation() } }
