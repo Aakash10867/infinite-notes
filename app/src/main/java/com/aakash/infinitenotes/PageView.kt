@@ -913,10 +913,10 @@ class PageView(context: Context, private val store: Store) :
         else if (out.isNotEmpty()) { val e = Edit(out, emptyList()); swap(e.removed, e.added, null); remember(e) }
     }
 
-    private var touchedAt = 0L
-    override fun dispatchTouchEvent(e: MotionEvent): Boolean { touchedAt = android.os.SystemClock.uptimeMillis(); return super.dispatchTouchEvent(e) }
+    private var handledAt = 0L
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean { handledAt = android.os.SystemClock.uptimeMillis(); return super.dispatchTouchEvent(e) }
     /** Nobody is in the middle of anything, so something may be added at the end. */
-    val calm get() = loaded && width > 0 && !busy && !typing && picked.isEmpty() && pad == null && android.os.SystemClock.uptimeMillis() - touchedAt > 3000
+    val calm get() = loaded && width > 0 && !busy && !typing && picked.isEmpty() && pad == null && android.os.SystemClock.uptimeMillis() - handledAt > 3000
 
     private var glows: List<Store.Hit> = emptyList()
     private var found: List<Store.Hit>? = null

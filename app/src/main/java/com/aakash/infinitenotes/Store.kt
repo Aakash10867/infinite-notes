@@ -215,7 +215,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     /** Where the notes of a lecture were put: pages made for them, everything on those, and the place to go to. */
     class Placing(val pages: List<String>, val items: Set<String>, val spot: String)
     fun placings(id: String, done: (List<Placing>) -> Unit) = ask({ db -> placings(db, "sound=?", id).map { it.second } }, done)
-    private fun placings(db: SQLiteDatabase, which: String, a: String) = db.rawQuery("SELECT sound,pages,items,spot FROM placing WHERE $which ORDER BY rowid", arrayOf(a)).all { c -> fun l(n: Int) = c.getString(n).split(',').filter { it.isNotEmpty() }; c.getString(0) to Placing(l(1), l(2).toSet(), c.getString(3)) }
+    private fun placings(db: SQLiteDatabase, which: String, a: String) = db.rawQuery("SELECT sound,pages,items,spot FROM placing WHERE $which ORDER BY rowid", arrayOf(a)).all { c -> val l = { n: Int -> c.getString(n).split(',').filter { it.isNotEmpty() } }; c.getString(0) to Placing(l(1), l(2).toSet(), c.getString(3)) }
     /** The notes of this lecture are in the note now, in place of [old] ones. */
     fun placed(id: String, p: Placing?, old: List<Placing> = emptyList()) = io.execute { val db = writableDatabase; db.execSQL("UPDATE sound SET placed=1 WHERE id=?", arrayOf(id)); for (o in old) db.execSQL("DELETE FROM placing WHERE sound=? AND spot=?", arrayOf(id, o.spot))
         if (p != null) db.execSQL("INSERT INTO placing VALUES(?,?,?,?)", arrayOf(id, p.pages.joinToString(","), p.items.joinToString(","), p.spot)) }
