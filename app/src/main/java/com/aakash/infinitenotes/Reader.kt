@@ -5,15 +5,27 @@ import android.graphics.Bitmap
 import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import com.aakash.infinitenotes.core.Big
+import com.aakash.infinitenotes.core.Item
 import com.aakash.infinitenotes.core.PAGE_W
+import com.aakash.infinitenotes.core.Rows
 import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.digitalink.DigitalInkRecognition
+import com.google.mlkit.vision.digitalink.DigitalInkRecognitionModel
+import com.google.mlkit.vision.digitalink.DigitalInkRecognitionModelIdentifier
+import com.google.mlkit.vision.digitalink.DigitalInkRecognizerOptions
+import com.google.mlkit.vision.digitalink.Ink
+import com.google.mlkit.vision.digitalink.RecognitionContext
+import com.google.mlkit.vision.digitalink.WritingArea
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.Executors
 
-/** A line of print and where it is, as fractions of its picture's width and height. */
-class Line(val text: String, val at: RectF)
+/** A line of text and where it is: as fractions of its page or picture, or the strokes it is written with. */
+class Line(val text: String, val at: RectF, val ink: List<String> = emptyList())
 
 /** Reads print in pictures. On the tablet itself it is free and works without internet; Gemini also reads handwriting and formulas. */
 object Reader {
@@ -27,7 +39,8 @@ object Reader {
 
     private const val ASK = "Copy out everything written in %s, handwriting and print alike, exactly as it stands and in its own language. " +
         "Keep the reading order, line breaks between separate lines, lists and headings. Join lines that only wrapped at the edge. " +
-        "Write formulas in plain characters such as σ², x₁, √, ∫, Σ, ≤ and a/b, never in LaTeX. Ignore crossed out words. If there is no text at all, answer with only: (none). " +
+        "Write every formula in LaTeX: inside a sentence between \\( and \\), alone on its line between \\[ and \\]. Never use dollar signs around formulas. Fractions are \\frac, and only common LaTeX math commands are allowed. " +
+        "Ordinary words, numbers and prices stay plain text. Ignore crossed out words. If there is no text at all, answer with only: (none). " +
         "Give only the text, no comments and no formatting marks.%s"
 
     /** The print in [pics], read on this tablet. */
@@ -37,34 +50,89 @@ object Reader {
     fun read(c: Context, pics: List<Bitmap>): List<String> {
         val one = pics.size == 1
         val said = Ai.ask(c, ASK.format(if (one) "this picture" else "these ${pics.size} pictures", if (one) "" else " Between one picture and the next put a line with only =====."), pics)
-        return (if (one) listOf(said) else said.split(Regex("\n?={5,}\n?"))).map { it.trim().let { t -> if (t == "(none)") "" else t } }
+        return (if (one) listOf(said) else said.split(Regex("\n?={5,}\n?"))).map { it.trim().let { t -> if (t == "(none)") "" else Maths.tidy(t) } }
     }
 
     // ---- so that search finds what is printed in scans, PDFs and photos
 
     private val work = Executors.newSingleThreadExecutor { r -> Thread({ android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "reader") }
-    @Volatile private var busy = false
+    private var busy = false
+    private var more = false
+    /** Told on the main thread when something new can be found. */
+    var news: () -> Unit = {}
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tell = Runnable { news() }
 
     /** Reads whatever has not been read yet, quietly, one page after another. */
-    fun catchUp(app: Context) {
-        if (busy) return; busy = true
-        work.execute {
-            val store = Store.get(app); var doc: PdfRenderer? = null; var name = ""
-            try {
-                while (true) {
-                    val src = store.unread() ?: break; val pdf = src.substringBeforeLast('#', "")
-                    val found = runCatching {
-                        val b = if (pdf.isEmpty()) Photos.get(src, 2000f) ?: error("no picture") else {
-                            if (name != pdf) { doc?.close(); doc = null; doc = PdfRenderer(ParcelFileDescriptor.open(Pdfs.file(app, pdf), ParcelFileDescriptor.MODE_READ_ONLY)); name = pdf }
-                            val n = src.substringAfterLast('#').toInt(); val h = doc!!.openPage(n).use { PAGE_W * it.height / it.width }
-                            Pdfs.draw(doc!!, n, RectF(0f, 0f, PAGE_W.toFloat(), h.toFloat()), minOf(1.7, 6000 / h))
-                        }
-                        lines(b).flatten()
-                    }.onFailure { android.util.Log.i("AI", "unreadable $src ${it.javaClass.simpleName}") }.getOrDefault(emptyList())
-                    // A source that cannot be read is noted as empty and not tried again.
-                    store.read(src, found)
-                }
-            } finally { runCatching { doc?.close() }; busy = false }
+    @Synchronized fun catchUp(app: Context) {
+        if (busy) { more = true; return }; busy = true
+        work.execute { do { runCatching { script(app); print(app) }.onFailure { android.util.Log.i("AI", "reading stopped: ${it.javaClass.simpleName}") } } while (synchronized(this) { more.also { more = false; busy = it } }) }
+    }
+    private fun said() { if (!main.hasCallbacks(tell)) main.postDelayed(tell, 400) }
+
+    private fun print(app: Context) {
+        val store = Store.get(app); var doc: PdfRenderer? = null; var name = ""
+        try {
+            while (true) {
+                val src = store.unread() ?: break; val pdf = src.substringBeforeLast('#', "")
+                val found = runCatching {
+                    val b = if (pdf.isEmpty()) Photos.get(src, 2000f) ?: error("no picture") else {
+                        if (name != pdf) { doc?.close(); doc = null; doc = PdfRenderer(ParcelFileDescriptor.open(Pdfs.file(app, pdf), ParcelFileDescriptor.MODE_READ_ONLY)); name = pdf }
+                        val n = src.substringAfterLast('#').toInt(); val h = doc!!.openPage(n).use { PAGE_W * it.height / it.width }
+                        Pdfs.draw(doc!!, n, RectF(0f, 0f, PAGE_W.toFloat(), h.toFloat()), minOf(1.7, 6000 / h))
+                    }
+                    lines(b).flatten()
+                }.onFailure { android.util.Log.i("AI", "unreadable $src ${it.javaClass.simpleName}") }.getOrDefault(emptyList())
+                // A source that cannot be read is noted as empty and not tried again.
+                store.read(src, found); said()
+                // New handwriting does not wait behind a long PDF.
+                if (synchronized(this) { more }) script(app)
+            }
+        } finally { runCatching { doc?.close() } }
+    }
+
+    // ---- handwriting, from the pen's own path
+
+    private val language by lazy { DigitalInkRecognitionModel.builder(DigitalInkRecognitionModelIdentifier.fromLanguageTag("en-US")!!).build() }
+    private val hand by lazy { DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(language).setMaxResultCount(4).build()) }
+
+    /** The reader for handwriting is fetched once, about 20 MB, and then works without internet. */
+    private fun ready(): Boolean = runCatching {
+        val all = RemoteModelManager.getInstance()
+        if (!Tasks.await(all.isModelDownloaded(language))) { android.util.Log.i("AI", "fetching the handwriting reader"); Tasks.await(all.download(language, DownloadConditions.Builder().build()), 180, java.util.concurrent.TimeUnit.SECONDS) }
+        true
+    }.onFailure { android.util.Log.i("AI", "no handwriting reader yet: ${it.javaClass.simpleName}") }.getOrDefault(false)
+
+    private fun script(app: Context) {
+        val store = Store.get(app); var able = false
+        while (true) {
+            val s = store.unreadInk() ?: return
+            if (s.items.isNotEmpty() && !able) { able = ready(); if (!able) return }
+            store.read(s.src, runCatching { written(s) }.onFailure { android.util.Log.i("AI", "illegible ${it.javaClass.simpleName}") }.getOrDefault(emptyList()), s.made); said()
         }
+    }
+
+    /** What is written on a page, line by line. */
+    private fun written(s: Store.Script): List<Line> {
+        // Without pages, writing at very different zooms is read one depth at a time.
+        val depths = ArrayList<ArrayList<Item>>()
+        if (s.page != null) depths.add(ArrayList(s.items)) else for (i in s.items.sortedBy { it.scale }) { val d = depths.lastOrNull(); if (d == null || i.scale > d.last().scale * 4) depths.add(arrayListOf(i)) else d.add(i) }
+        val out = ArrayList<Line>()
+        for (d in depths) {
+            val ink = d.sortedBy { it.z }; val x0 = if (s.page != null) Big.ZERO else ink[0].x; val y0 = if (s.page != null) Big.ZERO else ink[0].y; val f = if (s.page != null) 1.0 else ink[0].scale
+            fun x(i: Item, v: Float) = (((i.x - x0) + v / i.scale) * f).toFloat(); fun y(i: Item, v: Float) = (((i.y - y0) + v / i.scale) * f).toFloat()
+            val marks = ink.map { i -> Rows.Mark(x(i, i.pts.x.min()), y(i, i.pts.y.min()), x(i, i.pts.x.max()), y(i, i.pts.y.max())) }
+            var before = ""
+            for (row in Rows.of(marks)) {
+                val l = row.minOf { marks[it].l }; val t = row.minOf { marks[it].t }; val r = row.maxOf { marks[it].r }; val b = row.maxOf { marks[it].b }
+                val made = Ink.builder(); var clock = 0L
+                for (n in row) { val i = ink[n]; val k = Ink.Stroke.builder(); for (q in 0 until i.pts.size) k.addPoint(Ink.Point.create(x(i, i.pts.x[q]) - l, y(i, i.pts.y[q]) - t, clock + i.pts.t[q])); clock += (i.pts.t.lastOrNull() ?: 0) + 180; made.addStroke(k.build()) }
+                val about = RecognitionContext.builder().setPreContext(before.takeLast(20)).setWritingArea(WritingArea((r - l).coerceAtLeast(1f), (b - t).coerceAtLeast(1f))).build()
+                val said = Tasks.await(hand.recognize(made.build(), about)).candidates.map { it.text }.distinct(); if (said.isEmpty()) continue
+                before = said[0]
+                out.add(Line(said.joinToString(" ¦ "), if (s.page == null) RectF() else RectF(l / PAGE_W.toFloat(), t / s.page.h.toFloat(), r / PAGE_W.toFloat(), b / s.page.h.toFloat()), if (s.page == null) row.map { ink[it].id } else emptyList()))
+            }
+        }
+        return out
     }
 }

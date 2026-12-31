@@ -11,6 +11,20 @@ class CoreTest {
         IntArray(xy.size / 2) { it * 5 }, FloatArray(xy.size / 2) { .5f }, FloatArray(xy.size / 2), FloatArray(xy.size / 2))
     private fun item(c: Camera, p: Points, z: Double = 0.0) = Item("$z", c.x, c.y, c.scale, z, PEN, 0, 4f, p)
 
+    @Test fun writingIsSortedIntoLines() {
+        // "Hello!" underlined, then "My Name is" beside it with "Aakash!" just below, as on his page.
+        val m = ArrayList<Rows.Mark>(); fun word(x: Float, y: Float, n: Int, h: Float = 30f) { for (k in 0 until n) m.add(Rows.Mark(x + k * 20, y + (k % 3) * 2, x + k * 20 + 16, y + h + if (k == 1) 12 else 0)) }
+        word(80f, 310f, 5); m.add(Rows.Mark(180f, 343f, 183f, 346f)); m.add(Rows.Mark(70f, 353f, 205f, 359f)); word(230f, 300f, 2); word(282f, 303f, 4); word(370f, 305f, 1); word(280f, 340f, 6)
+        val rows = Rows.of(m); assertEquals(2, rows.size); assertEquals(listOf(0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13), rows[0]); assertEquals((14..19).toList(), rows[1])
+        assertEquals(emptyList<List<Int>>(), Rows.of(emptyList()))
+    }
+
+    @Test fun searchForgivesSmallMistakes() {
+        val w = Words.of("My Name is Aakash!"); assertEquals(listOf("my", "name", "is", "aakash"), w)
+        assertTrue(Words.all("hello! my name is ¦ hello my names akash", w)); assertFalse(Words.all("hello bro", w)); assertFalse(Words.has("hell", "help")); assertTrue(Words.has("covariancc matrix", "covariance"))
+        assertEquals(listOf(1, 2), Words.lines(listOf("this is it", "Hello! My Name is", "Aakash!"), w)); assertEquals(listOf(0), Words.lines(listOf("so my name is Aakash", "Aakash!"), w))
+    }
+
     @Test fun modelsAreTriedInOrder() {
         val have = listOf("gemini-3-flash-preview", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite", "gemini-4-helium", "gemini-4-live", "gemma-4-31b-it", "gemini-3.1-flash-image")
         assertEquals(listOf("gemini-4-helium", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-31b-it"), Ladder.order(have, true))

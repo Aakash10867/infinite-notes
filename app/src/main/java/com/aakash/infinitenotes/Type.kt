@@ -29,9 +29,12 @@ object Type {
     fun lay(i: Item): StaticLayout = lay(i.text ?: "", i.width, i.color, i.pts.x[1], i.pts.y[2])
     fun lay(text: String, size: Float, color: Int, width: Float, line: Float): StaticLayout {
         val p = paint(size, color)
-        return StaticLayout.Builder.obtain(text, 0, text.length, p, width.toInt().coerceAtLeast(1)).setIncludePad(false).setLineSpacing(extra(p, line), 1f)
+        val rich = Maths.rich(text, size, color, width, line)
+        return StaticLayout.Builder.obtain(rich, 0, rich.length, p, width.toInt().coerceAtLeast(1)).setIncludePad(false).setLineSpacing(if (rich === text) extra(p, line) else 0f, 1f)
             .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE).build()
     }
+    /** How tall the whole text is. */
+    fun tall(text: String, size: Float, width: Float, line: Float) = lay(text, size, 0, width, line).let { if (Maths.has(text)) it.height.toFloat() else line * it.lineCount }
     fun draw(c: Canvas, i: Item, x: Float, y: Float, k: Float) {
         val l = i.mesh as? StaticLayout ?: lay(i).also { i.mesh = it }
         c.save(); c.translate(x, y); c.scale(k, k); l.draw(c); c.restore()

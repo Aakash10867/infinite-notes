@@ -95,17 +95,17 @@ class MainActivity : Activity(), PenDesk {
         setContentView(frame)
         onBack(::goBack)
         page.onChange = ::refresh
-        page.onPick = { b -> if (b != null && toRead) { toRead = false; readText(page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true), RectF(b)) } else if (b == null) choices.hide() else choices.show(b, listOf("Cut" to { _ -> page.copy(); page.deletePicked() }, "Copy" to { _ -> page.copy(); page.unpick() },
+        page.onPick = { b -> if (b != null && toRead) { val shot = page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true); val at = RectF(b); page.post { putBack(); readText(shot, at) } } else if (b == null) choices.hide() else choices.show(b, listOf("Cut" to { _ -> page.copy(); page.deletePicked() }, "Copy" to { _ -> page.copy(); page.unpick() },
             "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Crop" to { _ -> crop() }, "Extract text" to { _ -> extract() }, "Lock" to { _ -> lockIt() }, "Change style" to { v -> stylePanel(v, true) }, "More" to ::moreChoices)
             .filter { when (it.first) { "Paste" -> page.canPaste; "Crop", "Extract text" -> page.picked.singleOrNull()?.pictured == true; "Lock" -> page.picked.all { i -> i.pictured }; "Change style" -> page.picked.any { i -> !i.pictured }; else -> true } }) }
-        page.onArea = { r -> if (toRead) { toRead = false; val b = page.pictureOf(r); page.unpick(); readText(b, r) } else choices.show(r, listOf("Extract text" to { _ -> val b = page.pictureOf(r); page.unpick(); readText(b, r) }, "Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Tap with the lasso to paste") },
+        page.onArea = { r -> if (toRead) { val b = page.pictureOf(r); val at = RectF(r); page.post { page.unpick(); putBack(); readText(b, at) } } else choices.show(r, listOf("Extract text" to { _ -> val b = page.pictureOf(r); page.unpick(); readText(b, r) }, "Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Tap with the lasso to paste") },
             "Share" to { _ -> Export.share(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))) }, "Save as image" to { _ -> Export.gallery(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))); page.unpick() })) }
         page.onPinned = { r, i -> choices.show(r, listOf("Unlock" to { _ -> page.unlock(i) })) }
         page.inform = { say(it) }
         page.onInserted = { snack("Page added", "Undo") { page.undo() } }
         page.onHold = { page.tool = Tool.LASSO; applyTools() }
         page.onPad = { y -> padHead.visibility = if (y == null) View.GONE else View.VISIBLE; if (y != null) padHead.translationY = y; bar?.visibility = if (y != null || page.reading) View.GONE else View.VISIBLE; applyTools() }
-        page.onBlank = { x, y -> if (page.canPaste) choices.show(android.graphics.RectF(x, y + px(40), x, y + px(40)), listOf("Paste" to { _ -> page.paste(x, y) })) else choices.hide() }
+        page.onBlank = { x, y -> if (page.canPaste) choices.show(android.graphics.RectF(x, y + px(40), x, y + px(40)), listOf("Paste" to { _ -> choices.hide(); page.tool = Tool.LASSO; applyTools(); page.paste(x, y) })) else choices.hide() }
         page.onTyping = { v ->
             val keys = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
             if (v != null) v.postDelayed({ keys.showSoftInput(v, 0) }, 60) else { page.covered = 0; keys.hideSoftInputFromWindow(page.windowToken, 0); page.requestFocus() }
@@ -124,6 +124,7 @@ class MainActivity : Activity(), PenDesk {
     }
 
     private fun show(note: String, find: String? = null) {
+        if (finder != null) closeFinder()
         page.open(note); if (!find.isNullOrBlank()) store.hits(note, find) { if (page.note == note) page.show(it) };  lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
         sheet?.close()
         store.title(note) { t, f, d -> if (page.note == note) { named(t); fav = f; folder = d } }
@@ -138,6 +139,7 @@ class MainActivity : Activity(), PenDesk {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.action == 211) {
             clicking = false
+            if (choices.visibility == View.VISIBLE && page.picked.isEmpty() && page.tool != Tool.LASSO) { val at = IntArray(2); choices.getLocationInWindow(at); if (ev.x < at[0] || ev.x > at[0] + choices.width || ev.y < at[1] || ev.y > at[1] + choices.height) choices.hide() }
             // Touching the page puts the wheel away, and the stroke still lands.
             wheel?.let { w -> if (Panel.top(frame) == null && (ev.x < w.left || ev.x > w.right || ev.y < w.top || ev.y > w.bottom)) { w.close(); wheel = null } }
         }
@@ -235,13 +237,58 @@ class MainActivity : Activity(), PenDesk {
         frame.addView(Cropper(this, Photo.of(i)) { r -> if (r != null) page.crop(r) else page.unpick() }, FrameLayout.LayoutParams(-1, -1))
     }
 
+    // ---------------------------------------------------------------- searching this note
+
+    private var finder: LinearLayout? = null
+    private var foundAt = 0
+    private var found: List<Store.Hit> = emptyList()
+
+    /** A search bar in place of the title; every match is marked and the arrows go from one to the next. */
+    private fun openFinder() {
+        if (finder != null) return; page.finishText(); page.unpick()
+        val keys = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        val count = label("", 14.5f, 0xFF77777C.toInt()).apply { contentDescription = "Matches"; setPadding(px(8), 0, px(6), 0) }
+        val field = android.widget.EditText(this).apply { hint = "Search this note"; setHintTextColor(0xFF9A9AA0.toInt()); setTextColor(INK); textSize = 17f; background = null; isSingleLine = true; contentDescription = "Search this note"; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI }
+        fun tell() { count.text = if (field.text.isBlank()) "" else if (found.isEmpty()) "0" else "${foundAt + 1} / ${found.size}" }
+        fun go(by: Int) { if (found.isEmpty()) return; keys.hideSoftInputFromWindow(field.windowToken, 0); foundAt = Math.floorMod(foundAt + by, found.size); page.show(found, foundAt); tell() }
+        fun look(fresh: Boolean) { val t = field.text.toString().trim(); val note = page.note
+            if (t.isEmpty()) { found = emptyList(); page.unmark(); tell(); return }
+            store.hits(note, t) { h -> if (finder == null || page.note != note || field.text.toString().trim() != t) return@hits
+                val had = found.isNotEmpty(); found = h; if (fresh || !had) foundAt = 0; foundAt = foundAt.coerceIn(0, maxOf(0, h.size - 1)); if (h.isEmpty()) page.unmark() else page.show(h, foundAt, go = fresh || !had); tell() } }
+        field.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) = look(true)
+        })
+        field.setOnEditorActionListener { _, _, _ -> go(0); true }
+        finder = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Color.WHITE); isClickable = true; setPadding(px(12), 0, px(10), 0)
+            addView(iconButton(R.drawable.ic_back, "Close search", INK) { closeFinder() }); addView(field, LinearLayout.LayoutParams(0, -1, 1f)); addView(count)
+            addView(iconButton(R.drawable.ic_up, "Previous match", INK) { go(-1) }); addView(iconButton(R.drawable.ic_up, "Next match", INK) { go(1) }.apply { rotation = 180f })
+            alpha = 0f; animate().alpha(1f).setDuration(160).start()
+        }.also { frame.addView(it, FrameLayout.LayoutParams(-1, px(56))) }
+        // What was written a moment ago is read first, and the matches follow.
+        Reader.news = { look(false) }; store.background { Reader.catchUp(applicationContext) }
+        field.requestFocus(); field.postDelayed({ keys.showSoftInput(field, 0) }, 120)
+    }
+
+    private fun closeFinder() {
+        val v = finder ?: return; finder = null; found = emptyList(); Reader.news = {}; page.unmark()
+        getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0); page.requestFocus()
+        v.animate().alpha(0f).setDuration(140).withEndAction { frame.removeView(v) }.start()
+    }
+
     // ---------------------------------------------------------------- reading text
 
     /** The next thing chosen with the lasso is read at once. */
     private var toRead = false
+    private var wasTool = Tool.PEN
+    private var wasBox = false
+    /** Choosing an area borrows the lasso; afterwards the tools are as they were. */
+    private fun putBack() { if (!toRead) return; toRead = false; kit.lassoBox = wasBox; page.tool = wasTool; applyTools() }
     private fun extract() { val b = RectF(page.bounds()); readText(page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true), b) }
     private fun sheetFor(under: RectF?): ReadSheet { choices.hide(); val at = page.current; val note = page.note
-        return ReadSheet(this, frame, { settings(SettingsSheet.AI) }) { t -> if (page.note == note) page.addText(t, under, at) } }
+        return ReadSheet(this, frame, { settings(SettingsSheet.AI) }) { t -> if (page.note == note) { page.addText(t, under, at); if (page.picked.isNotEmpty() && page.tool != Tool.LASSO) { page.tool = Tool.LASSO; applyTools() } } } }
     private fun readText(b: android.graphics.Bitmap, under: RectF?) = sheetFor(under).start(listOf({ listOf(b) }))
 
     /** Reads this page, or every page of the note, a few at a time. */
@@ -256,7 +303,7 @@ class MainActivity : Activity(), PenDesk {
     private fun assist(v: View) = Panel.menu(frame, v, listOfNotNull(
         Choice("Text from this page", R.drawable.ic_text_page) { readPages(false) },
         if ((page.stack?.pages?.size ?: 1) > 1) Choice("Text from all pages", R.drawable.ic_pages) { readPages(true) } else null,
-        Choice("Text from an area", R.drawable.ic_lasso) { kit.lassoBox = true; page.tool = Tool.LASSO; applyTools(); toRead = true; say("Draw around it") },
+        Choice("Text from an area", R.drawable.ic_lasso) { wasTool = page.tool; wasBox = kit.lassoBox; kit.lassoBox = true; page.tool = Tool.LASSO; applyTools(); toRead = true; say("Draw around it") },
         Choice("AI settings", R.drawable.ic_settings) { settings(SettingsSheet.AI) }))
 
     private fun moreChoices(v: View) {
@@ -315,6 +362,7 @@ class MainActivity : Activity(), PenDesk {
             top != null -> if (!SettingsSheet.back(top)) top.close()
             dropper != null -> dropper!!.cancel()
             sheet != null -> sheet!!.close()
+            finder != null -> closeFinder()
             wheel != null -> { wheel!!.close(); wheel = null }
             cropper != null -> cropper!!.close(null)
             page.typing -> page.finishText()
@@ -433,7 +481,7 @@ class MainActivity : Activity(), PenDesk {
     }
 
     private fun more(anchor: View) = Panel.menu(frame, anchor, listOfNotNull(
-        if (page.anyLocked) Choice("Unlock all on this page") { page.unlockAll() } else null,
+        Choice("Search") { openFinder() }, if (page.anyLocked) Choice("Unlock all on this page") { page.unlockAll() } else null,
         Choice("Share") { forms(anchor, { Export.share(this, it) }, { Export.share(this, it) }) },
         Choice("Save as file") { forms(anchor, { Export.saveAs(this, it[0]) }, { Export.gallery(this, it) }) },
         Choice("Print") { export({ listOf(Export.pdf(this, it, print = true)) }) { Export.print(this, it[0]) } },
@@ -599,7 +647,7 @@ class MainActivity : Activity(), PenDesk {
     private val inHand get() = if (page.tool == Tool.HIGHLIGHTER) kit.high else kit.pen
 
     private fun applyTools() {
-        if (page.tool != Tool.LASSO) toRead = false
+        if (page.tool != Tool.LASSO && toRead) { toRead = false; kit.lassoBox = wasBox }
         bar?.invalidate(); wheel?.invalidate()
         val pen = inHand
         page.kind = pen.kind; page.color = pen.ink; page.thickness = pen.dp * dp

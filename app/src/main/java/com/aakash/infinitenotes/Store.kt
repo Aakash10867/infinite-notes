@@ -40,7 +40,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
  * Saves each change the moment it happens, off the main thread and in order.
  * Nothing is really removed, only marked as deleted: undo stays cheap and sync can pass deletions on.
  */
-class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 8) {
+class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 9) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     init { Photos.app = context }
@@ -52,7 +52,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY, note TEXT, x TEXT, y TEXT, scale REAL, z REAL," +
             " kind INTEGER, color INTEGER, width REAL, pts BLOB, deleted INTEGER, updated INTEGER)")
         db.execSQL("CREATE INDEX item_note ON item(note, deleted, z)")
-        onUpgrade(db, 1, 8)
+        onUpgrade(db, 1, 9)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -82,6 +82,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         if (old < 7) db.execSQL("ALTER TABLE page ADD COLUMN grow INTEGER NOT NULL DEFAULT 0")
         // What is printed on PDF pages and pictures, and where each line of it is.
         if (old < 8) db.execSQL("CREATE TABLE seen(src TEXT PRIMARY KEY, text TEXT, spots TEXT)")
+        // Handwriting is read too, again whenever its page changed: [made] is the newest change that has been read.
+        if (old < 9) { db.execSQL("ALTER TABLE seen ADD COLUMN made INTEGER NOT NULL DEFAULT 0"); db.execSQL("UPDATE seen SET text=lower(text)"); db.execSQL("CREATE INDEX item_fresh ON item(note, page, updated)") }
     }
 
     private fun <T> ask(work: (SQLiteDatabase) -> T, done: (T) -> Unit) = io.execute { val r = work(writableDatabase); main.post { done(r) } }
@@ -106,9 +108,16 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             // Notes that are in no folder, or whose folder is gone, live beside the folders.
             is Where.Folders -> "deleted=0 AND IFNULL(folder,'') NOT IN (SELECT id FROM folder WHERE deleted=0)"
             is Where.In -> { args = arrayOf(where.folder.id); "deleted=0 AND folder=?" }
-            is Where.Search -> { args = Array(4) { where.text }; "deleted=0 AND (instr(lower(title),lower(?))>0 OR id IN (SELECT note FROM item WHERE deleted=0 AND (kind&15)=$TEXT AND instr(lower(text),lower(?))>0)" +
-                " OR id IN (SELECT note FROM page WHERE deleted=0 AND pdf IS NOT NULL AND pdf||'#'||pdfpage IN (SELECT src FROM seen WHERE instr(lower(text),lower(?))>0))" +
-                " OR id IN (SELECT note FROM item WHERE deleted=0 AND (kind&15)=$IMAGE AND $shot IN (SELECT src FROM seen WHERE instr(lower(text),lower(?))>0)))" }
+            is Where.Search -> {
+                val words = Words.of(where.text).ifEmpty { listOf(where.text.lowercase()) }
+                fun all(column: String) = words.joinToString(" AND ", "(", ")") { "instr($column,?)>0" }
+                val ink = if (where.text.isBlank()) emptyList() else inked(db, "ink:%").filter { Words.all(it.second, words) }.map { it.first.split(':')[1] }.distinct().take(400)
+                args = Array(words.size * 4) { words[it % words.size] } + ink
+                "deleted=0 AND (${all("lower(title)")} OR id IN (SELECT note FROM item WHERE deleted=0 AND (kind&15)=$TEXT AND ${all("lower(text)")})" +
+                    " OR id IN (SELECT note FROM page WHERE deleted=0 AND pdf IS NOT NULL AND pdf||'#'||pdfpage IN (SELECT src FROM seen WHERE ${all("text")}))" +
+                    " OR id IN (SELECT note FROM item WHERE deleted=0 AND (kind&15)=$IMAGE AND $shot IN (SELECT src FROM seen WHERE ${all("seen.text")}))" +
+                    " OR id IN (${ink.joinToString(",") { "?" }}))"
+            }
         }
         val order = (if (favFirst) "fav DESC," else "") + if (where is Where.Imported) "imported DESC" else sort.sql
         folders to db.rawQuery("SELECT id,title,folder,kind,updated,created,fav,cover FROM note WHERE $filter ORDER BY $order", args)
@@ -124,21 +133,43 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun unread(): String? = writableDatabase.rawQuery("SELECT pdf||'#'||pdfpage AS src, updated AS at FROM page WHERE deleted=0 AND pdf IS NOT NULL AND pdf NOT LIKE '${Styles.MARK}%' AND pdf||'#'||pdfpage NOT IN (SELECT src FROM seen)" +
         " UNION ALL SELECT $shot, updated FROM item WHERE deleted=0 AND (kind&15)=$IMAGE AND $shot NOT IN (SELECT src FROM seen) ORDER BY at DESC, src LIMIT 1", null).use { if (it.moveToFirst()) it.getString(0) else null }
 
-    fun read(src: String, lines: List<Line>) = writableDatabase.execSQL("INSERT OR REPLACE INTO seen VALUES(?,?,?)", arrayOf<Any>(src, lines.joinToString(" ") { it.text },
-        lines.joinToString("\n") { l -> "${l.at.left},${l.at.top},${l.at.right},${l.at.bottom}\t${l.text.replace('\n', ' ')}" }))
+    fun read(src: String, lines: List<Line>, made: Long = 0) = writableDatabase.execSQL("INSERT OR REPLACE INTO seen(src,text,spots,made) VALUES(?,?,?,?)", arrayOf<Any>(src, lines.joinToString(" ") { it.text }.lowercase(),
+        lines.joinToString("\n") { l -> (if (l.ink.isEmpty()) "${l.at.left},${l.at.top},${l.at.right},${l.at.bottom}" else "#" + l.ink.joinToString(",")) + "\t" + l.text.replace('\n', ' ') }, made))
 
-    /** Where [text] stands in a note: on a page or in an item, as fractions of its size. */
-    class Hit(val page: String?, val item: String?, val at: android.graphics.RectF)
+    /** Handwriting on one page, or on a note without pages. */
+    class Script(val src: String, val made: Long, val page: Page?, val items: List<Item>)
+
+    /** The page written on most recently whose handwriting has changed since it was read. */
+    fun unreadInk(): Script? {
+        val db = writableDatabase
+        val (note, page, made) = db.rawQuery("SELECT note, IFNULL(page,''), MAX(updated) AS m FROM item WHERE note IN (SELECT id FROM note WHERE deleted=0) GROUP BY note, page" +
+            " HAVING m > IFNULL((SELECT made FROM seen WHERE src='ink:'||item.note||':'||IFNULL(item.page,'')),0) ORDER BY m DESC LIMIT 1", null).use { if (it.moveToFirst()) Triple(it.getString(0), it.getString(1), it.getLong(2)) else return null }
+        val items = db.rawQuery("SELECT id,x,y,scale,z,kind,color,width,pts,page FROM item WHERE note=? AND IFNULL(page,'')=? AND deleted=0 AND (kind&15)<$TEXT ORDER BY z", arrayOf(note, page)).all { c ->
+            Item(c.getString(0), Big.parse(c.getString(1)), Big.parse(c.getString(2)), c.getDouble(3), c.getDouble(4), c.getInt(5), c.getInt(6), c.getFloat(7), unpack(c.getBlob(8)), c.getString(9)) }
+        val on = db.rawQuery("SELECT h FROM page WHERE id=? AND deleted=0", arrayOf(page)).use { if (it.moveToFirst()) Page(page, it.getDouble(0)) else null }
+        return Script("ink:$note:$page", made, on, if (page.isEmpty() || on != null) items.filter { !it.kind.high } else emptyList())
+    }
+
+    private fun inked(db: SQLiteDatabase, like: String) = db.rawQuery("SELECT src,text,spots FROM seen WHERE src LIKE ? AND text!=''", arrayOf(like)).all { Triple(it.getString(0), it.getString(1), it.getString(2)) }
+
+    /** Where something stands in a note: on a page or in an item, as fractions of its size, or a group of strokes. */
+    class Hit(val page: String?, val item: String?, val at: android.graphics.RectF, val ink: Set<String> = emptySet())
 
     fun hits(note: String, text: String, done: (List<Hit>) -> Unit) = ask({ db ->
-        val word = text.substringBefore(' ')
-        fun lines(spots: String): List<android.graphics.RectF> { val all = spots.split('\n').mapNotNull { l -> l.split('\t', limit = 2).takeIf { it.size == 2 } }
-            // A phrase that runs over two lines is found by its first word.
-            return all.filter { it[1].contains(text, true) }.ifEmpty { all.filter { it[1].contains(word, true) } }.map { l -> l[0].split(',').map { it.toFloat() }.let { android.graphics.RectF(it[0], it[1], it[2], it[3]) } } }
-        val out = ArrayList<Pair<Int, Hit>>()
-        db.rawQuery("SELECT page.id,ord,spots FROM page JOIN seen ON src=pdf||'#'||pdfpage WHERE note=? AND deleted=0 AND instr(lower(seen.text),lower(?))>0", arrayOf(note, text)).use { c -> while (c.moveToNext()) for (r in lines(c.getString(2))) out.add(c.getInt(1) to Hit(c.getString(0), null, r)) }
-        db.rawQuery("SELECT item.id,IFNULL((SELECT ord FROM page WHERE page.id=item.page),0),spots FROM item JOIN seen ON src=${shot.replace("text", "item.text")} WHERE note=? AND deleted=0 AND (kind&15)=$IMAGE AND instr(lower(seen.text),lower(?))>0", arrayOf(note, text)).use { c -> while (c.moveToNext()) for (r in lines(c.getString(2))) out.add(c.getInt(1) to Hit(null, c.getString(0), r)) }
-        db.rawQuery("SELECT id,IFNULL((SELECT ord FROM page WHERE page.id=item.page),0) FROM item WHERE note=? AND deleted=0 AND (kind&15)=$TEXT AND instr(lower(text),lower(?))>0", arrayOf(note, text)).use { c -> while (c.moveToNext()) out.add(c.getInt(1) to Hit(null, c.getString(0), android.graphics.RectF(0f, 0f, 1f, 1f))) }
+        val words = Words.of(text).ifEmpty { listOf(text.lowercase()) }; val out = ArrayList<Pair<Double, Hit>>()
+        fun spots(s: String, ord: Int, page: String?, item: String?) {
+            val all = s.split('\n').mapNotNull { l -> l.split('\t', limit = 2).takeIf { it.size == 2 } }
+            for (n in Words.lines(all.map { it[1] }, words)) { val at = all[n][0]
+                if (at.startsWith("#")) out.add(ord + n * 1e-6 to Hit(null, null, android.graphics.RectF(), at.drop(1).split(',').toSet()))
+                else at.split(',').map { it.toFloat() }.let { r -> out.add(ord + r[1].toDouble().coerceIn(0.0, .99) to Hit(page, item, android.graphics.RectF(r[0], r[1], r[2], r[3]))) } }
+        }
+        val has = words.joinToString(" AND ") { "instr(seen.text,?)>0" }; val args = arrayOf(note) + words
+        db.rawQuery("SELECT page.id,ord,spots FROM page JOIN seen ON src=pdf||'#'||pdfpage WHERE note=? AND deleted=0 AND $has", args).use { c -> while (c.moveToNext()) spots(c.getString(2), c.getInt(1), c.getString(0), null) }
+        val ord = "IFNULL((SELECT ord FROM page WHERE page.id=item.page),0)"
+        db.rawQuery("SELECT item.id,$ord,spots FROM item JOIN seen ON src=${shot.replace("text", "item.text")} WHERE note=? AND deleted=0 AND (kind&15)=$IMAGE AND $has", args).use { c -> while (c.moveToNext()) spots(c.getString(2), c.getInt(1), null, c.getString(0)) }
+        db.rawQuery("SELECT id,$ord FROM item WHERE note=? AND deleted=0 AND (kind&15)=$TEXT AND ${has.replace("seen.text", "lower(item.text)")}", args).use { c -> while (c.moveToNext()) out.add(c.getInt(1) + .5 to Hit(null, c.getString(0), android.graphics.RectF(0f, 0f, 1f, 1f))) }
+        val pages = db.rawQuery("SELECT id,ord FROM page WHERE note=? AND deleted=0", arrayOf(note)).all { it.getString(0) to it.getInt(1) }.toMap()
+        for ((src, all, where) in inked(db, "ink:$note:%")) if (Words.all(all, words)) { val page = src.substringAfterLast(':'); if (page.isEmpty()) spots(where, 0, null, null) else pages[page]?.let { spots(where, it, page, null) } }
         out.sortedBy { it.first }.map { it.second }
     }, done)
 
@@ -197,7 +228,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         val shots = db.rawQuery("SELECT DISTINCT text FROM item WHERE note=? AND (kind&15)=$IMAGE", arrayOf(id)).all { it.getString(0).substringBefore('|') }.toSet()
         for (t in listOf("item", "page")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
         db.execSQL("UPDATE note SET deleted=2, title='' WHERE id=?", arrayOf(id))
-        thumb(id).delete()
+        thumb(id).delete(); db.execSQL("DELETE FROM seen WHERE src LIKE ?", arrayOf("ink:$id:%"))
         for (f in shots) if (db.rawQuery("SELECT 1 FROM item WHERE (kind&15)=$IMAGE AND instr(text,?)>0 UNION SELECT 1 FROM note WHERE instr(cover,?)>0 LIMIT 1", arrayOf(f, f)).use { !it.moveToFirst() }) { Photos.file(f).delete(); db.execSQL("DELETE FROM seen WHERE src=?", arrayOf(f)) }
         for (f in pdfs) if (!Styles.own(f) && db.rawQuery("SELECT 1 FROM page WHERE pdf=? LIMIT 1", arrayOf(f)).use { !it.moveToFirst() }) { Pdfs.file(context, f).delete(); db.execSQL("DELETE FROM seen WHERE src LIKE ?||'#%'", arrayOf(f)) }
     }

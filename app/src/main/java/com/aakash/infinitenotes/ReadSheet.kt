@@ -52,7 +52,7 @@ class ReadSheet(private val act: Activity, private val host: FrameLayout, privat
 
     private fun act(n: String) {
         // Selected words go alone; otherwise everything.
-        val part = if (words.selectionEnd > words.selectionStart && words.selectionStart >= 0) words.text.substring(words.selectionStart, words.selectionEnd) else text.toString()
+        val part = if (words.selectionEnd > words.selectionStart && words.selectionStart >= 0) words.text.toString().substring(words.selectionStart, words.selectionEnd) else text.toString()
         when (n) {
             "Copy" -> { act.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Text", part)); panel.close() }
             "Share" -> act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, part), null))
@@ -71,7 +71,7 @@ class ReadSheet(private val act: Activity, private val host: FrameLayout, privat
                 // Without the server the tablet reads what it can by itself.
                 if (pics.isEmpty()) emptyList() else if (here) Reader.here(pics) else try { Reader.read(act.applicationContext, pics) } catch (e: Trouble) { trouble = e.message; here = true; Reader.here(pics) }
             } catch (e: Exception) { android.util.Log.e("AI", "reading", e); trouble = "This couldn't be read"; here = false; break }
-            act.runOnUiThread { for (t in got) if (t.isNotBlank()) { if (text.isNotEmpty()) text.append("\n\n"); text.append(t) }; words.text = text }
+            act.runOnUiThread { for (t in got) if (t.isNotBlank()) { if (text.isNotEmpty()) text.append("\n\n"); text.append(t) }; words.text = Maths.rich(text.toString(), words.textSize, Ui.TEXT, (words.width.takeIf { it > 0 } ?: px(480)).toFloat()) }
         }
         act.runOnUiThread {
             if (!open) return@runOnUiThread
