@@ -68,11 +68,11 @@ class Solver(private val c: Context) {
         val a = Ai.talk(c, head(rows, p != null) + "\n" + MARKS + FORMULAS, listOfNotNull(p), hard = hard, brisk = hard, tool = true, care = true); val out = ArrayList<Mark>(); val rest = ArrayList<String>()
         for (l in a.text.lines()) { val m = Regex("""^\W*L(\d+)\s*[:|]?\s*(ok|wrong|after)\b\s*\|?\s*(.*)$""", RegexOption.IGNORE_CASE).find(l.trim()); if (m == null) { rest.add(l); continue }; val n = m.groupValues[1].toInt() - 1; if (n !in rows.indices) continue
             val f = m.groupValues[3].split(" | "); out.add(Mark(n, when (m.groupValues[2].lowercase()) { "ok" -> Mark.FINE; "wrong" -> Mark.WRONG; else -> Mark.AFTER }, Maths.tidy(f[0].trim()), f.getOrElse(1) { "" }.trim().removePrefix("\\(").removeSuffix("\\)").trim())) }
-        return out to Reply(tidy(rest.joinToString("\n")), a.text, a.model)
+        return out.filter { !rows[it.line].words || it.state == Mark.WRONG } to Reply(tidy(rest.joinToString("\n")), a.text, a.model)
     }
 
     /** "Answer: x^2" keeps its word in front. */
-    private fun bare(t: String): String { val k = Regex("""^[A-Z][a-z]+: """).find(t)?.value ?: ""; return k + Tex.mark(t.removePrefix(k)) }
+    private fun bare(t: String): String { val k = Regex("""^[A-Z][a-z]+: """).find(t)?.value ?: ""; val x = t.removePrefix(k).trim(); return k + if (k.isNotEmpty() && Tex.bare(x)) "\\(${x.trimEnd('.')}\\)" else Tex.mark(x) }
     private fun tidy(t: String) = Lesson.loose(Maths.tidy(t)).map { x -> if (x.kind == Lesson.Kind.MATHS) Lesson.Line(0, x.kind, x.text.removePrefix("\\[").removeSuffix("\\]").removePrefix("\\(").removeSuffix("\\)").trim()) else Lesson.Line(0, x.kind, bare(x.text.replace("\\[", "\\(").replace("\\]", "\\)"))) }.filter { it.kind != Lesson.Kind.GRAPH && it.kind != Lesson.Kind.FLOW }
 
     companion object {

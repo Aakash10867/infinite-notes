@@ -142,7 +142,7 @@ class MathsPanel(private val act: MainActivity, private val host: FrameLayout, p
     private fun go(j: Solver.Job, x: String, strong: Boolean = false, note: String = "") {
         val now = rows.toList(); val title = if (j == Solver.Job.SUBJECT) "Solve for" else j.label
         // A plain sum needs no professor; the few answers a day of the strongest models are for the rest.
-        val easy = j == Solver.Job.EXPLAIN || j == Solver.Job.HINT || j in setOf(Solver.Job.SOLVE, Solver.Job.SIMPLIFY, Solver.Job.SUBJECT) && now.size <= 2 && now.none { it.words } && now.sumOf { Tex.pieces(it.text).size } < 26
+        val easy = j == Solver.Job.EXPLAIN || j == Solver.Job.HINT || j in setOf(Solver.Job.SOLVE, Solver.Job.SIMPLIFY, Solver.Job.SUBJECT) && now.size <= 3 && now.count { !it.words } <= 2 && now.none { it.words && it.text.length > 30 } && now.sumOf { Tex.pieces(it.text).size } < 26
         val before = if (note.isEmpty()) past.toList() else past + ("Is that right?" to "A program tested it and says no: $note")
         work(title, { go(j, x, strong, note) }, { solver.work(j, now, shot, strong || !easy, before, x, deep = strong) }) { box, r -> past.add((if (x.isEmpty()) title else "$title $x") to r.raw); show(box, title, r)
             if (j != Solver.Job.HINT && j != Solver.Job.EXPLAIN) prove(box, now, r, j, x, strong || !easy, note.isNotEmpty()) else if (j == Solver.Job.HINT) box.addView(link("Next hint") { v -> v.visibility = View.GONE; go(Solver.Job.HINT, "") })

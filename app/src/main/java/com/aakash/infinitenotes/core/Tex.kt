@@ -141,6 +141,8 @@ object Tex {
         return out.toList() }
 
     private val STRONG = Regex("""[\\^_]|[A-Za-z0-9)]=[A-Za-z0-9(\\-]"""); private val WEAK = Regex("""^[-+*/=<>(]*([A-Za-z]|\d+(\.\d+)?|[A-Za-z]\(?[A-Za-z0-9]\)?|d[a-z])?[-+*/=<>)]*[,.;:]?$""")
+    /** Nothing but a formula, without any words. */
+    fun bare(t: String) = t.length in 1..80 && "\\(" !in t && t.split(' ').all { it.isEmpty() || STRONG.containsMatchIn(it) || WEAK.matches(it) } && t.any { it.isDigit() || it in "=+-*/^\\" }
     /** Marks formulas that stand bare in a sentence, so that they are drawn as formulas. */
     fun mark(t: String): String {
         if ("\\(" in t || "\\[" in t || !STRONG.containsMatchIn(t)) return t
