@@ -7,6 +7,7 @@ import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import com.aakash.infinitenotes.core.Ladder
+import com.aakash.infinitenotes.core.Talk
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -17,7 +18,7 @@ import java.security.MessageDigest
 
 /** The services behind the app's own server. Their keys are kept there, never on the tablet. */
 enum class Service(val label: String, val job: String, val path: String) {
-    GEMINI("Gemini", "Reads, writes and thinks", "gemini"), ASSEMBLY("AssemblyAI", "Lectures with speakers", "assembly"), GROQ("Groq", "Backup for speech", "groq")
+    GEMINI("Gemini", "Reads, writes and thinks", "gemini"), ASSEMBLY("AssemblyAI", "Backup for recordings", "assembly"), GROQ("Groq", "In reserve", "groq")
 }
 
 /** Something the person should be told, in words they can act on. */
@@ -99,6 +100,51 @@ object Ai {
             if (turn == 0 && all.isNotEmpty()) Thread.sleep(21_000)
         }
         throw Trouble(if (offline) "Gemini isn't answering. Try again in a moment" else "Gemini's free models are busy or used up. Try again later")
+    }
+
+    // ---- hearing
+
+    /** What is said in [sound], a part of a recording between two moments, and by which voice. */
+    fun hear(c: Context, sound: ByteArray, from: Long, to: Long): List<Talk.Say<String>> {
+        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("inlineData", JSONObject().put("mimeType", "audio/aac").put("data", Base64.encodeToString(sound, Base64.NO_WRAP)))))))
+            .put("generationConfig", JSONObject().put("audioTranscriptionConfig", JSONObject().put("diarization", true).put("wordTimestamp", true))).toString().toByteArray()
+        var best: List<Talk.Say<String>>? = null; var offline = false
+        fun reach(l: List<Talk.Say<String>>?) = l?.maxOfOrNull { it.end } ?: from
+        for (m in listOf("gemini-transcribe-1", "gemini-3.5-transcribe")) {
+            if (!room(c, m)) continue
+            val began = System.currentTimeMillis(); count(c, m)
+            try {
+                val h = open(c, "gemini/models/$m:generateContent", 145_000); h.requestMethod = "POST"; h.doOutput = true; h.setRequestProperty("Content-Type", "application/json"); h.setFixedLengthStreamingMode(body.size); h.outputStream.use { it.write(body) }
+                val t = h.text(); val code = h.responseCode; refused(h); Log.i("AI", "$m $code ${System.currentTimeMillis() - began} ms, ${(to - from) / 1000} s of sound")
+                if (code != 200) { rest(c, m, Ladder.rest(code, t)); continue }
+                val got = heard(t, from); if (best == null || reach(got) > reach(best)) best = got
+                // Now and then a model quietly returns only a part. Then the next one is asked too.
+                if (reach(got) - from > (to - from) * .6) return got
+            } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("Waiting for internet") } catch (e: IOException) { Log.i("AI", "$m ${e.javaClass.simpleName}"); offline = true; rest(c, m, 20) }
+        }
+        // Silence is an answer as well.
+        if (best != null) return best
+        return try { assembly(c, sound, from) } catch (e: Trouble) { throw e } catch (e: IOException) { throw Trouble(if (offline) "Waiting for internet" else "The speech services are busy. Trying again soon") }
+    }
+
+    private fun heard(t: String, from: Long): List<Talk.Say<String>> {
+        val p = JSONObject(t).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: return emptyList()
+        fun ms(s: String) = ((s.removeSuffix("s").toDoubleOrNull() ?: 0.0) * 1000).toLong() + from
+        return (0 until p.length()).mapNotNull { n -> val a = p.getJSONObject(n).optJSONObject("audioTranscription") ?: return@mapNotNull null; val w = a.optJSONArray("words") ?: return@mapNotNull null
+            val l = (0 until w.length()).map { w.getJSONObject(it) }.map { Talk.Word(it.optString("word"), ms(it.optString("startOffset")), ms(it.optString("endOffset"))) }.filter { it.text.isNotBlank() }
+            if (l.isEmpty()) null else Talk.Say(a.optString("speakerLabel", "one"), l) }
+    }
+
+    private fun assembly(c: Context, sound: ByteArray, from: Long): List<Talk.Say<String>> {
+        fun ask(path: String, body: ByteArray?, type: String): JSONObject { val h = open(c, "assembly/$path", 145_000); if (body != null) { h.requestMethod = "POST"; h.doOutput = true; h.setRequestProperty("Content-Type", type); h.setFixedLengthStreamingMode(body.size); h.outputStream.use { it.write(body) } }
+            val t = h.text(); refused(h); if (h.responseCode != 200) { Log.i("AI", "assembly $path ${h.responseCode}"); throw IOException("assembly ${h.responseCode}") }; return JSONObject(t) }
+        val url = ask("upload", sound, "application/octet-stream").getString("upload_url")
+        val id = ask("transcript", JSONObject().put("audio_url", url).put("speech_models", JSONArray().put("assemblyai-stt-3-7")).put("language_detection", true).put("speaker_labels", true).put("disfluencies", false).toString().toByteArray(), "application/json").getString("id")
+        for (n in 0 until 150) { Thread.sleep(3000); val j = ask("transcript/$id", null, "")
+            when (j.optString("status")) { "completed" -> { Log.i("AI", "assembly done"); val u = j.optJSONArray("utterances") ?: return emptyList()
+                return (0 until u.length()).map { u.getJSONObject(it) }.mapNotNull { x -> val w = x.optJSONArray("words") ?: return@mapNotNull null; val l = (0 until w.length()).map { w.getJSONObject(it) }.map { Talk.Word(it.optString("text"), it.optLong("start") + from, it.optLong("end") + from) }; if (l.isEmpty()) null else Talk.Say(x.optString("speaker"), l) } }
+                "error" -> { Log.i("AI", "assembly: ${j.optString("error").take(120)}"); return emptyList() } } }
+        throw IOException("too slow")
     }
 
     /** The words of the answer, without the model's own thinking. */

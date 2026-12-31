@@ -46,6 +46,7 @@ class Item(
     val pts: Points,
     val page: String? = null,    // on a paged note, positions count from this page's corner
     val text: String? = null,
+    val born: Long = 0,          // when it was written, by the clock; stays the same however it is changed later
 ) {
     val typed get() = kind.tip == TEXT
     val pictured get() = kind.tip == IMAGE
@@ -60,7 +61,7 @@ class Item(
     /** The same thing with some of it changed, as a new item: nothing on a page is ever edited in place. */
     fun with(x: Big = this.x, y: Big = this.y, scale: Double = this.scale, z: Double = this.z, kind: Int = this.kind, color: Int = this.color,
              width: Float = this.width, pts: Points = this.pts, page: String? = this.page, text: String? = this.text) =
-        Item(java.util.UUID.randomUUID().toString(), x, y, scale, z, kind, color, width, pts, page, text)
+        Item(java.util.UUID.randomUUID().toString(), x, y, scale, z, kind, color, width, pts, page, text, born)
 
     // Position relative to the scene's current reference point; see Scene.
     @JvmField var rx = 0.0

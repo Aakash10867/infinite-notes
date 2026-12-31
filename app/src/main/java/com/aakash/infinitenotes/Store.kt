@@ -40,7 +40,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
  * Saves each change the moment it happens, off the main thread and in order.
  * Nothing is really removed, only marked as deleted: undo stays cheap and sync can pass deletions on.
  */
-class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 9) {
+class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 10) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     init { Photos.app = context }
@@ -52,7 +52,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY, note TEXT, x TEXT, y TEXT, scale REAL, z REAL," +
             " kind INTEGER, color INTEGER, width REAL, pts BLOB, deleted INTEGER, updated INTEGER)")
         db.execSQL("CREATE INDEX item_note ON item(note, deleted, z)")
-        onUpgrade(db, 1, 9)
+        onUpgrade(db, 1, 10)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -84,6 +84,11 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         if (old < 8) db.execSQL("CREATE TABLE seen(src TEXT PRIMARY KEY, text TEXT, spots TEXT)")
         // Handwriting is read too, again whenever its page changed: [made] is the newest change that has been read.
         if (old < 9) { db.execSQL("ALTER TABLE seen ADD COLUMN made INTEGER NOT NULL DEFAULT 0"); db.execSQL("UPDATE seen SET text=lower(text)"); db.execSQL("CREATE INDEX item_fresh ON item(note, page, updated)") }
+        if (old < 10) {
+            db.execSQL("ALTER TABLE item ADD COLUMN born INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("CREATE TABLE sound(id TEXT PRIMARY KEY, note TEXT, title TEXT, began INTEGER, length INTEGER, parts TEXT, live INTEGER, names TEXT, said INTEGER, deleted INTEGER, updated INTEGER)")
+            db.execSQL("CREATE TABLE speech(sound TEXT, at INTEGER, till INTEGER, says TEXT, PRIMARY KEY(sound, at))")
+        }
     }
 
     private fun <T> ask(work: (SQLiteDatabase) -> T, done: (T) -> Unit) = io.execute { val r = work(writableDatabase); main.post { done(r) } }
@@ -111,7 +116,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             is Where.Search -> {
                 val words = Words.of(where.text).ifEmpty { listOf(where.text.lowercase()) }
                 fun all(column: String) = words.joinToString(" AND ", "(", ")") { "instr($column,?)>0" }
-                val ink = if (where.text.isBlank()) emptyList() else inked(db, "ink:%").filter { Words.all(it.second, words) }.map { it.first.split(':')[1] }.distinct().take(400)
+                val ink = if (where.text.isBlank()) emptyList() else (inked(db, "ink:%") + inked(db, "say:%")).filter { Words.all(it.second, words) }.map { it.first.split(':')[1] }.distinct().take(400)
                 args = Array(words.size * 4) { words[it % words.size] } + ink
                 "deleted=0 AND (${all("lower(title)")} OR id IN (SELECT note FROM item WHERE deleted=0 AND (kind&15)=$TEXT AND ${all("lower(text)")})" +
                     " OR id IN (SELECT note FROM page WHERE deleted=0 AND pdf IS NOT NULL AND pdf||'#'||pdfpage IN (SELECT src FROM seen WHERE ${all("text")}))" +
@@ -153,7 +158,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     private fun inked(db: SQLiteDatabase, like: String) = db.rawQuery("SELECT src,text,spots FROM seen WHERE src LIKE ? AND text!=''", arrayOf(like)).all { Triple(it.getString(0), it.getString(1), it.getString(2)) }
 
     /** Where something stands in a note: on a page or in an item, as fractions of its size, or a group of strokes. */
-    class Hit(val page: String?, val item: String?, val at: android.graphics.RectF, val ink: Set<String> = emptySet(), val words: List<String> = emptyList())
+    class Hit(val page: String?, val item: String?, val at: android.graphics.RectF, val ink: Set<String> = emptySet(), val sound: String? = null, val words: List<String> = emptyList())
 
     fun hits(note: String, text: String, done: (List<Hit>) -> Unit) = ask({ db ->
         val words = Words.of(text).ifEmpty { listOf(text.lowercase()) }; val out = ArrayList<Pair<Double, Hit>>()
@@ -170,8 +175,29 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.rawQuery("SELECT id,$ord FROM item WHERE note=? AND deleted=0 AND (kind&15)=$TEXT AND ${has.replace("seen.text", "lower(item.text)")}", args).use { c -> while (c.moveToNext()) out.add(c.getInt(1) + .5 to Hit(null, c.getString(0), android.graphics.RectF(0f, 0f, 1f, 1f), words = listOf(text.trim()) + words.sortedByDescending { it.length })) }
         val pages = db.rawQuery("SELECT id,ord FROM page WHERE note=? AND deleted=0", arrayOf(note)).all { it.getString(0) to it.getInt(1) }.toMap()
         for ((src, all, where) in inked(db, "ink:$note:%")) if (Words.all(all, words)) { val page = src.substringAfterLast(':'); if (page.isEmpty()) spots(where, 0, null, null) else pages[page]?.let { spots(where, it, page, null) } }
+        // What was said comes after what is written.
+        for ((src, all, where) in inked(db, "say:$note:%")) if (Words.all(all, words)) { val l = where.split('\n').mapNotNull { x -> x.split('\t', limit = 2).takeIf { it.size == 2 } }
+            for (n in Words.lines(l.map { it[1] }, words)) { val t = l[n][0].substringBefore(',').toFloat(); out.add(1e9 + t to Hit(null, null, android.graphics.RectF(t, 0f, 0f, 0f), sound = src.substringAfterLast(':'))) } }
         out.sortedBy { it.first }.map { it.second }
     }, done)
+
+    // ---------------------------------------------------------------- recordings
+
+    private val soundSql = "SELECT id,note,title,began,length,parts,live,names,said FROM sound WHERE deleted=0"
+    private fun sound(c: Cursor) = Sound(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), Sound.unpack(c.getString(5)), c.getInt(6) == 1, c.getString(7), c.getInt(8) == 1)
+    fun addSound(s: Sound) = run("INSERT INTO sound VALUES(?,?,?,?,?,?,?,?,0,0,?)", s.id, s.note, s.title, s.began, s.length, Sound.pack(s.parts), if (s.live) 1 else 0, s.names, System.currentTimeMillis())
+    fun keepSound(id: String, length: Long, parts: List<Pair<Long, Long>>, live: Boolean) = run("UPDATE sound SET length=?, parts=?, live=?, updated=? WHERE id=?", length, Sound.pack(parts), if (live) 1 else 0, System.currentTimeMillis(), id)
+    fun nameSound(id: String, title: String) = run("UPDATE sound SET title=? WHERE id=?", title, id)
+    fun nameVoices(id: String, names: String) = run("UPDATE sound SET names=? WHERE id=?", names, id)
+    fun dropSound(id: String, gone: Boolean) = run("UPDATE sound SET deleted=? WHERE id=?", if (gone) 1 else 0, id)
+    fun sounds(note: String, done: (List<Sound>) -> Unit) = ask({ db -> db.rawQuery("$soundSql AND note=? ORDER BY began", arrayOf(note)).all(::sound) }, done)
+    fun speech(id: String, done: (List<Talk.Piece>) -> Unit) = ask({ pieces(id) }, done)
+    // These run on the thread that asks.
+    fun liveSounds() = writableDatabase.rawQuery("$soundSql AND live=1", null).all(::sound)
+    fun unsaid() = writableDatabase.rawQuery("$soundSql AND said=0 AND note IN (SELECT id FROM note WHERE deleted=0) ORDER BY live DESC, began DESC", null).all(::sound)
+    fun pieces(id: String): List<Talk.Piece> = writableDatabase.rawQuery("SELECT at,till,says FROM speech WHERE sound=? ORDER BY at", arrayOf(id)).all { Talk.Piece(it.getLong(0), it.getLong(1), Talk.unpack(it.getString(2))) }
+    fun addPiece(id: String, p: Talk.Piece) = writableDatabase.execSQL("INSERT OR REPLACE INTO speech VALUES(?,?,?,?)", arrayOf<Any>(id, p.from, p.to, Talk.pack(p.says)))
+    fun said(id: String) = writableDatabase.execSQL("UPDATE sound SET said=1 WHERE id=? AND live=0", arrayOf(id))
 
     fun counts(done: (Counts) -> Unit) = ask({ db ->
         fun n(w: String) = db.rawQuery("SELECT COUNT(*) FROM note WHERE $w", null).use { it.moveToFirst(); it.getInt(0) }
@@ -228,7 +254,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         val shots = db.rawQuery("SELECT DISTINCT text FROM item WHERE note=? AND (kind&15)=$IMAGE", arrayOf(id)).all { it.getString(0).substringBefore('|') }.toSet()
         for (t in listOf("item", "page")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
         db.execSQL("UPDATE note SET deleted=2, title='' WHERE id=?", arrayOf(id))
-        thumb(id).delete(); db.execSQL("DELETE FROM seen WHERE src LIKE ?", arrayOf("ink:$id:%"))
+        thumb(id).delete(); db.execSQL("DELETE FROM seen WHERE src LIKE ?", arrayOf("ink:$id:%")); db.execSQL("DELETE FROM seen WHERE src LIKE ?", arrayOf("say:$id:%"))
+        for (s in db.rawQuery("SELECT id FROM sound WHERE note=?", arrayOf(id)).all { it.getString(0) }) { Sound.file(context, s).delete(); db.execSQL("DELETE FROM speech WHERE sound=?", arrayOf(s)); db.execSQL("DELETE FROM sound WHERE id=?", arrayOf(s)) }
         for (f in shots) if (db.rawQuery("SELECT 1 FROM item WHERE (kind&15)=$IMAGE AND instr(text,?)>0 UNION SELECT 1 FROM note WHERE instr(cover,?)>0 LIMIT 1", arrayOf(f, f)).use { !it.moveToFirst() }) { Photos.file(f).delete(); db.execSQL("DELETE FROM seen WHERE src=?", arrayOf(f)) }
         for (f in pdfs) if (!Styles.own(f) && db.rawQuery("SELECT 1 FROM page WHERE pdf=? LIMIT 1", arrayOf(f)).use { !it.moveToFirst() }) { Pdfs.file(context, f).delete(); db.execSQL("DELETE FROM seen WHERE src LIKE ?||'#%'", arrayOf(f)) }
     }
@@ -254,7 +281,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             for (i in added) db.insertWithOnConflict("item", null, ContentValues().apply {
                 put("id", i.id); put("note", note); put("x", i.x.toString()); put("y", i.y.toString())
                 put("scale", i.scale); put("z", i.z); put("kind", i.kind); put("color", i.color); put("page", i.page); put("text", i.text)
-                put("width", i.width); put("pts", pack(i.pts)); put("deleted", 0); put("updated", now)
+                put("width", i.width); put("pts", pack(i.pts)); put("deleted", 0); put("updated", now); put("born", i.born)
             }, SQLiteDatabase.CONFLICT_REPLACE)
             db.execSQL("UPDATE note SET updated=? WHERE id=?", arrayOf<Any>(now, note))
             db.setTransactionSuccessful()
@@ -291,12 +318,12 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             if (it.moveToFirst()) head(NoteHead(it.getInt(0), it.getInt(1), it.getInt(2),
                 if (it.isNull(3)) null else Camera(Big.parse(it.getString(3)), Big.parse(it.getString(4)), it.getDouble(5)), pages, it.getInt(6)))
         }
-        db.rawQuery("SELECT id,x,y,scale,z,kind,color,width,pts,page,text FROM item WHERE note=? AND deleted=0 ORDER BY z",
+        db.rawQuery("SELECT id,x,y,scale,z,kind,color,width,pts,page,text,born FROM item WHERE note=? AND deleted=0 ORDER BY z",
             arrayOf(note)).use { c ->
             var list = ArrayList<Item>()
             while (c.moveToNext()) {
                 list.add(Item(c.getString(0), Big.parse(c.getString(1)), Big.parse(c.getString(2)), c.getDouble(3),
-                    c.getDouble(4), c.getInt(5), c.getInt(6), c.getFloat(7), unpack(c.getBlob(8)), c.getString(9), c.getString(10)))
+                    c.getDouble(4), c.getInt(5), c.getInt(6), c.getFloat(7), unpack(c.getBlob(8)), c.getString(9), c.getString(10), c.getLong(11)))
                 if (list.size == 200) { batch(list); list = ArrayList() }
             }
             if (list.isNotEmpty()) batch(list)

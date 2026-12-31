@@ -32,6 +32,9 @@ jobs:
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      # Three minutes of a real class to try the transcript on: MIT OpenCourseWare 15.401, Andrew Lo, CC BY-NC-SA.
+      - run: (which ffmpeg >/dev/null || (sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null)) && ffmpeg -v error -y -ss 20 -t 185 -i https://archive.org/download/MIT15.401F08/MIT15_401F08_ses05_300k.mp4 -vn -ac 2 -ar 44100 -c:a aac -b:a 96k /tmp/lecture.m4a; ls -la /tmp/lecture.m4a
+        continue-on-error: true
       - run: gradle assembleDebug assembleDebugAndroidTest
       - uses: reactivecircus/android-emulator-runner@v2
         with:

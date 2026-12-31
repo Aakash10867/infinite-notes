@@ -109,7 +109,7 @@ class HomeActivity : Activity() {
         if (state == null) incoming(intent)
     }
 
-    override fun onResume() { super.onResume(); refresh(); Reader.news = { if (where is Where.Search && !selecting) refresh() }; Reader.catchUp(applicationContext) }
+    override fun onResume() { super.onResume(); refresh(); Reader.news = { if (where is Where.Search && !selecting) refresh() }; Reader.catchUp(applicationContext); Speech.catchUp(applicationContext) }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); incoming(i) }
 
     /** "Open with" or "Share to" from another app. */

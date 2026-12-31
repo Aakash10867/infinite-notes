@@ -1,0 +1,301 @@
+package com.aakash.infinitenotes
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.media.MediaPlayer
+import android.net.Uri
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.aakash.infinitenotes.core.Item
+import com.aakash.infinitenotes.core.Talk
+import org.json.JSONObject
+import java.io.File
+import kotlin.math.abs
+
+/** Who the voices of one recording are: names given by hand, and voices that turned out to be somebody else. */
+class Voices(text: String, private val teacher: String?) {
+    private val j = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+    fun who(n: Int): Int = j.optInt("m$n", n)
+    fun name(n: Int) = j.optString("n$n").ifEmpty { if (n == 0) teacher ?: "Professor" else "Student $n" }
+    fun call(n: Int, name: String) { j.put("n$n", name) }
+    /** Voice [n], as it is shown now, is really [to]. */
+    fun same(n: Int, to: Int, all: Collection<Int>) { for (k in all) if (who(k) == n) j.put("m$k", to) }
+    fun swap(a: Int, b: Int, all: Collection<Int>) { val was = all.associateWith { who(it) }; for ((k, w) in was) if (w == a) j.put("m$k", b) else if (w == b) j.put("m$k", a); val x = j.optString("n$a"); val y = j.optString("n$b"); j.put("n$a", y); j.put("n$b", x) }
+    fun text() = j.toString()
+    companion object { private val TONES = intArrayOf(0xFF6C9BFF.toInt(), 0xFFFFB454.toInt(), 0xFF5CC46B.toInt(), 0xFFE57FE0.toInt(), 0xFF35C9BD.toInt(), 0xFFFF7D73.toInt(), 0xFFD6C04A.toInt(), 0xFFA899FF.toInt())
+        fun tone(n: Int) = if (n == 0) TONES[0] else TONES[1 + (n - 1) % (TONES.size - 1)] }
+}
+
+/** Everything about a note's recordings: the bar under the toolbar, playing in step with the pen, and what was said. */
+class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, private val area: FrameLayout, private val page: PageView, private val store: Store) {
+    private val dp = act.resources.displayMetrics.density
+    private fun px(v: Number) = (v.toFloat() * dp).toInt()
+    private var note = ""
+    private var all: List<Sound> = emptyList()
+    private var now: Sound? = null
+    private var says: List<Talk.Say<Int>> = emptyList()
+    private var voices = Voices("", null)
+    private var player: MediaPlayer? = null
+    private var speed = 1f
+    private var shown = false
+    private var panel: SpeechPanel? = null
+    private var order: List<Pair<Long, Item>> = emptyList()
+    private val folder = act.getSharedPreferences("voices", Context.MODE_PRIVATE)
+
+    val bar = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Color.WHITE); setPadding(px(10), 0, px(8), 0); contentDescription = "Recording bar"; isClickable = true }
+    private val dot = View(act).apply { background = Ui.oval(0xFFE5342B.toInt()) }
+    private val play = act.iconButton(R.drawable.ic_play, "Play", INK, 42, 9) { if (Tape.id != null) Tape.pause(!Tape.paused) else playOrPause() }
+    private val time = act.label("0:00", 14.5f, INK, true).apply { contentDescription = "Recording time"; setPadding(px(6), 0, px(10), 0); fontFeatureSettings = "tnum" }
+    private val line = TimeLine(act) { t, done -> seek(t); if (done) lastDrag = 0 else lastDrag = System.currentTimeMillis() }
+    private var lastDrag = 0L
+    private val pace = act.label("1×", 14f, INK, true).apply { gravity = Gravity.CENTER; contentDescription = "Speed"; background = Ui.ripple(null, 18 * dp, false); setOnClickListener { v -> Panel.menu(frame, v, listOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).map { s -> Choice(name(s), checked = s == speed) { speed = s; pace(s) } }) } }
+    private val words = act.iconButton(R.drawable.ic_speech, "Transcript", INK, 42, 10) { if (panel == null) openPanel() else panel?.close() }
+    private val stop = act.iconButton(R.drawable.ic_stop, "Stop recording", 0xFFE5342B.toInt(), 42, 9) { Tape.stop() }
+    private val more = act.iconButton(R.drawable.ic_more, "Recording options", INK, 38, 9) { options(it) }
+    private val shut = act.iconButton(R.drawable.ic_close, "Close recording bar", INK, 38, 11) { show(false) }
+
+    init {
+        bar.addView(dot, LinearLayout.LayoutParams(px(10), px(10)).apply { marginStart = px(10); marginEnd = px(4) }); bar.addView(play); bar.addView(time); bar.addView(line, LinearLayout.LayoutParams(0, px(44), 1f))
+        bar.addView(pace, LinearLayout.LayoutParams(px(50), px(36))); bar.addView(stop); bar.addView(words); bar.addView(more); bar.addView(shut)
+        page.onInk = { i -> val s = now; val at = if (s == null || !shown || Tape.id != null) -1L else s.at(i.born); if (at >= 0) { seek((at - 1500).coerceAtLeast(0)); if (player?.isPlaying != true) playOrPause(); true } else false }
+    }
+    private fun name(s: Float) = (if (s % 1f == 0f) "${s.toInt()}" else "$s") + "×"
+    private fun pace(s: Float) { pace.text = name(s); player?.let { if (it.isPlaying) it.playbackParams = it.playbackParams.setSpeed(s) } }
+
+    private val taped: () -> Unit = { val wasMine = Tape.id == null; refresh(); if (Tape.id != null) show(true) else if (wasMine) load(pick = true) }
+    private val heard: () -> Unit = { loadSpeech() }
+
+    fun open(id: String) {
+        if (id != note) { halt(); note = id; now = null; says = emptyList(); all = emptyList(); panel?.close(now = true); show(Tape.id != null, quick = true) }
+        Tape.watch.add(taped); Speech.watch.add(heard); load()
+    }
+
+    private fun load(pick: Boolean = false, then: () -> Unit = {}) = store.sounds(note) { l ->
+        all = l; val done = l.filter { it.id != Tape.id }
+        now = (if (pick) done.lastOrNull() else null) ?: done.find { it.id == now?.id } ?: done.lastOrNull()
+        act.soundButton.visibility = if (l.isEmpty()) View.GONE else View.VISIBLE
+        if (l.isEmpty() && Tape.id == null) show(false)
+        refresh(); loadSpeech(); then()
+    }
+
+    private fun loadSpeech() { val s = now ?: run { panel?.fill(emptyList(), voices, null); return }
+        store.sounds(note) { l -> val f = l.find { it.id == s.id } ?: return@sounds; if (now?.id != f.id) return@sounds; now = f
+            store.speech(f.id) { p -> if (now?.id != f.id) return@speech
+                voices = Voices(f.names, folder.getString("in ${act.folderNow}", null)); says = Talk.join(p).map { Talk.Say(it.who, it.words) }
+                val far = p.maxOfOrNull { it.to } ?: 0L; line.show(f.length, says.map { Triple(it.at, it.end, voices.who(it.who)) })
+                panel?.fill(says, voices, if (f.said) null else if (Speech.trouble != null) Speech.trouble else if (f.length > 0) "${(far * 100 / f.length.coerceAtLeast(1)).coerceAtMost(99)}%" else "") } } }
+
+    fun toggle() = show(!shown)
+    private fun show(on: Boolean, quick: Boolean = false) {
+        if (!on && !quick && Tape.id != null) { act.say("Still recording"); return }
+        if (!on) { halt(); panel?.close(); page.later = null }
+        if (shown == on) return; shown = on
+        if (quick) { bar.layoutParams.height = if (on) px(52) else 0; bar.requestLayout(); bar.alpha = 1f; bar.translationY = 0f } else act.slide(bar, on, 52)
+        refresh()
+    }
+
+    private fun refresh() {
+        val taping = Tape.id != null
+        for (v in listOf(dot, stop)) v.visibility = if (taping) View.VISIBLE else View.GONE; for (v in listOf(pace, words, more, shut)) v.visibility = if (taping) View.GONE else View.VISIBLE
+        line.live = taping; bar.removeCallbacks(tick); if (shown) tick.run()
+        val on = if (taping) !Tape.paused else player?.isPlaying == true
+        play.setImageResource(if (on) R.drawable.ic_pause else if (taping) R.drawable.ic_mic else R.drawable.ic_play); play.contentDescription = if (on) "Pause" else if (taping) "Resume recording" else "Play"
+    }
+
+    private var beat = 0
+    private val tick = object : Runnable { override fun run() {
+        bar.removeCallbacks(this); if (!shown) return
+        if (Tape.id != null) { time.text = Talk.clock(Tape.ms); dot.alpha = if (Tape.paused) .35f else if (++beat / 8 % 2 == 0) 1f else .35f; line.invalidate(); bar.postDelayed(this, 70); return }
+        val p = player; val s = now; val at = position()
+        time.text = if (s == null) "0:00" else "${Talk.clock(at)} / ${Talk.clock(s.length)}"; line.at = at
+        if (p != null && p.isPlaying) { panel?.mark(at); replay(at); bar.postDelayed(this, 90) }
+    } }
+
+    // ---------------------------------------------------------------- playing
+
+    private var held = 0L
+    private fun position() = player?.let { runCatching { it.currentPosition.toLong() }.getOrNull() } ?: held
+
+    private fun playOrPause() {
+        val s = now ?: return; val p = player
+        if (p != null && p.isPlaying) { p.pause(); held = p.currentPosition.toLong(); refresh(); return }
+        val q = p ?: runCatching { MediaPlayer().apply { setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build()); setDataSource(Sound.file(act, s.id).path); prepare(); setOnCompletionListener { held = 0; it.seekTo(0); refresh(); line.at = 0; page.later = null } } }.getOrElse { act.say("This recording can't be played"); return }
+        player = q; if (held >= s.length - 300) held = 0; if (p == null && held > 0) q.seekTo(held, MediaPlayer.SEEK_CLOSEST)
+        // What was written during this recording, in the order it was written.
+        order = page.scene.items.mapNotNull { i -> s.at(i.born).takeIf { it >= 0 }?.let { it to i } }.sortedBy { it.first }
+        q.start(); q.playbackParams = q.playbackParams.setSpeed(speed); page.requestFocus(); refresh()
+    }
+    private fun seek(t: Long) { held = t.coerceIn(0, now?.length ?: 0); player?.seekTo(held, MediaPlayer.SEEK_CLOSEST); line.at = held; now?.let { time.text = "${Talk.clock(held)} / ${Talk.clock(it.length)}" }; panel?.mark(held, true); if (player != null) replay(held) }
+    private fun halt() { player?.let { held = 0; runCatching { it.stop() }; it.release() }; player = null; held = 0; page.later = null; line.at = 0; bar.removeCallbacks(tick) }
+
+    private var drawnTo = -1
+    /** Writing appears as it did in class; what came later is only faint. */
+    private fun replay(at: Long) {
+        val s = now ?: return; if (order.isEmpty()) return
+        val n = order.count { it.first <= at }; if (n == drawnTo && page.later != null) return
+        val fresh = n > drawnTo && drawnTo >= 0; drawnTo = n; page.later = { i -> i.born > 0 && s.at(i.born) > position() + 60 }
+        if (fresh && n > 0) page.follow(order[n - 1].second)
+    }
+
+    /** Shows the moment when something was said. */
+    fun reveal(sound: String, at: Long) { val s = all.find { it.id == sound } ?: return; if (now?.id != s.id) { halt(); now = s; loadSpeech() }; if (!shown) show(true); if (panel == null) openPanel(); bar.postDelayed({ seek(at) }, 350) }
+
+    fun back(): Boolean { val p = panel ?: return false; p.close(); return true }
+    fun leave() { player?.let { if (it.isPlaying) playOrPause() } }
+    fun close() { halt(); Tape.watch.remove(taped); Speech.watch.remove(heard) }
+
+    // ---------------------------------------------------------------- making
+
+    fun record() {
+        if (Tape.id != null) { show(true); return }
+        val need = listOfNotNull(Manifest.permission.RECORD_AUDIO, if (android.os.Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null).filter { act.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (Manifest.permission.RECORD_AUDIO in need) { act.requestPermissions(need.toTypedArray(), 16); return }
+        halt(); panel?.close(); Tape.start(act.applicationContext, note)
+    }
+    fun allowed() { if (act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) record() else act.say("Allow the microphone to record") }
+
+    /** A sound file from elsewhere becomes a recording of this note. */
+    fun take(from: Uri) {
+        val id = java.util.UUID.randomUUID().toString(); val mine = note; val app = act.applicationContext; show(true); act.say("Adding the audio…")
+        val title = runCatching { act.contentResolver.query(from, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull()?.substringBeforeLast('.') ?: from.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: ""
+        kotlin.concurrent.thread {
+            val to = Sound.file(app, id); val long = runCatching { Importer.take(app, from, to) { p -> act.runOnUiThread { if (note == mine && Tape.id == null) time.text = "${(p * 100).toInt()}%" } } }.onFailure { android.util.Log.e("AI", "import", it) }.getOrDefault(0L)
+            if (long < 500) { to.delete(); act.runOnUiThread { act.say("There is no sound in this file"); if (note == mine) load() } }
+            else { store.addSound(Sound(id, mine, title, System.currentTimeMillis(), long, emptyList(), false, "", false)); store.background { Speech.catchUp(app) }; act.runOnUiThread { if (note == mine) { halt(); load(pick = true) } } }
+        }
+    }
+
+    // ---------------------------------------------------------------- menus
+
+    private fun title(s: Sound) = s.title.ifEmpty { java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.getDefault()).format(java.util.Date(s.began)) }
+    private fun options(v: View) { val s = now ?: return
+        Panel.menu(frame, v, (if (all.size > 1) all.filter { it.id != Tape.id }.map { q -> Choice("${title(q)}  ${Talk.clock(q.length)}", checked = q.id == s.id) { if (q.id != s.id) { halt(); now = q; refresh(); loadSpeech() } } } else emptyList()) + listOf(
+            Choice("Record again", R.drawable.ic_mic) { record() },
+            Choice("Rename", R.drawable.ic_pen) { Panel.ask(frame, "Recording", title(s), null) { t, _ -> store.nameSound(s.id, t); load() } },
+            Choice("Share audio", R.drawable.ic_share) { val f = File(Export.folder(act), title(s).replace(Regex("[^\\p{L}\\p{N} ._-]"), " ").trim().ifEmpty { "Recording" } + ".aac"); Sound.file(act, s.id).copyTo(f, true)
+                act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("audio/aac").putExtra(Intent.EXTRA_STREAM, Export.uri(act, f)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)) },
+            Choice("Delete", R.drawable.ic_trash) { halt(); store.dropSound(s.id, true); now = null; load(); act.snack("Recording deleted", "Undo") { store.dropSound(s.id, false); load() } })) }
+
+    // ---------------------------------------------------------------- what was said
+
+    private fun openPanel() {
+        panel = SpeechPanel(act, frame, { t -> seek(t); if (player?.isPlaying != true) playOrPause() }, ::voiceMenu, { n ->
+            val t = says.joinToString("\n\n") { "${voices.name(voices.who(it.who))} (${Talk.clock(it.at)})\n${it.text}" }
+            if (n == "Copy") { act.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Transcript", t)); act.say("Copied") }
+            else act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null)) }) { panel = null; words.isSelected = false }
+        panel!!.open(area); loadSpeech(); panel!!.mark(position(), true)
+    }
+
+    private fun voiceMenu(v: View, n: Int) { val s = now ?: return; val every = says.map { it.who }.distinct(); val others = every.map { voices.who(it) }.distinct().filter { it != n }.sorted()
+        fun keep() { store.nameVoices(s.id, voices.text()); loadSpeech() }
+        Panel.menu(frame, v, listOfNotNull(
+            Choice("Rename", R.drawable.ic_pen) { Panel.ask(frame, "Name", voices.name(n), null) { t, _ -> voices.call(n, t); if (n == 0) folder.edit().putString("in ${act.folderNow}", t).apply(); keep() } },
+            if (n != 0) Choice("This is ${voices.name(0)}", R.drawable.ic_star) { voices.swap(n, 0, every + 0); keep() } else null,
+            if (others.isNotEmpty()) Choice("Same person as…", R.drawable.ic_restore) { Panel.menu(frame, v, others.map { o -> Choice(voices.name(o)) { voices.same(n, o, every); keep() } }) } else null)) }
+}
+
+/** The length of a recording with the students' questions marked on it; while recording, how loud it is. */
+@SuppressLint("ViewConstructor")
+class TimeLine(c: Context, private val moved: (Long, Boolean) -> Unit) : View(c) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+    private var long = 0L
+    private var marks: List<Triple<Long, Long, Int>> = emptyList()
+    var live = false; set(v) { field = v; invalidate() }
+    var at = 0L; set(v) { if (field != v && !dragging) { field = v; invalidate() } }
+    private var dragging = false
+    init { contentDescription = "Timeline" }
+    fun show(length: Long, m: List<Triple<Long, Long, Int>>) { long = length; marks = m.filter { it.third != 0 }; invalidate() }
+    private val l get() = 12 * dp
+    private val r get() = width - 12 * dp
+    override fun onDraw(c: Canvas) {
+        val y = height / 2f
+        if (live) { p.color = 0xFFE5342B.toInt(); p.strokeWidth = 2.4f * dp; val gap = 4.4f * dp; val n = ((r - l) / gap).toInt(); val s = synchronized(Tape.levels) { Tape.levels.toList() }.takeLast(n)
+            for ((k, v) in s.withIndex()) { val x = r - (s.size - 1 - k) * gap; val h = (1.2f + kotlin.math.sqrt(v) * 15) * dp; p.alpha = (60 + 195f * (x - l) / (r - l)).toInt().coerceIn(40, 255); c.drawLine(x, y - h, x, y + h, p) }; return }
+        p.alpha = 255; val h = 2.5f * dp; val part = if (long > 0) (at.toFloat() / long).coerceIn(0f, 1f) else 0f; val x = l + (r - l) * part
+        p.color = 0xFFDADBE0.toInt(); c.drawRoundRect(l, y - h, r, y + h, h, h, p); p.color = 0xFF3E7BFA.toInt(); c.drawRoundRect(l, y - h, x, y + h, h, h, p)
+        if (long > 0) for (m in marks) { p.color = Voices.tone(m.third); val a = l + (r - l) * m.first / long; c.drawRoundRect(a, y - 5.5f * dp, maxOf(a + 3 * dp, l + (r - l) * m.second / long), y + 5.5f * dp, 1.5f * dp, 1.5f * dp, p) }
+        p.color = 0xFF3E7BFA.toInt(); c.drawCircle(x, y, (if (dragging) 9 else 7) * dp, p)
+    }
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (live || long <= 0) return false
+        val t = (((e.x - l) / (r - l)).coerceIn(0f, 1f) * long).toLong()
+        when (e.actionMasked) { MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> { dragging = false; at = t; dragging = true; moved(t, false); invalidate() }; MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { dragging = false; moved(at, true); invalidate() } }
+        return true
+    }
+}
+
+/** What was said, by whom, down the right side. Tap words to hear them; tap a name to say who it is. */
+@SuppressLint("ViewConstructor")
+class SpeechPanel(c: Context, private val host: FrameLayout, private val hear: (Long) -> Unit, private val who: (View, Int) -> Unit, private val give: (String) -> Unit, private val closed: () -> Unit) : LinearLayout(c) {
+    private val list = RecyclerView(c); private val state = c.label("", 13.5f, Ui.SOFT); private val empty = c.label("", 15f, Ui.SOFT).apply { gravity = Gravity.CENTER; setPadding(px(30), px(50), px(30), 0) }
+    private var says: List<Talk.Say<Int>> = emptyList(); private var voices = Voices("", null)
+    private var turn = -1; private var word = -1; private var touched = 0L
+    private val wide get() = minOf(px(400), (host.width * .56f).toInt())
+
+    private inner class Row : LinearLayout(context) {
+        val face = context.label("", 13f, Color.WHITE, true).apply { gravity = Gravity.CENTER }; val name = context.label("", 14f, bold = true); val time = context.label("", 12.5f, Ui.SOFT); val text = context.label("", 15.5f).apply { setLineSpacing(0f, 1.22f) }
+        var starts = IntArray(0)
+        init { orientation = VERTICAL; setPadding(px(14), px(9), px(14), px(11)); layoutParams = RecyclerView.LayoutParams(-1, -2).apply { setMargins(px(8), px(3), px(8), px(3)) }
+            addView(LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL; addView(face, LinearLayout.LayoutParams(px(24), px(24)).apply { marginEnd = px(9) }); addView(name); addView(time, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(9) }) }); addView(text, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(5) }) }
+    }
+    private class Holder(v: View) : RecyclerView.ViewHolder(v)
+    private val rows = object : RecyclerView.Adapter<Holder>() {
+        override fun getItemCount() = says.size
+        override fun onCreateViewHolder(p: ViewGroup, t: Int) = Holder(Row())
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onBindViewHolder(h: Holder, n: Int) { val v = h.itemView as Row; val s = says[n]; val w = voices.who(s.who); val tone = Voices.tone(w); val called = voices.name(w)
+            v.background = if (w == 0) null else Ui.round(0xFF26262A.toInt(), 16 * dp); v.face.background = Ui.oval(tone); v.face.setTextColor(0xFF171717.toInt()); v.face.text = if (called.startsWith("Student ")) called.removePrefix("Student ") else called.take(1).uppercase(); v.name.text = called; v.name.setTextColor(tone); v.name.contentDescription = "Voice $called"; v.time.text = Talk.clock(s.at)
+            val b = StringBuilder(); v.starts = IntArray(s.words.size) { k -> if (k > 0) b.append(' '); b.length.also { _ -> b.append(s.words[k].text) } }
+            v.text.text = if (n == turn && word in s.words.indices) SpannableString(b).apply { setSpan(BackgroundColorSpan(0x803E7BFA.toInt()), v.starts[word], v.starts[word] + s.words[word].text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) } else b
+            v.name.setOnClickListener { who(v.name, w) }; v.face.setOnClickListener { who(v.name, w) }
+            v.text.setOnTouchListener { t, e -> if (e.actionMasked == MotionEvent.ACTION_UP && e.eventTime - e.downTime < 400) { val at = (t as TextView).getOffsetForPosition(e.x, e.y); val k = v.starts.indexOfLast { it <= at }.coerceAtLeast(0); touched = 0; hear(s.words[k].at) }; true } }
+    }
+
+    init {
+        orientation = VERTICAL; setBackgroundColor(0xFF171717.toInt()); isClickable = true; elevation = 10 * dp; contentDescription = "Transcript panel"
+        addView(LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(20), 0, px(8), 0); addView(c.label("Transcript", 17f, bold = true)); addView(state, LayoutParams(0, -2, 1f).apply { marginStart = px(10) })
+            addView(c.iconButton(R.drawable.ic_copy, "Copy transcript", Ui.TEXT, 40, 10) { give("Copy") }); addView(c.iconButton(R.drawable.ic_share, "Share transcript", Ui.TEXT, 40, 10) { give("Share") }); addView(c.iconButton(R.drawable.ic_close, "Close transcript", Ui.TEXT, 40, 11) { close() }) }, LayoutParams(-1, px(58)))
+        list.layoutManager = LinearLayoutManager(c); list.adapter = rows; list.itemAnimator = null; list.clipToPadding = false; list.setPadding(0, 0, 0, px(60)); addView(empty, LayoutParams(-1, -2)); addView(list, LayoutParams(-1, 0, 1f))
+        list.addOnScrollListener(object : RecyclerView.OnScrollListener() { override fun onScrollStateChanged(v: RecyclerView, s: Int) { if (s == RecyclerView.SCROLL_STATE_DRAGGING) touched = System.currentTimeMillis() } })
+    }
+
+    /** [busy] says how far it is, or what it waits for; null when everything is written down. */
+    @SuppressLint("NotifyDataSetChanged")
+    fun fill(l: List<Talk.Say<Int>>, v: Voices, busy: String?) { says = l; voices = v; turn = -1; word = -1; rows.notifyDataSetChanged(); state.text = busy ?: ""; empty.visibility = if (l.isEmpty()) VISIBLE else GONE; empty.text = if (busy == null) "Nothing was said" else if (busy.endsWith("%") || busy.isEmpty()) "Listening…" else busy }
+
+    /** Marks the word being heard and keeps it in view. */
+    fun mark(at: Long, jump: Boolean = false) {
+        if (says.isEmpty()) return
+        val t = says.indexOfLast { it.at <= at }.coerceAtLeast(0); val w = says[t].words.indexOfLast { it.at <= at }; if (t == turn && w == word) return
+        val old = turn; turn = t; word = w; if (old >= 0 && old != t) rows.notifyItemChanged(old); rows.notifyItemChanged(t)
+        if (jump) { touched = 0; (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(t, px(90)) } else if (old != t && System.currentTimeMillis() - touched > 4000) (list.layoutManager as LinearLayoutManager).startSmoothScroll(object : androidx.recyclerview.widget.LinearSmoothScroller(context) {
+            override fun getVerticalSnapPreference() = SNAP_TO_START
+            override fun calculateDtToFit(a: Int, b: Int, c: Int, d: Int, s: Int) = super.calculateDtToFit(a, b, c, d, s) + px(90)
+            override fun calculateSpeedPerPixel(m: android.util.DisplayMetrics) = 60f / m.densityDpi }.apply { targetPosition = t })
+    }
+
+    fun open(parent: FrameLayout) { parent.addView(this, FrameLayout.LayoutParams(wide, -1, Gravity.END)); translationX = wide.toFloat(); animate().translationX(0f).setDuration(320).setInterpolator(Ui.EASE).start() }
+    private var closing = false
+    fun close(now: Boolean = false) { if (closing) return; closing = true; closed(); if (now) { (parent as? ViewGroup)?.removeView(this); return }; animate().translationX(width.toFloat()).setDuration(240).setInterpolator(Ui.EASE).withEndAction { (parent as? ViewGroup)?.removeView(this) }.start() }
+}

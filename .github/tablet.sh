@@ -10,6 +10,7 @@ sleep 20
 $A logcat -c; $A logcat -G 16M
 $A install -r app/build/outputs/apk/debug/app-debug.apk
 $A install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+if [ -s /tmp/lecture.m4a ]; then $A push /tmp/lecture.m4a /data/local/tmp/lecture.m4a >/dev/null; $A shell chmod 644 /data/local/tmp/lecture.m4a; fi
 # The app itself is given the key, never the logs or the command line.
 if [ -n "$GEMINI" ]; then (umask 077; printf %s "$GEMINI" > /tmp/key); $A push /tmp/key /data/local/tmp/key >/dev/null; $A shell chmod 644 /data/local/tmp/key; fi
 (adb logcat > shots/log.txt 2>/dev/null &)
@@ -26,6 +27,6 @@ cp result.txt shots
 $A pull /sdcard/Android/media/$APP shots
 pkill -f "adb logcat"
 # These files become public: any that holds the key is thrown away.
-$A shell rm -f /data/local/tmp/key
+$A shell rm -f /data/local/tmp/key /data/local/tmp/lecture.m4a
 if [ -s /tmp/key ]; then for f in $(grep -rlaF -f /tmp/key shots app/build/reports result.txt 2>/dev/null); do echo "removed $f"; rm -f "$f"; done; rm -f /tmp/key; fi
 grep -q "^OK" result.txt

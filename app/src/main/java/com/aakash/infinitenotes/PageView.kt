@@ -550,7 +550,7 @@ class PageView(context: Context, private val store: Store) :
 
     private fun item(p: Pending, kind: Int, pts: Points, width: Float = p.width) =
         Item(UUID.randomUUID().toString(), if (p.page == null) p.camera.x else p.camera.x.plus(-p.left, p.camera.scale), if (p.page == null) p.camera.y else p.camera.y.plus(-p.top, p.camera.scale),
-            p.camera.scale, nextZ++, kind, p.color, width, pts, p.page?.id)
+            p.camera.scale, nextZ++, kind, p.color, width, pts, p.page?.id, null, System.currentTimeMillis() - (pts.t.lastOrNull() ?: 0).coerceIn(0, 60_000))
 
     /** Live ink is done: hand it to the page in the same frame, so nothing flickers. */
     override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
@@ -700,7 +700,7 @@ class PageView(context: Context, private val store: Store) :
             scene.remove(i)
             if (newIds.remove(i.id) == null) goneIds[i.id] = i
             pieces.forEachIndexed { n, p ->
-                val piece = Item(UUID.randomUUID().toString(), i.x, i.y, i.scale, i.z + n * 1e-6, i.kind, i.color, i.width, p, i.page)
+                val piece = Item(UUID.randomUUID().toString(), i.x, i.y, i.scale, i.z + n * 1e-6, i.kind, i.color, i.width, p, i.page, null, i.born)
                 Ink.shape(piece)
                 newIds[piece.id] = piece
                 scene.add(piece)
@@ -799,7 +799,7 @@ class PageView(context: Context, private val store: Store) :
         clipAt = System.currentTimeMillis(); clip = Clip(listOf(picture(pic, worldX(r.left), worldY(r.top), camera.scale, r.width(), r.height())), worldX(r.centerX()), worldY(r.centerY()), camera.scale, paged)
     }
 
-    private fun picture(p: Photos.Pic, x: Big, y: Big, scale: Double, w: Float, h: Float) = Item(UUID.randomUUID().toString(), x, y, scale, nextZ++, IMAGE, 0, 0f, Photos.corners(w, h), null, Photo(p.id).text())
+    private fun picture(p: Photos.Pic, x: Big, y: Big, scale: Double, w: Float, h: Float) = Item(UUID.randomUUID().toString(), x, y, scale, nextZ++, IMAGE, 0, 0f, Photos.corners(w, h), null, Photo(p.id).text(), System.currentTimeMillis())
 
     /** Puts pictures in the middle of what is on screen, selected; or one below the other. */
     fun addPictures(pics: List<Photos.Pic>, column: Boolean = false) {
@@ -1264,7 +1264,7 @@ class PageView(context: Context, private val store: Store) :
     }
 
     private fun typed(text: String, x: Big, y: Big, scale: Double, size: Float, w: Float, line: Float, page: String?, high: Float = line, z: Double = nextZ++) =
-        Item(UUID.randomUUID().toString(), x, y, scale, z, TEXT, textColor, size, Points(floatArrayOf(0f, w, 0f), floatArrayOf(0f, high, line), IntArray(3), FloatArray(3), FloatArray(3), FloatArray(3)), page, text)
+        Item(UUID.randomUUID().toString(), x, y, scale, z, TEXT, textColor, size, Points(floatArrayOf(0f, w, 0f), floatArrayOf(0f, high, line), IntArray(3), FloatArray(3), FloatArray(3), FloatArray(3)), page, text, System.currentTimeMillis())
 
     private fun begin(i: Item) {
         val b = TypeBox(context, i) { reveal() }
@@ -1338,7 +1338,7 @@ class PageView(context: Context, private val store: Store) :
             fingers = 0
             // A touch right after the pen lifts is the side of the hand.
             if (guide != null || lasing || styling || inkId != null || erasing || ev.eventTime - penUpAt < 200) return
-            level(); before = camera; moved = false; zoomed = false; startPage = current; way = 0
+            touchedAt = ev.eventTime; level(); before = camera; moved = false; zoomed = false; startPage = current; way = 0
             downX = ev.x; downY = ev.y
             speed?.recycle(); speed = VelocityTracker.obtain()
             measure(ev, -1)
@@ -1535,7 +1535,24 @@ class PageView(context: Context, private val store: Store) :
         span = 2 * s / n
     }
 
+    /** While a recording plays: whether something was written later than the moment being heard. It is shown faintly. */
+    var later: ((Item) -> Boolean)? = null
+        set(v) { field = v; dry.invalidate() }
+    /** Offered a tap on something written; true when it was used. */
+    var onInk: ((Item) -> Boolean)? = null
+    private var touchedAt = 0L
+    /** Keeps what was being written in view, unless the page was moved by hand just now. */
+    fun follow(i: Item) {
+        if (SystemClock.uptimeMillis() - touchedAt < 4000 || i !in scene.items) return
+        val k = scene.k(i); val y = scene.oy(i) + (i.top + i.bottom) / 2 * k; val x = scene.ox(i) + (i.left + i.right) / 2 * k
+        if (y > height * .08 && y < height * .9 && x > 0 && x < width) return
+        val st = stack; if (st != null && st.side) goTo(whereIs(st.pages.firstOrNull { it.id == i.page } ?: return))
+        else flyTo(camera.pan(if (st == null) width / 2.0 - x else 0.0, height * .4 - y).let { st?.bound(it, width.toDouble(), usable.toDouble()) ?: it }, keep = false)
+    }
+
     private fun tap(x: Float, y: Float) {
+        val ear = onInk; if (ear != null && tool != Tool.LASSO && tool != Tool.TEXT) scene.items.lastOrNull { i -> val k = scene.k(i); val lx = ((x - scene.ox(i)) / k).toFloat(); val ly = ((y - scene.oy(i)) / k).toFloat()
+            !i.pictured && k > .02 && if (i.typed) lx in i.left..i.right && ly in i.top..i.bottom else Eraser.hits(i.pts, lx, ly, lx, ly, (14 * dp / k).toFloat() + i.width / 2) }?.let { if (ear(it)) return }
         if (paged) { val n = if (reading) -1 else gapAt(x, y, 9 * dp); if (n >= 0) { insertPage(n + 1); return } }
         if (tool == Tool.TEXT) { write(x, y); return }
         if (tool == Tool.LASSO && !reading) { tapPick(x, y); return }
@@ -1720,12 +1737,18 @@ class PageView(context: Context, private val store: Store) :
         private fun seen(i: Item): Boolean { val k = scene.k(i); val x = scene.ox(i) + slipX; val y = scene.oy(i) + slipY; return x + i.right * k > 0 && x + i.left * k < width && y + i.bottom * k > 0 && y + i.top * k < height }
 
         private fun drawInk(canvas: Canvas, page: String?) {
-            for (i in scene.items) if (i.pictured && i.page == page && i !in picked && seen(i)) {
+            val late = later; if (late == null) { drawInk(canvas, page) { true }; return }
+            drawInk(canvas, page) { !late(it) }
+            canvas.saveLayerAlpha(null, 60); drawInk(canvas, page) { late(it) }; canvas.restore()
+        }
+
+        private fun drawInk(canvas: Canvas, page: String?, now: (Item) -> Boolean) {
+            for (i in scene.items) if (i.pictured && i.page == page && i !in picked && now(i) && seen(i)) {
                 val k = scene.k(i); if (max(i.right - i.left, i.bottom - i.top) * k >= .7) Photos.draw(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), k.toFloat())
             }
             // Highlighter goes under the pen, so writing stays dark.
             for (high in booleanArrayOf(true, false)) for (i in scene.items) {
-                if (i.pictured || i.kind.high != high || i.page != page || i === hidden || i in picked || !seen(i)) continue
+                if (i.pictured || i.kind.high != high || i.page != page || i === hidden || i in picked || !now(i) || !seen(i)) continue
                 val k = scene.k(i)
                 if (max(i.right - i.left, i.bottom - i.top) * k < 0.7) continue
                 // Diving into the line itself: fade it out, or the screen would just be ink.

@@ -11,6 +11,23 @@ class CoreTest {
         IntArray(xy.size / 2) { it * 5 }, FloatArray(xy.size / 2) { .5f }, FloatArray(xy.size / 2), FloatArray(xy.size / 2))
     private fun item(c: Camera, p: Points, z: Double = 0.0) = Item("$z", c.x, c.y, c.scale, z, PEN, 0, 4f, p)
 
+    @Test fun voicesAreMatchedAcrossParts() {
+        fun say(who: String, from: Long, n: Int) = Talk.Say(who, (0 until n).map { Talk.Word(if (it == n - 1) "end." else "w$it", from + it * 400, from + it * 400 + 300) })
+        // The professor is "a" in the first part and "x" in the second; a student speaks right across the seam.
+        val one = Talk.Piece(0, 120_000, listOf(say("a", 0, 150), say("b", 62_000, 10), say("a", 70_000, 75), say("c", 101_000, 47)))
+        val two = Talk.Piece(100_000, 220_000, listOf(say("y", 101_000, 60), say("x", 130_000, 150), say("z", 192_000, 8)))
+        val all = Talk.join(listOf(two, one)); assertEquals(listOf(0, 1, 0, 2, 0, 3), all.map { it.who }.fold(ArrayList<Int>()) { l, w -> if (l.lastOrNull() != w) l.add(w); l })
+        val w = all.flatMap { it.words }.map { it.at }; assertEquals(w.sorted(), w); assertEquals("nothing twice", w.size, w.distinct().size)
+        assertEquals(Talk.pack(one.says), Talk.pack(Talk.unpack(Talk.pack(one.says)))); assertEquals("1:02:09", Talk.clock(3729_000))
+        assertNull(Talk.next(0, 700_000, true)); assertEquals(0L to 720_000L, Talk.next(0, 730_000, true)); assertEquals(700_000L to 745_000L, Talk.next(720_000, 745_000, false)); assertEquals(0L to 745_000L, Talk.next(0, 745_000, false)); assertNull(Talk.next(745_000, 745_000, false))
+    }
+
+    @Test fun soundIsCutAtItsFrames() {
+        val o = java.io.ByteArrayOutputStream(); val sizes = listOf(100, 255, 8, 700, 2040); for (n in sizes) { o.write(Adts.header(n)); o.write(ByteArray(n)) }; val all = o.toByteArray()
+        val got = ArrayList<Int>(); Adts.scan(all.inputStream(), all.size.toLong()) { _, at, len -> got.add(len - 7); assertEquals(0xFF.toByte(), all[at.toInt()]) }; assertEquals(sizes, got)
+        got.clear(); Adts.scan(all.copyOf(all.size - 5).inputStream(), all.size - 5L) { _, _, len -> got.add(len - 7) }; assertEquals("a torn last frame", sizes.dropLast(1), got)
+    }
+
     @Test fun writingIsSortedIntoLines() {
         // "Hello!" underlined, then "My Name is" beside it with "Aakash!" just below, as on his page.
         val m = ArrayList<Rows.Mark>(); fun word(x: Float, y: Float, n: Int, h: Float = 30f) { for (k in 0 until n) m.add(Rows.Mark(x + k * 20, y + (k % 3) * 2, x + k * 20 + 16, y + h + if (k == 1) 12 else 0)) }

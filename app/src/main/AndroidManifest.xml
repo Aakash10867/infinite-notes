@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application android:label="Infinite Notes" android:icon="@mipmap/ic_launcher"
         android:theme="@style/App" android:enableOnBackInvokedCallback="true" android:allowBackup="true" android:hardwareAccelerated="true">
         <activity android:name=".HomeActivity" android:theme="@style/Library" android:windowSoftInputMode="adjustNothing" android:exported="true" android:launchMode="singleTop"
@@ -22,6 +28,7 @@
         </activity>
         <activity android:name=".MainActivity" android:windowSoftInputMode="adjustNothing" android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density" />
+        <service android:name=".RecordService" android:foregroundServiceType="microphone" android:exported="false" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="com.aakash.infinitenotes.files" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/files" />
         </provider>

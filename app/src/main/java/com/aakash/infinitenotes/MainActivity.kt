@@ -37,6 +37,7 @@ class MainActivity : Activity(), PenDesk {
     private lateinit var title: TextView
     private var sheet: TitleSheet? = null
     private var folder: String? = null
+    val folderNow get() = folder ?: ""
     private lateinit var strip: FrameLayout
     private lateinit var tray: LinearLayout
     private lateinit var area: FrameLayout
@@ -45,6 +46,8 @@ class MainActivity : Activity(), PenDesk {
     private lateinit var back: View
     private lateinit var fit: View
     private lateinit var pagesButton: View
+    lateinit var soundButton: View
+        private set
     private lateinit var readButton: ImageView
     private lateinit var exitFull: View
     private lateinit var tail: View
@@ -66,6 +69,8 @@ class MainActivity : Activity(), PenDesk {
     private var fav = false
     private var full = false
     private lateinit var kit: Tools
+    lateinit var sounds: SoundDesk
+        private set
 
     private val dp get() = resources.displayMetrics.density
     private fun px(v: Number) = (v.toFloat() * dp).toInt()
@@ -90,6 +95,7 @@ class MainActivity : Activity(), PenDesk {
         area.addView(padHead, FrameLayout.LayoutParams(-1, px(44)))
         area.addView(choices, FrameLayout.LayoutParams(-2, px(42)))
         area.addView(pill, FrameLayout.LayoutParams(px(95), px(44), Gravity.TOP or Gravity.END).apply { setMargins(0, px(10), px(12), 0) })
+        sounds = SoundDesk(this, frame, area, page, store).also { root.addView(it.bar, LinearLayout.LayoutParams(-1, 0)) }
         root.addView(area, LinearLayout.LayoutParams(-1, 0, 1f))
         frame.addView(root)
         setContentView(frame)
@@ -128,7 +134,7 @@ class MainActivity : Activity(), PenDesk {
         page.open(note); if (!find.isNullOrBlank()) store.hits(note, find) { if (page.note == note) page.show(it) };  lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
         sheet?.close()
         store.title(note) { t, f, d -> if (page.note == note) { named(t); fav = f; folder = d } }
-        read(false)
+        read(false); if (::sounds.isInitialized) sounds.open(note)
         refresh()
     }
 
@@ -251,11 +257,12 @@ class MainActivity : Activity(), PenDesk {
         val field = android.widget.EditText(this).apply { hint = "Search this note"; setHintTextColor(0xFF9A9AA0.toInt()); setTextColor(INK); textSize = 17f; background = null; isSingleLine = true; contentDescription = "Search this note"; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI }
         fun tell() { count.text = if (field.text.isBlank()) "" else if (found.isEmpty()) "0" else "${foundAt + 1} / ${found.size}" }
         fun hidden() = if (Build.VERSION.SDK_INT < 30) 0 else (frame.rootWindowInsets?.let { it.getInsets(WindowInsets.Type.ime()).bottom - it.getInsets(WindowInsets.Type.systemBars()).bottom } ?: 0).coerceAtLeast(0)
-        fun go(by: Int) { if (found.isEmpty()) return; keys.hideSoftInputFromWindow(field.windowToken, 0); foundAt = Math.floorMod(foundAt + by, found.size); page.show(found, foundAt); tell() }
+        fun aim() { val h = found.getOrNull(foundAt) ?: return; if (h.sound != null) { page.unmark(); sounds.reveal(h.sound, h.at.left.toLong()) } else page.show(found, foundAt) }
+        fun go(by: Int) { if (found.isEmpty()) return; keys.hideSoftInputFromWindow(field.windowToken, 0); foundAt = Math.floorMod(foundAt + by, found.size); aim(); tell() }
         fun look(fresh: Boolean) { val t = field.text.toString().trim(); val note = page.note
             if (t.isEmpty()) { found = emptyList(); page.unmark(); tell(); return }
             store.hits(note, t) { h -> if (finder == null || page.note != note || field.text.toString().trim() != t) return@hits
-                val had = found.isNotEmpty(); found = h; if (fresh || !had) foundAt = 0; foundAt = foundAt.coerceIn(0, maxOf(0, h.size - 1)); if (h.isEmpty()) page.unmark() else page.show(h, foundAt, go = fresh || !had, under = hidden()); tell() } }
+                val had = found.isNotEmpty(); found = h; if (fresh || !had) foundAt = 0; foundAt = foundAt.coerceIn(0, maxOf(0, h.size - 1)); if (h.isEmpty()) page.unmark() else if (h[foundAt].sound != null) { if (fresh || !had) aim() } else page.show(h, foundAt, go = fresh || !had, under = hidden()); tell() } }
         field.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
@@ -345,9 +352,10 @@ class MainActivity : Activity(), PenDesk {
         @Suppress("DEPRECATION") overridePendingTransition(R.anim.home_in, R.anim.note_out)
     }
 
-    override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.finishText(); page.save(); Reader.catchUp(applicationContext) } }
+    override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.finishText(); page.save(); Reader.catchUp(applicationContext); sounds.leave() } }
 
-    override fun onDestroy() { super.onDestroy(); if (::page.isInitialized) page.pdfs.close() }
+    override fun onDestroy() { super.onDestroy(); if (::page.isInitialized) { page.pdfs.close(); sounds.close() } }
+    override fun onRequestPermissionsResult(code: Int, what: Array<out String>, how: IntArray) { super.onRequestPermissionsResult(code, what, how); if (code == 16) sounds.allowed() }
 
     @Deprecated("Deprecated in Java")
     @Suppress("MissingSuperCall")
@@ -364,6 +372,7 @@ class MainActivity : Activity(), PenDesk {
             dropper != null -> dropper!!.cancel()
             sheet != null -> sheet!!.close()
             finder != null -> closeFinder()
+            sounds.back() -> Unit
             wheel != null -> { wheel!!.close(); wheel = null }
             cropper != null -> cropper!!.close(null)
             page.typing -> page.finishText()
@@ -389,6 +398,7 @@ class MainActivity : Activity(), PenDesk {
         head.addView(title, LinearLayout.LayoutParams(0, -1, 1f))
         readButton = iconButton(R.drawable.ic_read, "Reading mode", INK) { read(!page.reading) }.also { head.addView(it) }
         head.addView(iconButton(R.drawable.ic_plus, "Insert", INK) { insert(it) })
+        soundButton = iconButton(R.drawable.ic_mic, "Recordings", INK) { sounds.toggle() }.also { it.visibility = View.GONE; head.addView(it) }
         pagesButton = iconButton(R.drawable.ic_page_panel, "Pages", INK) { togglePages() }.also { head.addView(it) }
         head.addView(iconButton(R.drawable.ic_full, "Full screen", INK) { fullScreen(true) })
         head.addView(iconButton(R.drawable.ic_more, "More options", INK, 40) { more(it) })
@@ -402,7 +412,9 @@ class MainActivity : Activity(), PenDesk {
             val f = java.io.File(Export.folder(this), "camera.jpg").also { it.delete(); shot = it }; val to = Export.uri(this, f)
             ask(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, to)
                 .apply { clipData = android.content.ClipData.newRawUri("", to); addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION) }, 13) },
-        Choice("Document scan", R.drawable.ic_scan) { scan() }))
+        Choice("Document scan", R.drawable.ic_scan) { scan() },
+        Choice("Voice recording", R.drawable.ic_mic) { sounds.record() },
+        Choice("Audio file", R.drawable.ic_audio) { ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*", "application/ogg")).addCategory(Intent.CATEGORY_OPENABLE), 15) }))
 
     private fun photos(most: Int) = if (Build.VERSION.SDK_INT >= 33) Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*").apply { if (most > 1) putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, most) }
         else Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, most > 1)
@@ -427,6 +439,7 @@ class MainActivity : Activity(), PenDesk {
         if (result != RESULT_OK) return
         when (code) {
             11 -> data?.data?.let(::takePdf)
+            15 -> data?.data?.let(sounds::take)
             12 -> takePictures(data?.clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } } ?: listOfNotNull(data?.data))
             13 -> shot?.let { takePictures(listOf(android.net.Uri.fromFile(it))) }
             14 -> com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult.fromActivityResultIntent(data)?.let { r ->
@@ -500,7 +513,7 @@ class MainActivity : Activity(), PenDesk {
         bar?.visibility = if (on) View.GONE else View.VISIBLE
     }
 
-    private fun slide(v: View, on: Boolean, height: Int) {
+    fun slide(v: View, on: Boolean, height: Int) {
         val to = if (on) px(height) else 0
         if (v.layoutParams.height == to) return
         // The page itself changes size once, at the end or the start, so writing is never disturbed.
@@ -585,10 +598,10 @@ class MainActivity : Activity(), PenDesk {
     private lateinit var custom: View
     private fun applySettings() { page.hideStrip = set.hideStrip; page.hideBar = set.hideBar; arrange() }
     private fun settings(at: Int) { page.finishText(); page.unpick(); page.closePad(); SettingsSheet(this, frame, at) { applySettings() } }
-    override fun onResume() { super.onResume(); if (::custom.isInitialized) applySettings() }
+    override fun onResume() { super.onResume(); if (::custom.isInitialized) applySettings(); Speech.catchUp(applicationContext) }
 
     /** A short message with one thing to do about it. */
-    private fun snack(text: String, action: String, f: () -> Unit) {
+    fun snack(text: String, action: String, f: () -> Unit) {
         (area.findViewWithTag<View>("snack"))?.let { area.removeView(it) }
         val v = LinearLayout(this).apply { tag = "snack"; gravity = Gravity.CENTER_VERTICAL; background = Ui.round(0xF02F2F32.toInt(), 22 * dp); elevation = 8 * dp; setPadding(px(20), 0, px(8), 0) }
         fun gone() = v.animate().alpha(0f).translationY(20 * dp).setDuration(180).withEndAction { area.removeView(v) }.start()
@@ -642,7 +655,7 @@ class MainActivity : Activity(), PenDesk {
         }
     }
 
-    private fun say(text: String) = android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show()
+    fun say(text: String) = android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show()
 
     /** The pen that the colours and thicknesses on the strip belong to. */
     private val inHand get() = if (page.tool == Tool.HIGHLIGHTER) kit.high else kit.pen
