@@ -153,7 +153,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     private fun inked(db: SQLiteDatabase, like: String) = db.rawQuery("SELECT src,text,spots FROM seen WHERE src LIKE ? AND text!=''", arrayOf(like)).all { Triple(it.getString(0), it.getString(1), it.getString(2)) }
 
     /** Where something stands in a note: on a page or in an item, as fractions of its size, or a group of strokes. */
-    class Hit(val page: String?, val item: String?, val at: android.graphics.RectF, val ink: Set<String> = emptySet())
+    class Hit(val page: String?, val item: String?, val at: android.graphics.RectF, val ink: Set<String> = emptySet(), val words: List<String> = emptyList())
 
     fun hits(note: String, text: String, done: (List<Hit>) -> Unit) = ask({ db ->
         val words = Words.of(text).ifEmpty { listOf(text.lowercase()) }; val out = ArrayList<Pair<Double, Hit>>()
@@ -167,7 +167,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.rawQuery("SELECT page.id,ord,spots FROM page JOIN seen ON src=pdf||'#'||pdfpage WHERE note=? AND deleted=0 AND $has", args).use { c -> while (c.moveToNext()) spots(c.getString(2), c.getInt(1), c.getString(0), null) }
         val ord = "IFNULL((SELECT ord FROM page WHERE page.id=item.page),0)"
         db.rawQuery("SELECT item.id,$ord,spots FROM item JOIN seen ON src=${shot.replace("text", "item.text")} WHERE note=? AND deleted=0 AND (kind&15)=$IMAGE AND $has", args).use { c -> while (c.moveToNext()) spots(c.getString(2), c.getInt(1), null, c.getString(0)) }
-        db.rawQuery("SELECT id,$ord FROM item WHERE note=? AND deleted=0 AND (kind&15)=$TEXT AND ${has.replace("seen.text", "lower(item.text)")}", args).use { c -> while (c.moveToNext()) out.add(c.getInt(1) + .5 to Hit(null, c.getString(0), android.graphics.RectF(0f, 0f, 1f, 1f))) }
+        db.rawQuery("SELECT id,$ord FROM item WHERE note=? AND deleted=0 AND (kind&15)=$TEXT AND ${has.replace("seen.text", "lower(item.text)")}", args).use { c -> while (c.moveToNext()) out.add(c.getInt(1) + .5 to Hit(null, c.getString(0), android.graphics.RectF(0f, 0f, 1f, 1f), words = listOf(text.trim()) + words.sortedByDescending { it.length })) }
         val pages = db.rawQuery("SELECT id,ord FROM page WHERE note=? AND deleted=0", arrayOf(note)).all { it.getString(0) to it.getInt(1) }.toMap()
         for ((src, all, where) in inked(db, "ink:$note:%")) if (Words.all(all, words)) { val page = src.substringAfterLast(':'); if (page.isEmpty()) spots(where, 0, null, null) else pages[page]?.let { spots(where, it, page, null) } }
         out.sortedBy { it.first }.map { it.second }

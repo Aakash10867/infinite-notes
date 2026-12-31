@@ -868,12 +868,12 @@ class PageView(context: Context, private val store: Store) :
     fun unmark() { glows = emptyList(); glowOn = -1; dry.invalidate() }
 
     /** Goes to the first place where something was found and marks all of them for a while. */
-    fun show(hits: List<Store.Hit>, on: Int = -1, go: Boolean = true) {
+    fun show(hits: List<Store.Hit>, on: Int = -1, go: Boolean = true, under: Int = 0) {
         if (!loaded) { found = hits; return }
         glows = hits; glowOn = on; dry.invalidate(); val aim = hits.getOrNull(on) ?: hits.firstOrNull { glow(it) != null } ?: return; if (!go) return; val r = glow(aim) ?: return; glowAt = SystemClock.uptimeMillis(); val st = stack
-        val to = if (st == null) scene.items.filter { it.id == aim.item || it.id in aim.ink }.ifEmpty { return }.let { scene.fit(it, width.toDouble(), height.toDouble()).zoom(width / 2.0, height / 2.0, .45) }
+        val to = if (st == null) scene.items.filter { it.id == aim.item || it.id in aim.ink }.ifEmpty { return }.let { (height - under).toDouble().let { h -> scene.fit(it, width.toDouble(), h).zoom(width / 2.0, h / 2.0, .45) } }
             else if (st.side) Camera(Big.of(st.stop(st.at(wx + r.centerX() / camera.scale, wy + r.centerY() / camera.scale), width.toDouble(), camera.scale)), camera.y, camera.scale)
-            else camera.pan(0.0, (height * .38 - r.centerY()))
+            else camera.pan(0.0, ((height - under) * .38 - r.centerY()))
         flyTo(st?.bound(to, width.toDouble(), usable.toDouble()) ?: to, keep = st == null); dry.invalidate()
     }
 
@@ -887,6 +887,10 @@ class PageView(context: Context, private val store: Store) :
             for (i in scene.items) if (i.id in h.ink) { val k = scene.k(i); val x = scene.ox(i); val y = scene.oy(i); o.left = min(o.left, (x + i.left * k).toFloat()); o.top = min(o.top, (y + i.top * k).toFloat()); o.right = max(o.right, (x + i.right * k).toFloat()); o.bottom = max(o.bottom, (y + i.bottom * k).toFloat()) }
             return if (o.right < o.left) null else o }
         val i = scene.items.find { it.id == h.item } ?: return null; val k = scene.k(i); val ox = scene.ox(i); val oy = scene.oy(i)
+        // In typed text only the words themselves are marked.
+        if (i.typed) (i.mesh as? android.text.StaticLayout)?.let { l -> val t = i.text ?: ""
+            h.words.firstOrNull { t.contains(it, true) }?.let { w -> val a = t.indexOf(w, ignoreCase = true); val p = android.graphics.Path(); l.getSelectionPath(a, a + w.length, p); val o = RectF(); p.computeBounds(o, true)
+                if (!o.isEmpty) return RectF((ox + o.left * k).toFloat(), (oy + o.top * k).toFloat(), (ox + o.right * k).toFloat(), (oy + o.bottom * k).toFloat()) } }
         if (!i.pictured) return RectF((ox + i.left * k).toFloat(), (oy + i.top * k).toFloat(), (ox + i.right * k).toFloat(), (oy + i.bottom * k).toFloat())
         val c = Photo.of(i).crop; val p = i.pts; val o = RectF(1e9f, 1e9f, -1e9f, -1e9f)
         for (u in floatArrayOf(r.left, r.right)) for (v in floatArrayOf(r.top, r.bottom)) {

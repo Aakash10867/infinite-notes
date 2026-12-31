@@ -250,11 +250,12 @@ class MainActivity : Activity(), PenDesk {
         val count = label("", 14.5f, 0xFF77777C.toInt()).apply { contentDescription = "Matches"; setPadding(px(8), 0, px(6), 0) }
         val field = android.widget.EditText(this).apply { hint = "Search this note"; setHintTextColor(0xFF9A9AA0.toInt()); setTextColor(INK); textSize = 17f; background = null; isSingleLine = true; contentDescription = "Search this note"; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI }
         fun tell() { count.text = if (field.text.isBlank()) "" else if (found.isEmpty()) "0" else "${foundAt + 1} / ${found.size}" }
+        fun hidden() = if (Build.VERSION.SDK_INT < 30) 0 else (frame.rootWindowInsets?.let { it.getInsets(WindowInsets.Type.ime()).bottom - it.getInsets(WindowInsets.Type.systemBars()).bottom } ?: 0).coerceAtLeast(0)
         fun go(by: Int) { if (found.isEmpty()) return; keys.hideSoftInputFromWindow(field.windowToken, 0); foundAt = Math.floorMod(foundAt + by, found.size); page.show(found, foundAt); tell() }
         fun look(fresh: Boolean) { val t = field.text.toString().trim(); val note = page.note
             if (t.isEmpty()) { found = emptyList(); page.unmark(); tell(); return }
             store.hits(note, t) { h -> if (finder == null || page.note != note || field.text.toString().trim() != t) return@hits
-                val had = found.isNotEmpty(); found = h; if (fresh || !had) foundAt = 0; foundAt = foundAt.coerceIn(0, maxOf(0, h.size - 1)); if (h.isEmpty()) page.unmark() else page.show(h, foundAt, go = fresh || !had); tell() } }
+                val had = found.isNotEmpty(); found = h; if (fresh || !had) foundAt = 0; foundAt = foundAt.coerceIn(0, maxOf(0, h.size - 1)); if (h.isEmpty()) page.unmark() else page.show(h, foundAt, go = fresh || !had, under = hidden()); tell() } }
         field.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
