@@ -228,7 +228,7 @@ class HomeActivity : Activity() {
     private fun header() {
         fun n(c: Int, w: String) = "$c $w" + if (c == 1) "" else "s"
         val w = where
-        title.text = if (selecting) (if (chosen.isEmpty()) "Select notes" else "${chosen.size} selected") else when (w) {
+        title.text = if (selecting) (if (chosen.isEmpty()) "Select items" else "${chosen.size} selected") else when (w) {
             is Where.All -> "All notes"; is Where.Imported -> "Recently imported"; is Where.Trash -> "Recycle bin"
             is Where.Folders -> "Folders"; is Where.In -> w.folder.name; is Where.Search -> "Search"
         }
@@ -317,7 +317,7 @@ class HomeActivity : Activity() {
     private fun toggle(id: String) { if (!chosen.remove(id)) chosen.add(id); header(); cards.notifyItemRangeChanged(0, items.size, "same") }
 
     private fun selectBar() {
-        val all = items.filterIsInstance<NoteInfo>().map { it.id }
+        val all = items.map { if (it is FolderInfo) it.id else (it as NoteInfo).id }
         val on = all.isNotEmpty() && chosen.containsAll(all)
         bar.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; contentDescription = "Select all"
@@ -330,17 +330,27 @@ class HomeActivity : Activity() {
 
     private fun fillActions() {
         actions.removeAllViews()
+        val folders = items.filterIsInstance<FolderInfo>().filter { it.id in chosen }; val wide = if (folders.isEmpty()) 72 else 84
         fun act(res: Int, name: String, f: (View) -> Unit) = actions.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; contentDescription = name; background = Ui.ripple(null, px(16).toFloat())
             addView(ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(Ui.TEXT) }, LinearLayout.LayoutParams(px(23), px(23)))
             addView(label(name, 12f).apply { gravity = Gravity.CENTER }); springy(); setOnClickListener(f)
-        }, LinearLayout.LayoutParams(px(72), -1))
+        }, LinearLayout.LayoutParams(px(wide), -1))
         val ids = chosen.toList()
         val one = items.filterIsInstance<NoteInfo>().find { it.id == ids.singleOrNull() }
         fun done() { select(false); refresh() }
         if (where is Where.Trash) {
             act(R.drawable.ic_restore, "Restore") { ids.forEach { store.trash(it, false) }; done() }
             act(R.drawable.ic_trash, "Delete") { confirm(if (ids.size == 1) "Delete this note for good?" else "Delete ${ids.size} notes for good?") { ids.forEach(store::purge); done() } }
+            return
+        }
+        if (folders.isNotEmpty()) {
+            // Folders, alone or together with notes: what Samsung Notes offers for them.
+            val notes = ids - folders.map { it.id }.toSet()
+            act(R.drawable.ic_move, "Move") { v -> pickFolder(root, v, store, (where as? Where.In)?.folder?.id, above = true, without = folders.map { it.id }.toSet()) { f -> folders.forEach { store.moveFolder(it.id, f?.id) }; notes.forEach { store.move(it, f?.id) }; done() } }
+            if (notes.isEmpty()) act(R.drawable.ic_palette, "Folder colour") { v -> recolour(v, folders, above = true) { done() } }
+            if (ids.size == 1) act(R.drawable.ic_rename, "Rename") { rename(folders[0]) { done() } }
+            act(R.drawable.ic_trash, "Delete") { deleteFolders(folders, notes) { done() } }
             return
         }
         act(R.drawable.ic_move, "Move") { v -> pickFolder(root, v, store, (where as? Where.In)?.folder?.id, above = true) { f -> ids.forEach { store.move(it, f?.id) }; done() } }
@@ -359,6 +369,22 @@ class HomeActivity : Activity() {
             if (one != null) rows.add(Choice("Details") { details(one) })
             Panel.menu(root, v, rows, above = true)
         }
+    }
+
+    private fun rename(f: FolderInfo, done: () -> Unit) = Panel.ask(root, "Rename folder", f.name) { t, _ -> store.editFolder(f.id, t, f.color); done() }
+
+    private fun recolour(v: View, l: List<FolderInfo>, above: Boolean = false, done: () -> Unit) {
+        lateinit var p: Panel; val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(14), px(14), px(14), px(14)) }; val now = l.map { it.color }.distinct().singleOrNull()
+        for (part in Ui.FOLDERS.toList().chunked(5)) box.addView(LinearLayout(this).apply { for (c in part) addView(ColorDot(context, c, 13f, c == now).apply { contentDescription = "Folder colour ${Ui.FOLDERS.indexOf(c) + 1}"; setOnClickListener { p.close(); l.forEach { store.editFolder(it.id, it.name, c) }; done() } }, LinearLayout.LayoutParams(px(48), px(48))) })
+        p = Panel.at(root, v, box, over = !above, above = above, color = Ui.MENU)
+    }
+
+    /** As in Samsung Notes, the notes inside go to the recycle bin, where they can be brought back. */
+    private fun deleteFolders(l: List<FolderInfo>, notes: List<String>, done: () -> Unit) {
+        fun full(f: FolderInfo): Int = f.count + counts.folders.filter { it.parent == f.id }.sumOf(::full)
+        val n = l.sumOf(::full) + notes.size; val what = if (l.size == 1) "\"${l[0].name}\"" else "${l.size} folders"
+        confirm("Delete $what?" + if (n > 0) "\n\n" + (if (n == 1) "1 note goes" else "$n notes go") + " to the recycle bin." else "") { l.forEach { store.removeFolder(it.id) }; notes.forEach { store.trash(it, true) }
+            if (l.any { it.id == (where as? Where.In)?.folder?.id }) go(Where.Folders); done() }
     }
 
     private fun confirm(text: String, yes: () -> Unit) {
@@ -456,18 +482,21 @@ class HomeActivity : Activity() {
 
         fun show(i: FolderInfo) {
             f = i; contentDescription = i.name; invalidate()
-            setOnClickListener { go(Where.In(i)) }
-            setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); folderMenu(this, i); true }
+            setOnClickListener { if (selecting) toggle(i.id) else go(Where.In(i)) }
+            setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); if (!selecting) select(true, i.id) else toggle(i.id); true }
+            val on = i.id in chosen; if (tick != selecting || on != ticked) { val pop = tick != selecting || on; tick = selecting; ticked = on; if (tick && pop) android.animation.ValueAnimator.ofFloat(.4f, 1f).apply { duration = 240; interpolator = Ui.BOUNCE; addUpdateListener { grow = it.animatedValue as Float; invalidate() } }.start() }
         }
 
+        private var tick = false; private var ticked = false; private var grow = 1f
         // Painted once into a picture: the clipping and gradients are heavy work for a graphics chip.
         private var done: Bitmap? = null
         private var key = ""
         override fun onDraw(c: Canvas) {
             if (width == 0 || height == 0) return
-            val want = "${f.name}/${f.count}/${f.color}/$width"
+            val want = "${f.name}/${f.count}/${f.color}/$width/$tick"
             if (want != key) { key = want; done = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { paint(Canvas(it)) } }
             c.drawBitmap(done!!, 0f, 0f, null)
+            if (tick) { val cell = if (tileW > 0) min(tileW, width) else width; val s = min(cell - 12 * dp, 80 * dp); drawTick(c, p, (cell - s) / 2 + 15 * dp, 21 * dp, 10 * dp * grow, ticked, dp) }
         }
 
         private fun paint(c: Canvas) {
@@ -485,7 +514,7 @@ class HomeActivity : Activity() {
             path.lineTo(x + s, y + 27 * u); path.lineTo(x + s, y + s); path.lineTo(x, y + s); path.close()
             p.shader = LinearGradient(x, 0f, x + s, 0f, intArrayOf(edge, edge, mid, mid, edge, edge), floatArrayOf(0f, .12f, .3f, .62f, .82f, 1f), Shader.TileMode.CLAMP)
             c.drawPath(path, p); p.shader = null
-            p.color = 0xFFC9C9CC.toInt(); p.textSize = 11 * u; p.typeface = Typeface.DEFAULT; c.drawText("${f.count}", x + 9 * u, y + 33 * u, p)
+            p.color = 0xFFC9C9CC.toInt(); p.textSize = 11 * u; p.typeface = Typeface.DEFAULT; if (!tick) c.drawText("${f.count}", x + 9 * u, y + 33 * u, p)
             p.color = Color.WHITE; p.textSize = 12.5f * u; p.typeface = Ui.medium
             c.drawText(TextUtils.ellipsize(f.name, android.text.TextPaint(p), s - 17 * u, TextUtils.TruncateAt.END).toString(), x + 9 * u, y + 70 * u, p)
             c.restore()
@@ -495,9 +524,20 @@ class HomeActivity : Activity() {
     private fun mix(a: Int, b: Int, t: Float) = android.animation.ArgbEvaluator().evaluate(t, a, b) as Int
 
     private fun folderMenu(v: View, f: FolderInfo) = Panel.menu(root, v, listOf(
-        Choice("Rename or recolour") { Panel.ask(root, "Folder", f.name, f.color) { n, c -> store.editFolder(f.id, n, c); refresh() } },
-        Choice("Create subfolder") { newFolder(f.id) },
-        Choice("Remove folder, keep notes") { store.removeFolder(f.id); if ((where as? Where.In)?.folder?.id == f.id) go(Where.Folders) else refresh() }))
+        Choice("Move", R.drawable.ic_move) { pickFolder(root, v, store, f.parent, without = setOf(f.id)) { t -> store.moveFolder(f.id, t?.id); refresh() } },
+        Choice("Folder colour", R.drawable.ic_palette) { recolour(v, listOf(f)) { refresh() } },
+        Choice("Rename", R.drawable.ic_rename) { rename(f) { refresh() } },
+        Choice("Create subfolder", R.drawable.ic_folder_new) { newFolder(f.id) },
+        Choice("Delete", R.drawable.ic_trash) { deleteFolders(listOf(f), emptyList()) { refresh() } }))
+
+    /** Samsung's round tick: white with a dark tick, or a white ring over what is behind it. */
+    private fun drawTick(c: Canvas, p: Paint, x: Float, y: Float, r: Float, on: Boolean, dp: Float) {
+        p.shader = null; p.style = Paint.Style.FILL; p.color = if (on) 0xFFFAFAFA.toInt() else 0x80000000.toInt(); c.drawCircle(x, y, r, p)
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = .7f * dp; p.color = 0xB0555558.toInt(); c.drawCircle(x, y, r, p)
+        if (!on) { p.strokeWidth = 1.7f * dp; p.color = 0xFFFAFAFA.toInt(); c.drawCircle(x, y, r - 1.2f * dp, p) }
+        else { val k = r / 10; p.strokeWidth = 1.7f * k; p.color = 0xFF2B2B2D.toInt(); c.drawLine(x - 4.6f * k, y - .4f * k, x - 1.3f * k, y + 2.9f * k, p); c.drawLine(x - 1.3f * k, y + 2.9f * k, x + 4.8f * k, y - 2.8f * k, p) }
+        p.style = Paint.Style.FILL
+    }
 
     private inner class Card : FrameLayout(this) {
         private val picture = ImageView(context).apply {
@@ -512,7 +552,7 @@ class HomeActivity : Activity() {
             layoutParams = ViewGroup.LayoutParams(-1, -2); setPadding(px(10), px(3), px(10), px(22)); springy(.96f)
             addView(picture); addView(name); addView(date)
             addView(star, LayoutParams(px(20), px(20), Gravity.END).apply { setMargins(0, px(8), px(8), 0) })
-            addView(check, LayoutParams(px(24), px(24)).apply { setMargins(px(6), px(6), 0, 0) })
+            addView(check, LayoutParams(px(24), px(24)).apply { setMargins(px(3), px(3), 0, 0) })
         }
 
         fun show(n: NoteInfo) {
@@ -555,12 +595,8 @@ class HomeActivity : Activity() {
         init { visibility = if (onPaper) GONE else VISIBLE }
         fun set(v: Boolean) { if (v != on) { on = v; invalidate(); scaleX = .7f; scaleY = .7f; animate().scaleX(1f).scaleY(1f).setDuration(240).setInterpolator(Ui.BOUNCE).start() } }
         override fun onDraw(c: Canvas) {
-            val x = width / 2f; val r = x - 2 * dp
-            p.style = Paint.Style.FILL
-            if (on) { p.color = BLUE; c.drawCircle(x, x, r, p) } else if (onPaper) { p.color = 0x66808080; c.drawCircle(x, x, r, p) }
-            p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * dp; p.strokeCap = Paint.Cap.ROUND
-            p.color = if (on) BLUE else 0xFF8A8A8E.toInt(); c.drawCircle(x, x, r, p)
-            if (on) { p.color = Color.WHITE; p.strokeWidth = 2 * dp; c.drawLine(x - 4.5f * dp, x, x - 1.2f * dp, x + 3.4f * dp, p); c.drawLine(x - 1.2f * dp, x + 3.4f * dp, x + 4.8f * dp, x - 3.2f * dp, p) }
+            val x = width / 2f
+            if (on || onPaper) drawTick(c, p, x, x, 10 * dp, on, dp) else { p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * dp; p.color = 0xFF8A8A8E.toInt(); c.drawCircle(x, x, 10 * dp, p) }
         }
     }
 

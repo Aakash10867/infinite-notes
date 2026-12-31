@@ -260,13 +260,13 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         for (f in pdfs) if (!Styles.own(f) && db.rawQuery("SELECT 1 FROM page WHERE pdf=? LIMIT 1", arrayOf(f)).use { !it.moveToFirst() }) { Pdfs.file(context, f).delete(); db.execSQL("DELETE FROM seen WHERE src LIKE ?||'#%'", arrayOf(f)) }
     }
 
-    /** Removes only the folder; what was inside moves up one level. */
+    /** Removes a folder and those inside it; their notes go to the recycle bin. */
     fun removeFolder(id: String) = io.execute {
-        val db = writableDatabase
-        db.execSQL("UPDATE note SET folder=(SELECT parent FROM folder WHERE id=?) WHERE folder=?", arrayOf(id, id))
-        db.execSQL("UPDATE folder SET parent=(SELECT parent FROM folder WHERE id=?) WHERE parent=?", arrayOf(id, id))
-        db.execSQL("UPDATE folder SET deleted=1 WHERE id=?", arrayOf(id))
+        val db = writableDatabase; val inside = "WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT folder.id FROM folder JOIN t ON folder.parent=t.id WHERE deleted=0) SELECT id FROM t"
+        db.beginTransaction()
+        try { for (f in db.rawQuery(inside, arrayOf(id)).all { it.getString(0) }) { db.execSQL("UPDATE note SET deleted=1 WHERE deleted=0 AND folder=?", arrayOf(f)); db.execSQL("UPDATE folder SET deleted=1 WHERE id=?", arrayOf(f)) }; db.setTransactionSuccessful() } finally { db.endTransaction() }
     }
+    fun moveFolder(id: String, parent: String?) = run("UPDATE folder SET parent=? WHERE id=?", parent, id)
 
     fun thumb(id: String) = File(File(context.filesDir, "thumb").apply { mkdirs() }, "$id.png")
 

@@ -102,7 +102,7 @@ class TitleSheet(private val act: Activity, private val host: FrameLayout, title
 }
 
 /** "Select destination folder": the folder tree with counts, and a way to make a new one. Null means no folder. */
-fun pickFolder(host: FrameLayout, anchor: View, store: Store, now: String?, above: Boolean = false, done: (FolderInfo?) -> Unit) = store.counts { n ->
+fun pickFolder(host: FrameLayout, anchor: View, store: Store, now: String?, above: Boolean = false, without: Set<String> = emptySet(), done: (FolderInfo?) -> Unit) = store.counts { n ->
     val c = host.context
     fun px(v: Number) = host.px(v)
     lateinit var panel: Panel
@@ -116,7 +116,7 @@ fun pickFolder(host: FrameLayout, anchor: View, store: Store, now: String?, abov
         setOnClickListener { panel.close(); f() }
     }, LinearLayout.LayoutParams(-1, px(52)))
     row(R.drawable.ic_folder_solid, Color.WHITE, "Folders", "${n.folders.count { it.parent == null }}", 0, now == null) { done(null) }
-    fun walk(parent: String?, depth: Int) { for (f in n.folders) if (f.parent == parent) { row(R.drawable.ic_folder_line, f.color, f.name, "${f.count}", depth, f.id == now) { done(f) }; if (depth < 9) walk(f.id, depth + 1) } }
+    fun walk(parent: String?, depth: Int) { for (f in n.folders) if (f.parent == parent && f.id !in without) { row(R.drawable.ic_folder_line, f.color, f.name, "${f.count}", depth, f.id == now) { done(f) }; if (depth < 9) walk(f.id, depth + 1) } }
     walk(null, 1)
     row(R.drawable.ic_plus, 0xFF2FB457.toInt(), "Create folder", "", 0, false) {
         Panel.ask(host, "Create folder", "", Ui.FOLDERS[0]) { t, color -> done(FolderInfo(store.addFolder(t, null, color), t, 0, color, null)) }
