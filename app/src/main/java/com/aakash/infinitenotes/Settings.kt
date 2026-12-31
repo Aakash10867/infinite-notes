@@ -268,7 +268,9 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
             override fun onCreateViewHolder(p: ViewGroup, t: Int) = Row(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; layoutParams = RecyclerView.LayoutParams(-1, px(if (t == 1) 46 else 54)).apply { bottomMargin = px(5) } })
             override fun onBindViewHolder(h: Row, n: Int) {
                 val v = h.v; v.removeAllViews(); val id = list[n]
-                if (id == Prefs.LINE) { fun bar() = v.addView(View(act).apply { setBackgroundColor(0xFF55555A.toInt()) }, LinearLayout.LayoutParams(0, px(1), 1f)); bar(); v.addView(act.label("Drag below to remove", 13.5f, Ui.SOFT, true).apply { setPadding(px(14), 0, px(14), 0) }); bar(); return }
+                if (id == Prefs.LINE) {
+                    val bar = { v.addView(View(act).apply { setBackgroundColor(0xFF55555A.toInt()) }, LinearLayout.LayoutParams(0, px(1), 1f)) }
+                    bar(); v.addView(act.label("Drag below to remove", 13.5f, Ui.SOFT, true).apply { setPadding(px(14), 0, px(14), 0) }); bar(); return }
                 val (name, icon) = Prefs.TOOLS[id]!!; val off = n > list.indexOf(Prefs.LINE)
                 v.background = Ui.round(0xFF232325.toInt(), 17 * dp); v.contentDescription = "$name row"; v.setPadding(px(18), 0, px(6), 0); v.alpha = if (off) .5f else 1f
                 v.addView(ImageView(act).apply { setImageResource(icon); imageTintList = ColorStateList.valueOf(Ui.TEXT) }, LinearLayout.LayoutParams(px(22), px(22)).apply { marginEnd = px(18) })

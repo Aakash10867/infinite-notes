@@ -29,7 +29,7 @@ import android.widget.Toast
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.aakash.infinitenotes.core.Page
+import com.aakash.infinitenotes.core.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
