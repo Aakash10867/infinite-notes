@@ -28,7 +28,7 @@ class Solver(private val c: Context) {
     private fun head(rows: List<Tex.Row>, picture: Boolean) = "THE PROBLEM\n${said(rows)}\n" + if (picture) "The picture shows where it stands in the notes. Use it for sketches and context; where the lines above differ from it, the lines above are right, because the student corrected them.\n" else ""
 
     class Reply(val lines: List<Lesson.Line>, val raw: String, val model: String)
-    fun work(job: Job, rows: List<Tex.Row>, p: Bitmap?, hard: Boolean, past: List<Pair<String, String>>, extra: String = ""): Reply {
+    fun work(job: Job, rows: List<Tex.Row>, p: Bitmap?, hard: Boolean, past: List<Pair<String, String>>, extra: String = "", deep: Boolean = false): Reply {
         val ask = when (job) {
             Job.SOLVE -> "Solve it completely. If it is an expression, work it out. If it is a law or relation with numbers given, find what is asked, with units."
             Job.PROVE -> "Prove the statement. Start from one side and reach the other, or from known facts, whichever is clearest, and leave no step out. Name every theorem or identity you use and any condition that is needed. If the statement is false as it stands, do not force it: make the first line \"! False: \" with a counterexample worked out in numbers, then say what the correct statement probably is."
@@ -40,12 +40,12 @@ class Solver(private val c: Context) {
             Job.OTHER -> "Do it again with a clearly different method than before."
             Job.CHECK -> error("see marks")
         }
-        val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nWHAT TO DO\n$ask\n" + (if (job == Job.HINT) "" else FORM) + FORMULAS, listOfNotNull(p), hard)
+        val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nWHAT TO DO\n$ask\n" + (if (job == Job.HINT) "" else FORM) + FORMULAS, listOfNotNull(p), hard, brisk = hard && !deep)
         return Reply(tidy(a.text), a.text, a.model)
     }
 
     fun ask(q: String, rows: List<Tex.Row>, p: Bitmap?, past: List<Pair<String, String>>): Reply {
-        val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nThe student now says: $q\n\nAnswer that, as short as it can be while being complete. Every line starts with one of: \"= \" a sentence, \"- \" a point or the reason for a step, \"$ \" a formula alone on its line.\n" + FORMULAS, listOfNotNull(p), hard = true)
+        val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nThe student now says: $q\n\nAnswer that, as short as it can be while being complete. Every line starts with one of: \"= \" a sentence, \"- \" a point or the reason for a step, \"$ \" a formula alone on its line.\n" + FORMULAS, listOfNotNull(p), hard = true, brisk = true)
         return Reply(tidy(a.text), a.text, a.model)
     }
     private fun story(past: List<Pair<String, String>>) = if (past.isEmpty()) "" else "\nSO FAR\n" + past.takeLast(6).joinToString("\n") { (q, a) -> "Student: $q\nYou: ${a.take(2500)}" } + "\n"
@@ -61,17 +61,19 @@ class Solver(private val c: Context) {
     }
 
     /** Goes through a student's own lines. Null for lines nothing was said about. */
-    fun marks(rows: List<Tex.Row>, p: Bitmap?): Pair<List<Mark>, Reply> {
-        val a = Ai.talk(c, head(rows, p != null) + "\n" + MARKS + FORMULAS, listOfNotNull(p), hard = true, tool = true); val out = ArrayList<Mark>(); val rest = ArrayList<String>()
+    fun marks(rows: List<Tex.Row>, p: Bitmap?, hard: Boolean): Pair<List<Mark>, Reply> {
+        val a = Ai.talk(c, head(rows, p != null) + "\n" + MARKS + FORMULAS, listOfNotNull(p), hard = hard, brisk = hard, tool = true); val out = ArrayList<Mark>(); val rest = ArrayList<String>()
         for (l in a.text.lines()) { val m = Regex("""^\W*L(\d+)\s*[:|]?\s*(ok|wrong|after)\b\s*\|?\s*(.*)$""", RegexOption.IGNORE_CASE).find(l.trim()); if (m == null) { rest.add(l); continue }; val n = m.groupValues[1].toInt() - 1; if (n !in rows.indices) continue
             val f = m.groupValues[3].split(" | "); out.add(Mark(n, when (m.groupValues[2].lowercase()) { "ok" -> Mark.FINE; "wrong" -> Mark.WRONG; else -> Mark.AFTER }, Maths.tidy(f[0].trim()), f.getOrElse(1) { "" }.trim().removePrefix("\\(").removeSuffix("\\)").trim())) }
         return out to Reply(tidy(rest.joinToString("\n")), a.text, a.model)
     }
 
-    private fun tidy(t: String) = Lesson.loose(Maths.tidy(t)).map { x -> if (x.kind == Lesson.Kind.MATHS) Lesson.Line(0, x.kind, x.text.removePrefix("\\[").removeSuffix("\\]").removePrefix("\\(").removeSuffix("\\)").trim()) else Lesson.Line(0, x.kind, x.text.replace("\\[", "\\(").replace("\\]", "\\)")) }.filter { it.kind != Lesson.Kind.GRAPH && it.kind != Lesson.Kind.FLOW }
+    /** "Answer: x^2" keeps its word in front. */
+    private fun bare(t: String): String { val k = Regex("""^[A-Z][a-z]+: """).find(t)?.value ?: ""; return k + Tex.mark(t.removePrefix(k)) }
+    private fun tidy(t: String) = Lesson.loose(Maths.tidy(t)).map { x -> if (x.kind == Lesson.Kind.MATHS) Lesson.Line(0, x.kind, x.text.removePrefix("\\[").removeSuffix("\\]").removePrefix("\\(").removeSuffix("\\)").trim()) else Lesson.Line(0, x.kind, bare(x.text.replace("\\[", "\\(").replace("\\]", "\\)"))) }.filter { it.kind != Lesson.Kind.GRAPH && it.kind != Lesson.Kind.FLOW }
 
     companion object {
-        private const val FORMULAS = "Formulas are LaTeX with common commands only: inside a sentence between \\( and \\), and on a \"$ \" line without any marks around them. No other markdown, no greeting."
+        private const val FORMULAS = "Formulas are LaTeX with common commands only. Inside a sentence every formula, even a single letter, stands between \\( and \\), as in: Let \\(u = x^{2}\\), so \\(du = 2x\\,dx\\). On a \"$ \" line without any marks around them. No other markdown, no greeting."
         private const val FORM = "\nHOW TO WRITE\nThe first line gives the result: \"! Answer: \" and the result in one formula or sentence (\"! Proven: \" and the statement for a proof, \"! Result: \" for a derivation, \"! Meaning: \" for an explanation).\nThen the way there, one line per step. Every line starts with one of: \"- \" the reason for the next step, in a few plain words; \"$ \" a formula alone on its line; \"## \" a heading, only when there are clearly separate parts; \"> \" a condition or a common mistake to watch out for, only if it matters.\nBefore a formula line say in a short \"- \" line what is done. Steps small enough to follow without paper.\n"
         private const val FIND = "The picture shows a page of notes, written by hand or printed. Find the mathematics, physics and calculations on it and copy them out.\n" +
             "Put together what belongs together: a system of equations, a worked solution of several lines, or a problem told in words with its question is ONE problem. Things that have nothing to do with each other are separate problems.\n" +

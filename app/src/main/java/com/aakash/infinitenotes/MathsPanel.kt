@@ -136,7 +136,7 @@ class MathsPanel(private val act: MainActivity, private val host: FrameLayout, p
 
     /** Works off the main thread, under a heading, and drops what is no longer wanted. */
     private fun <T> work(title: String, again: () -> Unit, f: () -> T, done: (LinearLayout, T) -> Unit) {
-        busy = true; val mine = ++turn; val box = LinearLayout(act).apply { orientation = VERTICAL }; box.addView(head(title)); val wait = shimmer(); box.addView(wait, LayoutParams(-1, px(120))); answers.addView(box); down()
+        busy = true; val mine = ++turn; val box = LinearLayout(act).apply { orientation = VERTICAL }; box.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; tag = "head"; setPadding(0, 0, px(16), 0); addView(head(title).apply { setPadding(px(20), px(16), px(12), px(6)); maxLines = 2 }, LayoutParams(0, -2, 1f)) }); val wait = shimmer(); box.addView(wait, LayoutParams(-1, px(120))); answers.addView(box); down()
         thread(name = "maths") { val got = runCatching(f); post { if (!open || turn != mine) return@post; busy = false; box.removeView(wait); got.onSuccess { done(box, it) }.onFailure { android.util.Log.e("AI", "maths", it); box.addView(sorry(it) { answers.removeView(box); again() }) }; down(box) } } }
 
     private fun go(j: Solver.Job, x: String, strong: Boolean = false, note: String = "") {
@@ -144,9 +144,12 @@ class MathsPanel(private val act: MainActivity, private val host: FrameLayout, p
         // A plain sum needs no professor; the few answers a day of the strongest models are for the rest.
         val easy = j == Solver.Job.EXPLAIN || j == Solver.Job.HINT || j in setOf(Solver.Job.SOLVE, Solver.Job.SIMPLIFY, Solver.Job.SUBJECT) && now.size <= 2 && now.none { it.words } && now.sumOf { Tex.pieces(it.text).size } < 26
         val before = if (note.isEmpty()) past.toList() else past + ("Is that right?" to "A program tested it and says no: $note")
-        work(title, { go(j, x, strong, note) }, { solver.work(j, now, shot, strong || !easy, before, x) }) { box, r -> past.add((if (x.isEmpty()) title else "$title $x") to r.raw); show(box, title, r)
-            if (j != Solver.Job.HINT && j != Solver.Job.EXPLAIN) prove(box, now, r, j, x, strong || !easy, note.isNotEmpty()) else if (j == Solver.Job.HINT) box.addView(link("Next hint") { v -> v.visibility = View.GONE; go(Solver.Job.HINT, "") }); offer() }
+        work(title, { go(j, x, strong, note) }, { solver.work(j, now, shot, strong || !easy, before, x, deep = strong) }) { box, r -> past.add((if (x.isEmpty()) title else "$title $x") to r.raw); show(box, title, r)
+            if (j != Solver.Job.HINT && j != Solver.Job.EXPLAIN) prove(box, now, r, j, x, strong || !easy, note.isNotEmpty()) else if (j == Solver.Job.HINT) box.addView(link("Next hint") { v -> v.visibility = View.GONE; go(Solver.Job.HINT, "") })
+            if (!strong && j != Solver.Job.HINT && j != Solver.Job.EXPLAIN) again(box) { go(j, x, true) }; offer() }
     }
+    /** The strongest model, with all the time it wants. */
+    private fun again(box: LinearLayout, f: () -> Unit) = box.findViewWithTag<LinearLayout>("row")?.addView(act.iconButton(R.drawable.ic_stars, "Think harder", Ui.SOFT, 36, 9) { if (!busy) { act.say("Thinking harder. This can take a minute or two"); f() } })
     private fun link(t: String, f: (View) -> Unit) = act.label(t, 15f, 0xFF8DB1FF.toInt(), true).apply { gravity = Gravity.CENTER; contentDescription = t; background = Ui.ripple(Ui.round(0xFF26262A.toInt(), 19 * dp), 19 * dp); setPadding(px(18), 0, px(18), 0); setOnClickListener { f(it) }; layoutParams = LayoutParams(-2, px(38)).apply { setMargins(px(20), px(6), 0, 0) } }
     private fun show(box: LinearLayout, title: String, r: Solver.Reply) { box.addView(views.still(r.lines, wide))
         box.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; tag = "row"; setPadding(px(10), px(2), px(16), 0); addView(act.iconButton(R.drawable.ic_copy, "Copy maths", Ui.SOFT, 36, 9) { act.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Maths", Lesson.plain(r.lines))); act.say("Copied") })
@@ -154,8 +157,8 @@ class MathsPanel(private val act: MainActivity, private val host: FrameLayout, p
 
     /** The badge under a result: tested by a program, or not. */
     private fun prove(box: LinearLayout, now: List<Tex.Row>, r: Solver.Reply, j: Solver.Job, x: String, strong: Boolean, second: Boolean) {
-        val row = box.findViewWithTag<LinearLayout>("row") ?: return; row.addView(View(act), LayoutParams(0, 1, 1f)); val badge = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(12), 0, px(14), 0); background = Ui.round(0xFF26262A.toInt(), 16 * dp) }; row.addView(badge, LayoutParams(-2, px(32)))
-        val how = act.label("", 13.5f, Ui.SOFT).apply { setPadding(px(20), px(6), px(20), 0); setLineSpacing(0f, 1.15f); visibility = View.GONE }; box.addView(how)
+        val row = box.findViewWithTag<LinearLayout>("head") ?: return; val badge = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(12), 0, px(14), 0); background = Ui.round(0xFF26262A.toInt(), 16 * dp) }; row.addView(badge, LayoutParams(-2, px(32)).apply { topMargin = px(10) })
+        val how = act.label("", 13.5f, Ui.SOFT).apply { setPadding(px(20), px(2), px(20), px(8)); setLineSpacing(0f, 1.15f); visibility = View.GONE }; box.addView(how, 1)
         fun say(t: String, tone: Int, icon: Int, spin: Boolean = false) { badge.removeAllViews(); badge.contentDescription = "Badge $t"; if (spin) badge.addView(ProgressBar(act).apply { indeterminateTintList = ColorStateList.valueOf(tone) }, LayoutParams(px(15), px(15)).apply { marginEnd = px(7) }) else if (icon != 0) badge.addView(ImageView(act).apply { setImageResource(icon); imageTintList = ColorStateList.valueOf(tone) }, LayoutParams(px(16), px(16)).apply { marginEnd = px(6) }); badge.addView(act.label(t, 13.5f, tone, true)) }
         say("Checking…", Ui.SOFT, 0, true)
         thread(name = "verify") { val v = runCatching { solver.verify(now, r) }.onFailure { android.util.Log.i("AI", "verify $it") }.getOrDefault(Solver.Verdict(Solver.Truth.OPEN, "")); post { if (!open) return@post
@@ -166,14 +169,14 @@ class MathsPanel(private val act: MainActivity, private val host: FrameLayout, p
             if (v.truth == Solver.Truth.NO) { how.visibility = View.VISIBLE; if (!second && !busy) go(j, x, true, v.how.ifEmpty { "the result does not hold" }) } } }
     }
 
-    private fun check() { val now = rows.toList(); page.maths.marks = emptyMap()
-        work("Check my work", { check() }, { solver.marks(now, shot) }) { box, (m, r) -> past.add("Check my work" to r.raw); page.maths.marks = m.associate { it.line to it.state }
+    private fun check(hard: Boolean = false) { val now = rows.toList(); page.maths.marks = emptyMap()
+        work("Check my work", { check(hard) }, { solver.marks(now, shot, hard) }) { box, (m, r) -> past.add("Check my work" to r.raw); page.maths.marks = m.associate { it.line to it.state }
             for (x in m) box.addView(LinearLayout(act).apply { setPadding(px(18), px(6), px(18), px(6)); contentDescription = "Line ${x.line + 1} " + listOf("right", "wrong", "follows")[x.state]; val tone = when (x.state) { Solver.Mark.FINE -> 0xFF5CC46B.toInt(); Solver.Mark.WRONG -> 0xFFFF7D73.toInt(); else -> 0xFF9A9AA0.toInt() }
                 addView(ImageView(act).apply { setImageResource(when (x.state) { Solver.Mark.FINE -> R.drawable.ic_check; Solver.Mark.WRONG -> R.drawable.ic_close; else -> R.drawable.ic_more }); imageTintList = ColorStateList.valueOf(tone) }, LayoutParams(px(20), px(20)).apply { topMargin = px(3); marginEnd = px(12) })
                 addView(LinearLayout(act).apply { orientation = VERTICAL; val q = now[x.line]; fun f(t: String, c: Int) = addView(act.label("", 16f, c).apply { text = Maths.rich(t, textSize, c, (wide - px(84)).toFloat()); setLineSpacing(0f, 1.18f) }, LayoutParams(-2, -2).apply { bottomMargin = px(3) })
                     f(if (q.words) q.text else "\\(${q.text}\\)", if (x.state == Solver.Mark.AFTER) Ui.SOFT else Ui.TEXT)
                     if (x.state == Solver.Mark.WRONG) { if (x.why.isNotEmpty()) f(x.why, 0xFFFFC2BD.toInt()); if (x.right.isNotEmpty()) f("\\(${Tex.clean(x.right)}\\)", 0xFF5CC46B.toInt()) } }, LayoutParams(0, -2, 1f)) }, LayoutParams(-1, -2))
-            if (r.lines.isNotEmpty()) show(box, "Check my work", r); offer() } }
+            if (r.lines.isNotEmpty()) { show(box, "Check my work", r); if (!hard) again(box) { check(true) } }; offer() } }
 
     // ---------------------------------------------------------------- asking on
 

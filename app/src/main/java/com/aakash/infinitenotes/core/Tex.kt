@@ -140,6 +140,19 @@ object Tex {
             var e = x.to; if (e < s.length && s[e] == '_') { e = close(s, e + 1); out.add(s.substring(x.from, e)) } else { val a = x.from; if (a > 1 && s.substring(0, a).let { it.endsWith("_{") }) continue; out.add(t) } }
         return out.toList() }
 
+    private val STRONG = Regex("""[\\^_]|[A-Za-z0-9)]=[A-Za-z0-9(\\-]"""); private val WEAK = Regex("""^[-+*/=<>(]*([A-Za-z]|\d+(\.\d+)?|[A-Za-z]\(?[A-Za-z0-9]\)?|d[a-z])?[-+*/=<>)]*[,.;:]?$""")
+    /** Marks formulas that stand bare in a sentence, so that they are drawn as formulas. */
+    fun mark(t: String): String {
+        if ("\\(" in t || "\\[" in t || !STRONG.containsMatchIn(t)) return t
+        // Things in braces may hold spaces; they stay in one piece.
+        val w = ArrayList<String>(); var d = 0; var b = StringBuilder(); for (c in t) { if (c == '{') d++; if (c == '}') d--; if (c == ' ' && d <= 0) { w.add(b.toString()); b = StringBuilder() } else b.append(c) }; w.add(b.toString())
+        val strong = w.map { STRONG.containsMatchIn(it) }; val on = BooleanArray(w.size) { strong[it] }
+        for (n in w.indices) if (strong[n]) { var k = n - 1; while (k >= 0 && !on[k] && WEAK.matches(w[k]) && w[k] !in setOf("a", "A", "I") && !w[k].endsWith(",")) on[k--] = true; k = n + 1; while (k < w.size && !on[k] && WEAK.matches(w[k]) && w[k] !in setOf("a", "A", "I") && !w[k - 1].endsWith(",")) on[k++] = true }
+        val o = StringBuilder(); var n = 0
+        while (n < w.size) { if (n > 0) o.append(' '); if (!on[n]) { o.append(w[n++]); continue }; val s = n; while (n + 1 < w.size && on[n + 1] && !w[n].endsWith(",")) n++; val x = w.subList(s, n + 1).joinToString(" "); val end = x.takeLastWhile { it in ".,;:" }; o.append("\\(").append(x.dropLast(end.length)).append("\\)").append(end); n++ }
+        return o.toString()
+    }
+
     // ---- what was found on a page
 
     /** One line of a problem as it was read. [box] is top, left, bottom, right in thousandths of the picture. */
@@ -153,7 +166,9 @@ object Tex {
         for (l in t.lines().map { it.trim() }) { if (l.startsWith("PROBLEM", true)) { end(); kind = l.drop(7).trim(' ', ':', '|').lowercase(); continue }
             val m = PLACE.find(l); if (m != null) { val b = IntArray(4) { m.groupValues[it + 1].toInt().coerceIn(0, 1000) }; if (b[2] <= b[0] || b[3] <= b[1]) continue; val x = m.groupValues[5].trim(); val words = x.startsWith("\"")
                 rows.add(Row(b, if (words) x.trim('"').trim() else clean(x), emptyMap(), words)); continue }
-            if (l.startsWith("?") && rows.isNotEmpty()) { val p = l.drop(1).split('|').map { clean(it) }.filter { it.isNotEmpty() }; val r = rows.last(); if (p.size > 1) rows[rows.size - 1] = Row(r.box, r.text, r.doubt + (p[0] to p.drop(1)), r.words) } }
+            if (l.startsWith("?") && rows.isNotEmpty()) { val p = l.drop(1).split('|').map { clean(it) }.filter { it.isNotEmpty() }; val r = rows.last(); val there = pieces(r.text).map { it.text }
+                // Only second thoughts about single symbols count, not new ideas for the whole line.
+                if (p.size > 1 && !r.words && p[0] in there && p.drop(1).all { pieces(it).size == 1 }) rows[rows.size - 1] = Row(r.box, r.text, r.doubt + (p[0] to p.drop(1)), r.words) } }
         end(); return out
     }
 }

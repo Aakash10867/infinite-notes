@@ -358,6 +358,8 @@ class LassoTest {
         val p = T.power(E("x+1", 0, false)); eq("x^{\\square}+1", p.tex); eq("x^{2}+1", T.put(p, "2").tex); eq("x+1", T.drop(p).tex); eq("x^{\\square}+1", T.drop(E("x^{2}+1", 1, false)).tex); eq("+1", T.drop(E("x^{2}+1", 0, false)).tex)
         eq("\\sqrt{x}", T.root(E("x", 0, false)).tex); eq("\\alpha x", T.drop(E("\\alpha+x", 1, false)).tex); eq(listOf("E", "m", "c"), T.letters("E=mc^{2}")); eq(listOf("v_{0}", "g", "t"), T.letters("v_{0}+gt"))
     }
-    @org.junit.Test fun problemsAreRead() { val p = com.aakash.infinitenotes.core.Tex.problems("PROBLEM equation\n100 50 160 400 | x^2 = \\int y\n? \\int | \\sum | S\nPROBLEM: word\n[300, 40, 380, 900] | \"A ball falls 5 m\"\n9 9 1 1 | x")
+    @org.junit.Test fun problemsAreRead() { val p = com.aakash.infinitenotes.core.Tex.problems("PROBLEM equation\n100 50 160 400 | x^2 = \\int y\n? \\int | \\sum | S\n? x^2 = \\int y | x^3 = y\nPROBLEM: word\n[300, 40, 380, 900] | \"A ball falls 5 m\"\n9 9 1 1 | x")
         org.junit.Assert.assertEquals(listOf("equation", "word"), p.map { it.kind }); org.junit.Assert.assertEquals(listOf("\\sum", "S"), p[0].rows[0].doubt["\\int"]); org.junit.Assert.assertTrue(p[1].rows.single().words); org.junit.Assert.assertEquals(900, p[1].box[3]) }
+    @org.junit.Test fun bareFormulasAreMarked() { val m = { t: String -> com.aakash.infinitenotes.core.Tex.mark(t) }; val eq = { a: Any, b: Any -> org.junit.Assert.assertEquals(a, b) }
+        eq("Let \\(u = x^{2}\\) and \\(dv = e^{x} dx,\\) so".replace(",\\)", "\\),"), m("Let u = x^{2} and dv = e^{x} dx, so")); eq("The price is 5 and a day later 6", m("The price is 5 and a day later 6")); eq("Known: \\(x^2\\)", m("Known: \\(x^2\\)")); eq("Use \\(\\frac{a b}{c}\\).", m("Use \\frac{a b}{c}.")) }
 }
