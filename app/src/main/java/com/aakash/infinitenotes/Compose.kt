@@ -42,7 +42,7 @@ class Compose(private val first: Page, private val textSize: Float, private val 
         row += n }
 
     fun build(title: String, lines: List<Lesson.Line>, shots: Map<Int, Photos.Pic>): Compose {
-        if (title.isNotEmpty()) row += write(title, left, wide, 0, textSize * 1.55) + 1
+        if (title.isNotEmpty()) row += write(title, left, wide, 0, textSize * 1.55)
         for (l in lines) when (l.kind) {
             Lesson.Kind.TOPIC -> { if (row > 0 && items.size > 1) row++; val s = textSize * 1.25; need(tall(l.text, wide, s) + 2); row += write(l.text, left, wide, 1, s) }
             Lesson.Kind.PART -> { need(tall(l.text, wide) + 1); row += write(l.text, left, wide, 1) }

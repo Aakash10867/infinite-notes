@@ -117,7 +117,7 @@ object Ai {
             if (!room(c, m)) continue
             val began = System.currentTimeMillis(); count(c, m)
             try {
-                val h = open(c, "gemini/models/$m:generateContent", 145_000); h.requestMethod = "POST"; h.doOutput = true; h.setRequestProperty("Content-Type", "application/json"); h.setFixedLengthStreamingMode(body.size); h.outputStream.use { it.write(body) }
+                val h = open(c, "gemini/models/$m:generateContent", (40_000 + (to - from) / 7).toInt()); h.requestMethod = "POST"; h.doOutput = true; h.setRequestProperty("Content-Type", "application/json"); h.setFixedLengthStreamingMode(body.size); h.outputStream.use { it.write(body) }
                 val t = h.text(); val code = h.responseCode; refused(h); Log.i("AI", "$m $code ${System.currentTimeMillis() - began} ms, ${(to - from) / 1000} s of sound")
                 if (code != 200) { rest(c, m, Ladder.rest(code, t)); continue }
                 val got = heard(t, from); if (best == null || reach(got) > reach(best)) best = got

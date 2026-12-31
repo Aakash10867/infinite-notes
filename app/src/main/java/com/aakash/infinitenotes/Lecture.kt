@@ -21,7 +21,7 @@ object Lecture {
     var step = 3 * 60_000L
     /** Tests: a recording that counts as still going on. */
     @Volatile var going: String? = null
-    private const val PART = 30 * 60_000L
+    private const val PART = 20 * 60_000L
     /** Parts of a long lecture that are ready, so that trouble with a later one doesn't undo them. */
     private val ready = HashMap<String, List<Lesson.Line>>()
     private val tries = HashMap<String, Int>()

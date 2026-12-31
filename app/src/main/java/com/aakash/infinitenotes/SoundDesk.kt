@@ -85,7 +85,7 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
     private fun name(s: Float) = (if (s % 1f == 0f) "${s.toInt()}" else "$s") + "×"
     private fun pace(s: Float) { pace.text = name(s); player?.let { if (it.isPlaying) it.playbackParams = it.playbackParams.setSpeed(s) } }
 
-    private val taped: () -> Unit = { val wasMine = Tape.id == null; refresh(); if (Tape.id != null) { waiting = Tape.id; show(true) } else if (wasMine) load(pick = true); if (Tape.id == null) area.findViewWithTag<View>("chip")?.let { area.removeView(it) } }
+    private val taped: () -> Unit = { val wasMine = Tape.id == null; refresh(); if (Tape.id != null) { waiting = Tape.id; show(true) } else if (wasMine) load(pick = true); if (Tape.id == null) unchip() }
     private val heard: () -> Unit = { loadSpeech() }
     private val taught: () -> Unit = { loadLesson() }
     /** What the panel is about: the recording being made, or the chosen one. */
@@ -133,6 +133,7 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
                 // The professor points at something: a quiet offer to photograph it, once.
                 if (taping) lesson.lastOrNull { it.gap }?.let { g -> if (Tape.ms - g.at < 8 * 60_000 && asked.none { it.at == g.at }) { asked.add(g); if (panel?.notes != true) chip(g) } } } } }
 
+    private fun unchip() { area.findViewWithTag<View>("chip")?.let { area.removeView(it) } }
     private fun chip(g: Lesson.Line) { area.findViewWithTag<View>("chip")?.let { area.removeView(it) }
         val v = LinearLayout(act).apply { tag = "chip"; contentDescription = "Take the photo"; gravity = Gravity.CENTER_VERTICAL; background = Ui.ripple(Ui.round(0xF02F2F32.toInt(), 22 * dp), 22 * dp); elevation = 8 * dp; setPadding(px(14), 0, px(18), 0)
             addView(ImageView(act).apply { setImageResource(R.drawable.ic_camera); imageTintList = ColorStateList.valueOf(0xFF8DB1FF.toInt()) }, LinearLayout.LayoutParams(px(21), px(21)).apply { marginEnd = px(10) }); addView(act.label(g.text.replaceFirstChar { it.uppercase() }, 14.5f).apply { maxLines = 1; maxWidth = px(340); ellipsize = android.text.TextUtils.TruncateAt.END }) }
@@ -140,12 +141,12 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
         v.setOnClickListener { gone(); shoot(g) }; area.addView(v, FrameLayout.LayoutParams(-2, px(44), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = px(12) })
         v.alpha = 0f; v.translationY = -14 * dp; v.animate().alpha(1f).translationY(0f).setDuration(260).setInterpolator(Ui.EASE).start(); v.postDelayed({ if (v.parent != null) gone() }, 25_000) }
 
-    private fun shoot(gap: Lesson.Line?) { if (Tape.id == null) return; shotAt = Tape.ms; shotGap = gap; act.boardPhoto() }
+    private fun shoot(gap: Lesson.Line?) { unchip(); if (Tape.id == null) return; shotAt = Tape.ms; shotGap = gap; act.boardPhoto() }
     /** The photo that was asked for has been taken. */
     fun shot(from: Uri) { val id = Tape.id ?: now?.id ?: return; val at = shotAt; val gap = shotGap; val app = act.applicationContext
         kotlin.concurrent.thread { val p = runCatching { Photos.take(from) }.getOrNull(); if (p == null) act.runOnUiThread { act.say("This photo can't be used") } else { Lecture.photo(app, id, at, p.id, gap); act.runOnUiThread { act.say("Added to the notes") } } } }
 
-    private fun tab(notes: Boolean) { val p = panel; if (p == null) openPanel(notes) else if (p.notes == notes) p.close() else p.show(notes) }
+    private fun tab(notes: Boolean) { val p = panel; if (p == null) openPanel(notes) else if (p.notes == notes) p.close() else { p.show(notes); if (notes) unchip() } }
 
     /** The notes go on pages of their own at the end of the note. */
     private fun addNotes() { val id = subject ?: return; val l = lesson; val mine = note
@@ -260,7 +261,7 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
             val t = if (panel?.notes == true) Lesson.plain(lesson) else says.joinToString("\n\n") { "${voices.name(voices.who(it.who))} (${Talk.clock(it.at)})\n${it.text}" }
             if (n == "Copy") { act.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Transcript", t)); act.say("Copied") }
             else act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null)) }) { panel = null }
-        panel!!.show(notes); panel!!.open(area); loadSpeech(); if (Tape.id == null) panel!!.mark(position(), true)
+        panel!!.show(notes); panel!!.open(area); if (notes) unchip(); loadSpeech(); if (Tape.id == null) panel!!.mark(position(), true)
     }
 
     private fun voiceMenu(v: View, n: Int) { val s = now ?: return; val every = says.map { it.who }.distinct(); val others = every.map { voices.who(it) }.distinct().filter { it != n }.sorted()
