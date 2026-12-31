@@ -34,6 +34,11 @@ class Assist(private val app: Context, private val note: String) {
     private fun gather(s: Scope, pictures: Int = 10): Stuff {
         val n = full()
         if (s.picked != null) { val typed = s.picked.all { it.typed }; return Stuff(n, if (typed) s.picked.joinToString("\n\n") { it.text ?: "" } else "", if (typed) emptyList() else listOfNotNull(s.shot), "") }
+        val on = if (s.page == null) emptyList() else n.items.filter { it.page == s.page }
+        // A page that is only typed is known word for word; no picture is needed.
+        if (on.isNotEmpty() && on.all { it.typed } && !printed(n, s.page!!)) { fun y(i: Item) = (i.y - Big.ZERO) + (i.pts.y[2] / 2) / i.scale; fun x(i: Item) = i.x - Big.ZERO
+            val rows = ArrayList<ArrayList<Item>>(); for (i in on.sortedBy(::y)) { val r = rows.lastOrNull(); if (r != null && y(i) - y(r[0]) < .5 * i.pts.y[2] / i.scale) r.add(i) else rows.add(arrayListOf(i)) }
+            return Stuff(n, rows.joinToString("\n") { r -> r.sortedBy(::x).joinToString(" ") { it.text ?: "" } }, emptyList(), "") }
         if (s.page != null || n.kind == INFINITE) { val p = Export.reading(app, n, s.page).take(4).map { small(it, 2200) }; if (p.isEmpty()) throw Trouble("There is nothing here yet"); return Stuff(n, "", p, if (p.size > 1) "The pictures show one long page from top to bottom." else "") }
         Reader.printNow(app, note); val parts = store.material(note); val order = n.pages.map { it.id }
         // Writing by hand is seen as it is, as far as that many pictures can be sent; everything else goes as text.
@@ -79,7 +84,7 @@ class Assist(private val app: Context, private val note: String) {
 
     /** Reading comes first and translating second: a model asked for both at once sometimes only does the first. */
     fun translate(s: Scope, to: String): List<Lesson.Line> {
-        val l = lines(gather(s, 12), "Copy out these notes completely, in the language they are written in, and put each line into the form below. Change no words, leave nothing out, add nothing.")
+        val l = lines(gather(s, 12), "Copy out these notes completely, in the language they are written in, and put each line into the form below. A sentence that only goes on in the next row because the page ends there is one line. Change no words, leave nothing out, add nothing.")
         val at = l.indices.filter { l[it].kind != Lesson.Kind.MATHS && l[it].kind != Lesson.Kind.GRAPH }; if (at.isEmpty()) return l; val out = ArrayList(l)
         for (part in at.chunked(60)) { val got = pieces(part.map { l[it].text }, to, " Keep the signs =>, ->, | and : where a piece has them, and translate the words between them."); part.forEachIndexed { n, k -> got[n + 1]?.let { out[k] = tidy(Lesson.Line(l[k].at, l[k].kind, it, l[k].photo)) } } }
         return out
