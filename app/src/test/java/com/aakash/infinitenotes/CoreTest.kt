@@ -321,4 +321,24 @@ class LassoTest {
         org.junit.Assert.assertFalse(A.into(from, "Hindi", from)); org.junit.Assert.assertTrue(A.into("प्रोफेसर ने उन्हें संतुलन (balance) वापस पाने के तरीके से पहचाना।", "Hindi", from)); org.junit.Assert.assertTrue(A.into("यील्ड \\(\\frac{abcdefgh}{ijklmnop}\\) है", "Hindi", from))
         org.junit.Assert.assertFalse(A.into(from, "French", from)); org.junit.Assert.assertTrue(A.into("Le professeur l'a reconnue sur la piste des débutants à sa façon de retrouver son équilibre.", "French", from)); org.junit.Assert.assertTrue(A.into(from, "English", from)); org.junit.Assert.assertTrue(A.into("42", "Tamil", "42"))
     }
+
+    // ---- handwriting
+
+    /** Zigzags that stand on a line, like m and n. */
+    private fun word(x: Float, y: Float, n: Int, tall: Float, tilt: Float) = List(n) { k -> val a = x + k * tall * 1.1f
+        com.aakash.infinitenotes.core.Hand.Path(FloatArray(21) { a + it * tall * .04f }, FloatArray(21) { q -> y + (a + q * tall * .04f - x) * tilt - tall * (1 - kotlin.math.abs((q % 10) - 5) / 5f).let { u -> if (q == 20) 0f else u } }) }
+
+    @org.junit.Test fun handwritingIsStraightened() { val H = com.aakash.infinitenotes.core.Hand
+        val p = word(100f, 205f, 5, 22f, .08f) + word(260f, 222f, 4, 22f, .02f) + word(110f, 262f, 6, 22f, -.06f) + word(300f, 250f, 3, 22f, .05f)
+        val l = H.lines(p); org.junit.Assert.assertEquals(2, l.size); org.junit.Assert.assertEquals(listOf(2, 2), l.map { it.words.size })
+        val t = H.tidy(p, 40f to 40f, 900f, false); val feet = t.map { it.b }
+        for (k in 0 until 9) org.junit.Assert.assertEquals(199f, feet[k], 3f); for (k in 9 until 18) org.junit.Assert.assertEquals(239f, feet[k], 25f)
+        org.junit.Assert.assertEquals("a common left edge", t[0].l.toDouble(), t[9].l.toDouble(), 2.5); org.junit.Assert.assertEquals(p.size, t.size)
+        // Tidying twice changes nothing more.
+        val again = H.tidy(t, 40f to 40f, 900f, false); for (k in p.indices) { org.junit.Assert.assertEquals(t[k].b, again[k].b, 2f); org.junit.Assert.assertEquals(t[k].l, again[k].l, 4f) }
+    }
+    @org.junit.Test fun newWordsJoinTheirLine() { val H = com.aakash.infinitenotes.core.Hand
+        val (_, a) = H.settle(word(100f, 200f, 5, 22f, .05f), null, null, true, false)!!; val w = word(270f, 212f, 4, 22f, .06f); org.junit.Assert.assertTrue(H.follows(a, w)); org.junit.Assert.assertFalse(H.follows(a, word(100f, 250f, 4, 22f, 0f)))
+        val (t, b) = H.settle(w, a, null, true, false)!!; for (k in t) org.junit.Assert.assertEquals(a.foot, k.b, 3f); org.junit.Assert.assertEquals(a.foot, b.foot, .01f); org.junit.Assert.assertTrue(b.r > a.r)
+    }
 }

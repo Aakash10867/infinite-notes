@@ -43,7 +43,7 @@ class Neat(private val v: PageView) {
     enum class Way(val label: String, val icon: Int) { ALIGN("Align", R.drawable.ic_align), SHAPE("Neaten", R.drawable.ic_clean), TEXT("To text", R.drawable.ic_to_text) }
 
     /** One piece of writing and the text it becomes. */
-    class Block(val ink: List<Item>, val l: Float, val r: Float, val foot: Float, val end: Float, val tall: Float, var text: String = "")
+    class Block(val ink: List<Item>, val l: Float, val r: Float, val foot: Float, val end: Float, val tall: Float, val rows: Int, var text: String = "")
 
     inner class Sweep(val all: List<Item>, val frame: Frame, val whole: Boolean, var way: Way) {
         val at = all.associateWith { val p = frame.path(it); (p.t + p.b) / 2 }
@@ -102,7 +102,7 @@ class Neat(private val v: PageView) {
             val home = sets.lastOrNull { s -> val z = s.last(); val d = y - z.base.at(z.mid); d < max(1.8f * usual, 3.4f * l.base.tall) && min(l.r, s.maxOf { it.r }) - max(l.l, s.minOf { it.l }) > -4 * l.base.tall && (l.solid || z.solid || l.base.tall / z.base.tall in .6f..1.65f) }
             if (home != null) home.add(l) else sets.add(arrayListOf(l)) }
         return sets.map { s -> val on = s.flatMap { it.on }; val first = s.first(); val last = s.last(); val tall = s.map { it.base.tall }.sorted()[s.size / 2]
-            Block(on.map { ink[it] }, on.minOf { paths[it].l }, on.maxOf { paths[it].r }, first.base.at(first.mid), last.base.at(last.mid), tall) }.let { b -> if (b.size <= 10) b else b.sortedByDescending { it.ink.size }.take(10).sortedBy { it.foot } }
+            Block(on.map { ink[it] }, on.minOf { paths[it].l }, on.maxOf { paths[it].r }, first.base.at(first.mid), last.base.at(last.mid), tall, s.size) }.let { b -> if (b.size <= 10) b else b.sortedByDescending { it.ink.size }.take(10).sortedBy { it.foot } }
     }
 
     private fun picture(b: Block, f: Frame): Bitmap {
@@ -116,8 +116,12 @@ class Neat(private val v: PageView) {
     private fun set(blocks: List<Block>, f: Frame): List<Item> {
         val q = v.unit; val out = ArrayList<Item>(); val talls = blocks.map { it.tall }.sorted(); val usual = talls[talls.size / 2]; var under = Float.NEGATIVE_INFINITY; val placed = ArrayList<FloatArray>()
         for (b in blocks) {
-            val size = ((if (b.tall / usual in .75f..1.35f) usual else b.tall) / .54f).coerceIn(15f, 90f)
+            // Capitals fill the whole height that small letters only half fill.
+            val high0 = b.text.count { it.isUpperCase() } > .6f * b.text.count { it.isLetter() }
+            val size = ((if (b.tall / usual in .75f..1.35f) usual else b.tall) / (if (high0) .72f else .54f)).coerceIn(15f, 90f)
             val step = f.ruled?.second?.takeIf { it > 8 }; val line = if (step != null) kotlin.math.ceil(size * 1.18f / step) * step else size * 1.35f
+            // Room that was only the space between lines of writing is not an empty line.
+            if (b.rows > 1 && line > .7f * (b.end - b.foot) / (b.rows - 1)) b.text = b.text.replace(Regex("\n\\s*\n"), "\n")
             var foot = if (step != null) f.ruled!!.first + max(0, Math.round((b.foot - f.ruled.first) / step)) * step - 5 else b.foot
             val beside: Float? = blocks.filter { it !== b && it.l > b.r && it.foot < b.end + b.tall && it.end > b.foot - b.tall }.minOfOrNull { it.l }
             val wide: Float = if (beside != null) beside - b.l - 12 else if (f.page != null) PAGE_W.toFloat() - 36 - b.l else max((b.r - b.l) * 1.1f, 260f)
@@ -176,7 +180,7 @@ class Neat(private val v: PageView) {
     private val live get() = guide || align || shape
     private val fresh = ArrayList<Item>()
     private var now: Hand.Now? = null; private var here: Frame? = null; private var guideAt = 0L; private var step = 0f
-    private var last: Item? = null
+    private var last: Item? = null; private var lastEnd = 0f
     private val pause = Runnable { if (text) hear() else settle() }
 
     fun penDown() { v.removeCallbacks(pause) }
@@ -208,18 +212,18 @@ class Neat(private val v: PageView) {
         val (ink, f) = taken() ?: return; val note = v.note; val before = last?.text ?: ""
         work.execute {
             val paths = ink.map(f::path); val rows = Hand.lines(paths).filter { it.base.tall in 5f..160f && it.on.isNotEmpty() }.sortedBy { it.on.min() }
-            val said = rows.map { r -> runCatching { Reader.hear(listOf(r.on.sorted().map { paths[it] to ink[it].pts.t }), before).firstOrNull() }.getOrNull() }
+            val said = rows.map { r -> runCatching { Reader.hear(listOf(r.on.sorted().map { paths[it] to ink[it].pts.t }), before).firstOrNull() }.getOrNull()?.trim() }
             v.post { if (v.note != note || !text) return@post; val there = v.scene.items.toHashSet()
                 rows.forEachIndexed { n, r -> val t = said[n]; val on = r.on.map { ink[it] }; if (!t.isNullOrBlank() && on.all { it in there }) type(t, on, r, f) } }
         }
     }
     private fun type(t: String, ink: List<Item>, r: Hand.Line, f: Frame) {
-        val foot = r.base.at(r.mid); val was = last?.takeIf { l -> l.page == f.page?.id && v.scene.items.any { it === l } }
+        val foot = r.base.at(r.mid); val now = r.r; val was = last?.takeIf { l -> l.page == f.page?.id && v.scene.items.any { it === l } }
         if (was != null) { val k = f.f / was.scale; val line = (was.pts.y[2] * k).toFloat(); val x = ((was.x - f.x0) * f.f).toFloat(); val rows = Type.lay(was).lineCount
             val end = ((was.y - f.y0) * f.f + (Type.rise(was.width) + (rows - 1) * was.pts.y[2]) * k).toFloat(); val d = foot - end
-            val join = if (abs(d) < .62f * line && r.l > x) " " else if (d in .5f * line..1.7f * line && abs(r.l - x) < 80) "\n" else null
-            if (join != null) { val s = was.text + join + t; val new = v.typed(s, was.x, was.y, was.scale, was.width, was.pts.x[1], was.pts.y[2], was.page, Type.tall(s, was.width, was.pts.x[1], was.pts.y[2])).with(color = was.color).also(Ink::shape); last = new; v.trade(ink + was, listOf(new)); return } }
-        val new = v.typedAt(t, screenX(r.l, f), screen(foot, f)).with(color = tone(ink)).also(Ink::shape); last = new; v.trade(ink, listOf(new))
+            val on = r.l > lastEnd - r.base.tall; val join = if (abs(d) < .62f * line && on) " " else if (d in -.1f * line..1.7f * line && !on && abs(r.l - x) < 80) "\n" else null
+            if (join != null) { val s = was.text + join + t; val new = v.typed(s, was.x, was.y, was.scale, was.width, was.pts.x[1], was.pts.y[2], was.page, Type.tall(s, was.width, was.pts.x[1], was.pts.y[2])).with(color = was.color).also(Ink::shape); last = new; lastEnd = now; v.trade(ink + was, listOf(new)); return } }
+        val new = v.typedAt(t, screenX(r.l, f), screen(foot, f)).with(color = tone(ink)).also(Ink::shape); last = new; lastEnd = now; v.trade(ink, listOf(new))
     }
 
     companion object { const val BLUE = 0xFF3E7BFA.toInt(); private const val STAY = 3500L }
