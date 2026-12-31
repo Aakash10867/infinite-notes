@@ -40,7 +40,7 @@ class AssistPanel(private val act: MainActivity, private val host: FrameLayout, 
     private var second = false
     /** Translated as running text, not as a page that looks the same. */
     private var plain = false
-    private val chips = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(16), 0, px(16), 0) }
+    private val chips = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(16), px(2), px(16), px(8)) }
     private val body = LinearLayout(act).apply { orientation = VERTICAL; setPadding(0, px(4), 0, px(28)) }
     private val scroll = ScrollView(act).apply { isVerticalScrollBarEnabled = false; isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(px(18)); addView(body) }
     private val foot = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(10), px(6), px(10), px(12)) }
@@ -63,7 +63,7 @@ class AssistPanel(private val act: MainActivity, private val host: FrameLayout, 
 
     // ---------------------------------------------------------------- pieces
 
-    private fun chip(t: String, on: Boolean, menu: Boolean = false, f: (View) -> Unit) = chips.addView(act.label(if (menu) "$t  ▾" else t, 14f, if (on) Ui.TEXT else Ui.SOFT, on).apply { gravity = Gravity.CENTER; contentDescription = t; setPadding(px(14), 0, px(14), 0); background = Ui.ripple(Ui.round(if (on) 0xFF3A4A70.toInt() else 0xFF2A2A2D.toInt(), 17 * dp), 17 * dp); setOnClickListener(f) }, LayoutParams(-2, px(34)).apply { marginEnd = px(8); topMargin = px(2); bottomMargin = px(8) })
+    private fun chip(t: String, on: Boolean, menu: Boolean = false, f: (View) -> Unit) = chips.addView(act.label(if (menu) "$t  ▾" else t, 14f, if (on) Ui.TEXT else Ui.SOFT, on).apply { gravity = Gravity.CENTER; contentDescription = t; setPadding(px(14), 0, px(14), 0); background = Ui.ripple(Ui.round(if (on) 0xFF3A4A70.toInt() else 0xFF2A2A2D.toInt(), 17 * dp), 17 * dp); setOnClickListener(f) }, LayoutParams(-2, px(34)).apply { marginEnd = px(8) })
     private fun button(t: String, icon: Int, main: Boolean = false, f: () -> Unit) = foot.addView(LinearLayout(act).apply { gravity = Gravity.CENTER; contentDescription = "$t assist"; background = Ui.ripple(if (main) Ui.round(0xFF3E7BFA.toInt(), 24 * dp) else null, 24 * dp); springy(.96f)
         addView(ImageView(act).apply { setImageResource(icon); imageTintList = ColorStateList.valueOf(Ui.TEXT) }, LayoutParams(px(18), px(18)).apply { marginEnd = px(8) }); addView(act.label(t, 15f, bold = true).apply { maxLines = 1 }); setOnClickListener { f() } }, LayoutParams(0, px(48), if (main) 1.5f else 1f).apply { marginStart = px(3); marginEnd = px(3) })
     private fun word(t: String, color: Int = Ui.SOFT) = act.label(t, 15f, color).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f); setPadding(px(34), px(44), px(34), px(10)) }

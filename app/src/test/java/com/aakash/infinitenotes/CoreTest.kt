@@ -316,4 +316,9 @@ class LassoTest {
         org.junit.Assert.assertEquals(listOf(2, 0), A.best(listOf("beta and risk", "the weather", "beta beta measures market risk premium", "nothing"), A.terms("What is the risk premium of beta?"), 5))
     }
     @org.junit.Test fun looseLines() { val l = com.aakash.infinitenotes.core.Lesson.loose("# Bonds\n- fall when rates rise [p2]\n= A plain sentence\n[p3] says more\n$ x^2"); org.junit.Assert.assertEquals(listOf("TOPIC", "POINT", "TEXT", "POINT", "MATHS"), l.map { it.kind.name }) }
+
+    @org.junit.Test fun copiesAreNotTranslations() { val A = com.aakash.infinitenotes.core.Answers; val from = "The professor recognized her on the novice slope by how she recovered her balance."
+        org.junit.Assert.assertFalse(A.into(from, "Hindi", from)); org.junit.Assert.assertTrue(A.into("प्रोफेसर ने उन्हें संतुलन (balance) वापस पाने के तरीके से पहचाना।", "Hindi", from)); org.junit.Assert.assertTrue(A.into("यील्ड \\(\\frac{abcdefgh}{ijklmnop}\\) है", "Hindi", from))
+        org.junit.Assert.assertFalse(A.into(from, "French", from)); org.junit.Assert.assertTrue(A.into("Le professeur l'a reconnue sur la piste des débutants à sa façon de retrouver son équilibre.", "French", from)); org.junit.Assert.assertTrue(A.into(from, "English", from)); org.junit.Assert.assertTrue(A.into("42", "Tamil", "42"))
+    }
 }

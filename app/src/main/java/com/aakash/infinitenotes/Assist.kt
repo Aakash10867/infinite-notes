@@ -72,13 +72,21 @@ class Assist(private val app: Context, private val note: String) {
 
     // ---------------------------------------------------------------- translating
 
-    fun translate(s: Scope, to: String) = lines(gather(s, 12), "Translate these notes into $to. Translate the meaning in natural, simple language, sentence by sentence, leaving nothing out and adding nothing. Keep the structure. Names, formulas, numbers and code stay as they are; a technical term that students know in English may stay in English in brackets after its translation.")
+    /** Asks for numbered pieces in another language, and asks the strongest model if they come back as they were. */
+    private fun pieces(l: List<String>, to: String, more: String = ""): Map<Int, String> { val from = l.joinToString("\n"); val ask = PIECES.format(to) + more + "\n\n" + l.mapIndexed { n, t -> "${n + 1} | ${t.replace('\n', ' ')}" }.joinToString("\n") + "\n\nNow give all ${l.size} pieces in $to:"
+        for (hard in listOf(false, true)) { val got = Answers.pieces(Ai.ask(app, ask, hard = hard, brisk = hard)); if (got.isNotEmpty() && Answers.into(got.values.joinToString("\n"), to, from)) return got; android.util.Log.i("AI", "not in $to: ${got.values.joinToString(" ").take(80)}") }
+        throw Trouble("This couldn't be translated") }
+
+    /** Reading comes first and translating second: a model asked for both at once sometimes only does the first. */
+    fun translate(s: Scope, to: String): List<Lesson.Line> {
+        val l = lines(gather(s, 12), "Copy out these notes completely, in the language they are written in, and put each line into the form below. Change no words, leave nothing out, add nothing.")
+        val at = l.indices.filter { l[it].kind != Lesson.Kind.MATHS && l[it].kind != Lesson.Kind.GRAPH }; if (at.isEmpty()) return l; val out = ArrayList(l)
+        for (part in at.chunked(60)) { val got = pieces(part.map { l[it].text }, to, " Keep the signs =>, ->, | and : where a piece has them, and translate the words between them."); part.forEachIndexed { n, k -> got[n + 1]?.let { out[k] = tidy(Lesson.Line(l[k].at, l[k].kind, it, l[k].photo)) } } }
+        return out
+    }
 
     /** Text boxes keep their places: each gets its own translation. */
-    fun boxes(items: List<Item>, to: String): Map<String, String> {
-        val got = Answers.pieces(Ai.ask(app, PIECES.format(to) + "\n\n" + items.mapIndexed { n, i -> "${n + 1} | ${i.text!!.replace('\n', ' ')}" }.joinToString("\n")))
-        return items.mapIndexedNotNull { n, i -> got[n + 1]?.takeIf { it.isNotEmpty() }?.let { i.id to it } }.toMap().ifEmpty { throw Trouble("This couldn't be translated") }
-    }
+    fun boxes(items: List<Item>, to: String): Map<String, String> { val got = pieces(items.map { it.text!! }, to); return items.mapIndexedNotNull { n, i -> got[n + 1]?.takeIf { it.isNotEmpty() }?.let { i.id to it } }.toMap() }
 
     /** One paragraph on a printed page: where it is, how large its letters are, and its colours. */
     private class Block(val text: String, val at: RectF, val high: Float, val rows: Int)
@@ -92,8 +100,7 @@ class Assist(private val app: Context, private val note: String) {
         val p = n.pages.first { it.id == page }; val b = Export.reading(app, n, page).firstOrNull()?.let { small(it, 2300) } ?: return null; val w = b.width.toFloat(); val h = b.height.toFloat()
         val all = Reader.lines(b).mapNotNull { k -> val t = k.joinToString(" ") { it.text }; val l = k.filter { !it.at.isEmpty }; if (l.isEmpty() || t.count { it.isLetter() } < 2) null else Block(t, RectF(l.minOf { it.at.left } * w, l.minOf { it.at.top } * h, l.maxOf { it.at.right } * w, l.maxOf { it.at.bottom } * h), l.map { it.at.height() * h }.sorted()[l.size / 2], l.size) }
         if (all.size < 2 && all.sumOf { it.text.length } < 40) return null
-        val got = Answers.pieces(Ai.ask(app, PIECES.format(to) + " The pieces are the paragraphs, labels and headings of one page and were read by a machine: correct clear misreadings silently. Repeat a piece unchanged when it is a formula, a number, a name or code.\n\n" + all.mapIndexed { i, k -> "${i + 1} | ${k.text}" }.joinToString("\n")))
-        if (got.isEmpty()) throw Trouble("This page couldn't be translated")
+        val got = pieces(all.map { it.text }, to, " The pieces are the paragraphs, labels and headings of one page and were read by a machine: correct clear misreadings silently. Repeat a piece unchanged only when it is nothing but a formula, a number, a name or code.")
         val usual = all.map { it.high }.sorted()[all.size / 2]
         val out = b.copy(Bitmap.Config.ARGB_8888, true); val c = Canvas(out); val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         for ((i, k) in all.withIndex()) { val t = got[i + 1] ?: continue; if (t == k.text) continue

@@ -32,6 +32,19 @@ object Answers {
             if (p == null && l == null && note == 0) null else Source(note, p?.groupValues?.get(1)?.toInt() ?: 0, l?.groupValues?.get(1)?.toInt() ?: 0, c?.split(':')?.fold(0L) { a, y -> a * 60 + y.toLong() }?.times(1000) ?: -1) } }
     fun untag(t: String) = t.replace(TAG, "").replace(Regex(" +([.,;:])"), "$1").replace(Regex(" {2,}"), " ").trim()
 
+    /** Whether [text] can be in the language [to]. A model now and then only copies what it should translate: that shows in the letters, or, where the letters are the same, in the words of [from]. */
+    fun into(text: String, to: String, from: String): Boolean {
+        val plain = text.replace(Regex("""\\\\\(.*?\\\\\)|\\([^()]*\\)"""), " "); val letters = plain.filter { it.isLetter() }; if (letters.length < 4) return true
+        fun share(vararg s: Character.UnicodeScript) = letters.count { Character.UnicodeScript.of(it.code) in s } / letters.length.toDouble()
+        return when (to) {
+            "Hindi", "Marathi" -> share(Character.UnicodeScript.DEVANAGARI) > .4; "Bengali" -> share(Character.UnicodeScript.BENGALI) > .4; "Gujarati" -> share(Character.UnicodeScript.GUJARATI) > .4; "Kannada" -> share(Character.UnicodeScript.KANNADA) > .4; "Malayalam" -> share(Character.UnicodeScript.MALAYALAM) > .4
+            "Punjabi" -> share(Character.UnicodeScript.GURMUKHI) > .4; "Tamil" -> share(Character.UnicodeScript.TAMIL) > .4; "Telugu" -> share(Character.UnicodeScript.TELUGU) > .4; "Urdu", "Arabic" -> share(Character.UnicodeScript.ARABIC) > .4
+            "Chinese" -> share(Character.UnicodeScript.HAN) > .3; "Japanese" -> share(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA) > .3
+            "English" -> share(Character.UnicodeScript.LATIN) > .6
+            else -> { val old = Words.of(from).filter { it.length > 3 }.toSet(); val new = Words.of(plain).filter { it.length > 3 }; new.size < 4 || old.isEmpty() || new.count { it in old } < new.size * .6 }
+        }
+    }
+
     private val COMMON = "a an and are as at be been but by can could did do does for from had has have he her his how i if in into is it its me my no not of on or our she should so than that the their them then there these they this those to was we were what when where which who why will with would you your about explain tell give".split(' ').toSet()
     fun terms(q: String) = Words.of(q).filter { it.length > 1 && it !in COMMON }.distinct()
 
