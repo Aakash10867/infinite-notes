@@ -228,16 +228,21 @@ class PageView(context: Context, private val store: Store) :
 
     /** Gives sheets another size, in millimetres. Writing that would fall off the bottom is made smaller to fit. */
     fun setSize(w: Double, tall: Double, all: Boolean) {
-        val st = stack ?: return; val now = current; val h = PaperSize.height(w, tall); val gone = ArrayList<Item>(); val new = ArrayList<Item>()
+        val now = current
+        // Trying one size after another always starts from the page as it was, and is one step for Undo.
+        if (sized != null && undos.lastOrNull() === sized && sizedFor == (if (all) -1 else now)) { undo(); redos.clear() }
+        val st = stack ?: return; val h = PaperSize.height(w, tall); val gone = ArrayList<Item>(); val new = ArrayList<Item>()
         val pages = st.pages.mapIndexed { n, p ->
             if (p.pdf != null || !all && n != now) return@mapIndexed p
             val ink = inkOn(p.id); val end = ink.maxOfOrNull { (it.y - Big.ZERO) + it.bottom / it.scale } ?: 0.0
             if (end > h && end > 0) { val m = Lasso.Move(Big.ZERO, Big.ZERO, Big.ZERO, Big.ZERO, (h - 12) / end); gone.addAll(ink); ink.mapTo(new) { m.apply(it).also(Ink::shape) } }
             p.with(h = h, mm = w)
         }
-        setPages(pages, removed = gone, added = new)
+        setPages(pages, removed = gone, added = new); sized = undos.last(); sizedFor = if (all) -1 else now
         look(Camera(camera.x, camera.y, fitScale)); jump(now)
     }
+    private var sized: Edit? = null
+    private var sizedFor = -1
 
     /** Pages that were added by themselves at the end of an endless note, in case Undo and Redo need them again. */
     private val grown = HashMap<String, Page>()

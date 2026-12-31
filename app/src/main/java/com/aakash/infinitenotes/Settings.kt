@@ -174,7 +174,7 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
         val head = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(if (what == start) 26 else 12), px(10), px(14), 0) }
         if (what != start) head.addView(act.iconButton(R.drawable.ic_back, "Back in settings", Ui.TEXT) { up() })
         head.addView(act.label(when (what) { STYLE -> "New notes"; TOOLBAR -> "Toolbar"; else -> "Settings" }, 21f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
-        if (what == TOOLBAR) head.addView(act.label("Reset", 15f, bold = true).apply { gravity = Gravity.CENTER; background = Ui.ripple(Ui.round(0xFF3A3A3D.toInt(), 18 * dp), 18 * dp); setOnClickListener { set.resetTools(); changed(); show(TOOLBAR, 0) } }, LinearLayout.LayoutParams(px(76), px(36)).apply { marginEnd = px(8) })
+        if (what == TOOLBAR) head.addView(act.label("Reset", 15f, bold = true).apply { gravity = Gravity.CENTER; contentDescription = "Reset"; background = Ui.ripple(Ui.round(0xFF3A3A3D.toInt(), 18 * dp), 18 * dp); setOnClickListener { set.resetTools(); changed(); show(TOOLBAR, 0) } }, LinearLayout.LayoutParams(px(76), px(36)).apply { marginEnd = px(8) })
         if (what == start) head.addView(act.iconButton(R.drawable.ic_close, "Close settings", Ui.TEXT, 40, 11) { panel.close() })
         page.addView(head, LinearLayout.LayoutParams(-1, px(66)))
         when (what) { STYLE -> style(page); TOOLBAR -> toolbar(page); else -> home(page) }
