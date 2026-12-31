@@ -120,7 +120,8 @@ object Reader {
         val out = ArrayList<Line>()
         for (d in depths) {
             val ink = d.sortedBy { it.z }; val x0 = if (s.page != null) Big.ZERO else ink[0].x; val y0 = if (s.page != null) Big.ZERO else ink[0].y; val f = if (s.page != null) 1.0 else ink[0].scale
-            fun x(i: Item, v: Float) = (((i.x - x0) + v / i.scale) * f).toFloat(); fun y(i: Item, v: Float) = (((i.y - y0) + v / i.scale) * f).toFloat()
+            fun x(i: Item, v: Float) = (((i.x - x0) + v / i.scale) * f).toFloat()
+            fun y(i: Item, v: Float) = (((i.y - y0) + v / i.scale) * f).toFloat()
             val marks = ink.map { i -> Rows.Mark(x(i, i.pts.x.min()), y(i, i.pts.y.min()), x(i, i.pts.x.max()), y(i, i.pts.y.max())) }
             var before = ""
             for (row in Rows.of(marks)) {
