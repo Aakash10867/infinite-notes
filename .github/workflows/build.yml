@@ -62,7 +62,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { path: out, merge-multiple: true }
-      # One commit, replaced each time, so old APKs never pile up in the repo.
+      # The app goes to Releases, where a file may be up to 2 GB. In the repo itself the limit is 100 MB.
+      - run: |
+          gh release view app >/dev/null 2>&1 || gh release create app --title "Infinite Notes" --notes "The newest build of the app." --target ${{ github.sha }}
+          gh release upload app out/InfiniteNotes.apk --clobber
+          gh release edit app --notes "Build ${{ github.run_number }} from ${{ github.sha }}"
+          rm out/InfiniteNotes.apk
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+      # Pictures and logs of the check: one commit, replaced each time.
       - run: |
           cd out && git init -q -b builds && git add -A
           git -c user.name=build -c user.email=build@users.noreply.github.com commit -qm "Build ${{ github.run_number }} from ${{ github.sha }}"

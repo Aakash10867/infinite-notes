@@ -61,6 +61,8 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
     private var shown = false
     private var panel: SpeechPanel? = null
     private var order: List<Pair<Long, Item>> = emptyList()
+    /** Where the notes of the chosen lecture stand in the note. */
+    private var placings: List<Store.Placing> = emptyList()
     private val folder = act.getSharedPreferences("voices", Context.MODE_PRIVATE)
 
     val bar = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Color.WHITE); setPadding(px(10), 0, px(8), 0); contentDescription = "Recording bar"; isClickable = true }
@@ -85,21 +87,20 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
     private fun name(s: Float) = (if (s % 1f == 0f) "${s.toInt()}" else "$s") + "×"
     private fun pace(s: Float) { pace.text = name(s); player?.let { if (it.isPlaying) it.playbackParams = it.playbackParams.setSpeed(s) } }
 
-    private val taped: () -> Unit = { val wasMine = Tape.id == null; refresh(); if (Tape.id != null) { waiting = Tape.id; show(true) } else if (wasMine) load(pick = true); if (Tape.id == null) unchip() }
+    private val taped: () -> Unit = { val wasMine = Tape.id == null; refresh(); if (Tape.id != null) show(true) else if (wasMine) load(pick = true); if (Tape.id == null) unchip() }
     private val heard: () -> Unit = { loadSpeech() }
-    private val taught: () -> Unit = { loadLesson() }
+    private val taught: () -> Unit = { loadLesson(); place() }
     /** What the panel is about: the recording being made, or the chosen one. */
     private val subject get() = Tape.id ?: now?.id
 
     fun open(id: String) {
         if (id != note) { halt(); note = id; now = null; says = emptyList(); all = emptyList(); panel?.close(now = true); show(Tape.id != null, quick = true) }
-        Tape.watch.add(taped); Speech.watch.add(heard); Lecture.watch.add(taught); load()
+        Tape.watch.add(taped); Speech.watch.add(heard); Lecture.watch.add(taught); load(); place()
     }
 
     private fun load(pick: Boolean = false, then: () -> Unit = {}) = store.sounds(note) { l ->
         all = l; val done = l.filter { it.id != Tape.id }
         now = (if (pick) done.lastOrNull() else null) ?: done.find { it.id == now?.id } ?: done.lastOrNull()
-        act.soundButton.visibility = if (l.isEmpty()) View.GONE else View.VISIBLE
         if (l.isEmpty() && Tape.id == null) show(false)
         refresh(); loadSpeech(); then()
     }
@@ -117,19 +118,17 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
     private var early = false
     private var finished = false
     private var asked = HashSet<Lesson.Line>()
-    private var waiting: String? = null
     private var shotAt = 0L
     private var shotGap: Lesson.Line? = null
 
     private fun loadLesson() { val id = subject ?: return
         store.oneSound(id) { f -> if (f == null || subject != id) return@oneSound
-            store.taught(id) { live, whole, shots -> if (subject != id) return@taught
+            store.placings(id) { if (subject == id) placings = it }; store.taught(id) { live, whole, shots -> if (subject != id) return@taught
                 val taping = Tape.id != null; lesson = (if (whole != null && !early) whole else live)?.lines ?: emptyList(); finished = whole != null
                 val trouble = Lecture.trouble ?: Speech.trouble
                 val state = when { whole != null -> if (early) "From class" else ""; !f.notes -> ""; trouble != null -> trouble; taping -> "Live"; f.said -> "Finishing…"; else -> "Listening…" }
                 val say = when { !f.notes -> if (taping) "Lecture notes are off. Turn them on in AI settings" else ""; whole != null -> "There was nothing to note"; taping -> "Notes appear here every few minutes"; else -> trouble ?: "Making the notes…" }
-                panel?.teach(lesson, shots.associate { it.n to it.file }, say, !f.notes && !taping, whole != null, state)
-                if (whole != null && waiting == id) { waiting = null; if (whole.lines.isNotEmpty() && panel?.notes != true) act.snack("Lecture notes are ready", "Open") { early = false; openPanel(true) } }
+                panel?.teach(lesson, shots.associate { it.n to it.file }, say, !f.notes && !taping, whole != null, state, whole != null && !early && placings.any(page::holds))
                 // The professor points at something: a quiet offer to photograph it, once.
                 if (taping) lesson.lastOrNull { it.gap }?.let { g -> if (Tape.ms - g.at < 8 * 60_000 && asked.none { it.at == g.at }) { asked.add(g); if (panel?.notes != true) chip(g) } } } } }
 
@@ -148,17 +147,30 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
 
     private fun tab(notes: Boolean) { val p = panel; if (p == null) openPanel(notes) else if (p.notes == notes) p.close() else { p.show(notes); if (notes) unchip() } }
 
-    /** The notes go on pages of their own at the end of the note. */
-    private fun addNotes() { val id = subject ?: return; val l = lesson; val mine = note
-        store.taught(id) { _, whole, shots -> val need = l.mapNotNull { it.photo.takeIf { n -> n > 0 } }.toSet()
+    /** Puts the finished notes of [q] at the end of the note, in place of earlier ones that nobody has touched. */
+    private fun put(q: Sound, l: List<Lesson.Line>?, then: () -> Unit = {}) { val mine = note
+        store.taught(q.id) { _, whole, shots -> store.placings(q.id) { old -> val all = l ?: whole?.lines ?: emptyList(); if (all.none { !it.gap }) { store.placed(q.id, null); then(); return@placings }; val need = all.mapNotNull { it.photo.takeIf { n -> n > 0 } }.toSet()
             kotlin.concurrent.thread { val pics = shots.filter { it.n in need }.mapNotNull { s -> val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }; android.graphics.BitmapFactory.decodeFile(Photos.file(s.file).path, o); if (o.outWidth > 0) s.n to Photos.Pic(s.file, o.outWidth, o.outHeight) else null }.toMap()
-                act.runOnUiThread { if (note == mine) { panel?.close(); page.addLesson(whole?.title ?: "", l, pics); act.snack("Notes added", "Undo") { page.undo() } } } } } }
+                act.runOnUiThread { if (note == mine && page.loaded) { val had = old.filter(page::holds)
+                    val p = page.addLesson(q.title.ifEmpty { whole?.title ?: "" }, java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(q.began)), all, pics, had)
+                    store.placed(q.id, p, old); if (subject == q.id) placings = listOf(p); act.snack("Lecture notes added", listOf("Open" to { panel?.close(); page.goTo(p) }, "Undo" to { page.takeBack(p); loadLesson() })); then() } } } } } }
+
+    private var placing = false
+    private var round = 0
+    /** Finished notes come into the note by themselves, as soon as nobody is in the middle of writing. */
+    private fun place() { if (placing || Tape.id != null && Tape.note == note) return; placing = true; val mine = note
+        store.unplaced(note) { l -> placing = false; val q = l.firstOrNull(); if (q == null || note != mine) return@unplaced
+            if (!page.calm) { bar.removeCallbacks(again); bar.postDelayed(again, 2000); return@unplaced }
+            placing = true; val turn = ++round; bar.postDelayed({ if (placing && turn == round) { placing = false; place() } }, 10_000); put(q, null) { placing = false; loadLesson(); place() } } }
+    private val again = Runnable { place() }
+
+    private fun addNotes() { val id = subject ?: return; val q = all.find { it.id == id } ?: return; val there = placings.lastOrNull(page::holds)
+        panel?.close(); if (there != null && !early) page.goTo(there) else put(q, lesson) { loadLesson() } }
 
     private fun versions(v: View) { val id = subject ?: return
         Panel.menu(frame, v, listOfNotNull(if (finished) Choice("Finished notes", checked = !early) { early = false; loadLesson() } else null, if (finished) Choice("Notes from class", checked = early) { early = true; loadLesson() } else null,
             if (finished) Choice("Make again") { early = false; Lecture.make(act.applicationContext, id); bar.postDelayed({ loadLesson() }, 300) } else null, Choice("AI settings") { act.aiSettings() })) }
 
-    fun toggle() = show(!shown)
     private fun show(on: Boolean, quick: Boolean = false) {
         if (!on && !quick && Tape.id != null) { act.say("Still recording"); return }
         if (!on) { halt(); panel?.close(); page.later = null }
@@ -222,13 +234,15 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
 
     // ---------------------------------------------------------------- making
 
-    fun record() {
-        if (Tape.id != null) { show(true); return }
+    private var more9: Sound? = null
+    /** Records the next lecture, or goes on with [more]. */
+    fun record(more: Sound? = null) {
+        if (Tape.id != null) { show(true); return }; more9 = more
         val need = listOfNotNull(Manifest.permission.RECORD_AUDIO, if (android.os.Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null).filter { act.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (Manifest.permission.RECORD_AUDIO in need) { act.requestPermissions(need.toTypedArray(), 16); return }
-        halt(); panel?.close(); early = false; asked.clear(); Tape.start(act.applicationContext, note)
+        halt(); panel?.close(); early = false; asked.clear(); Tape.start(act.applicationContext, note, more)
     }
-    fun allowed() { if (act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) record() else act.say("Allow the microphone to record") }
+    fun allowed() { if (act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) record(more9) else act.say("Allow the microphone to record") }
 
     /** A sound file from elsewhere becomes a recording of this note. */
     fun take(from: Uri) {
@@ -237,20 +251,54 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
         kotlin.concurrent.thread {
             val to = Sound.file(app, id); val long = runCatching { Importer.take(app, from, to) { p -> act.runOnUiThread { if (note == mine && Tape.id == null) time.text = "${(p * 100).toInt()}%" } } }.onFailure { android.util.Log.e("AI", "import", it) }.getOrDefault(0L)
             if (long < 500) { to.delete(); act.runOnUiThread { act.say("There is no sound in this file"); if (note == mine) load() } }
-            else { store.addSound(Sound(id, mine, title, System.currentTimeMillis(), long, emptyList(), false, "", false, Prefs.get(act).lecture)); waiting = id; store.background { Speech.catchUp(app) }; act.runOnUiThread { if (note == mine) { halt(); load(pick = true) } } }
+            else { store.addSound(Sound(id, mine, title, System.currentTimeMillis(), long, emptyList(), false, "", false, Prefs.get(act).lecture)); store.background { Speech.catchUp(app) }; act.runOnUiThread { if (note == mine) { halt(); load(pick = true) } } }
         }
     }
 
     // ---------------------------------------------------------------- menus
 
     private fun title(s: Sound) = s.title.ifEmpty { java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.getDefault()).format(java.util.Date(s.began)) }
+    private fun rename(s: Sound) = Panel.ask(frame, "Name", title(s), null) { t, _ -> store.nameSound(s.id, t); load() }
+    private fun share(s: Sound) { val f = File(Export.folder(act), title(s).replace(Regex("[^\\p{L}\\p{N} ._-]"), " ").trim().ifEmpty { "Recording" } + ".aac"); Sound.file(act, s.id).copyTo(f, true)
+        act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("audio/aac").putExtra(Intent.EXTRA_STREAM, Export.uri(act, f)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)) }
+    private fun drop(s: Sound) { if (now?.id == s.id) { halt(); now = null }; store.dropSound(s.id, true); load(); act.snack("Recording deleted", "Undo") { store.dropSound(s.id, false); load() } }
     private fun options(v: View) { val s = now ?: return
-        Panel.menu(frame, v, (if (all.size > 1) all.filter { it.id != Tape.id }.map { q -> Choice("${title(q)}  ${Talk.clock(q.length)}", checked = q.id == s.id) { if (q.id != s.id) { early = false; halt(); now = q; refresh(); loadSpeech() } } } else emptyList()) + listOf(
-            Choice("Record again", R.drawable.ic_mic) { record() },
-            Choice("Rename", R.drawable.ic_pen) { Panel.ask(frame, "Recording", title(s), null) { t, _ -> store.nameSound(s.id, t); load() } },
-            Choice("Share audio", R.drawable.ic_share) { val f = File(Export.folder(act), title(s).replace(Regex("[^\\p{L}\\p{N} ._-]"), " ").trim().ifEmpty { "Recording" } + ".aac"); Sound.file(act, s.id).copyTo(f, true)
-                act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("audio/aac").putExtra(Intent.EXTRA_STREAM, Export.uri(act, f)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)) },
-            Choice("Delete", R.drawable.ic_trash) { halt(); store.dropSound(s.id, true); now = null; load(); act.snack("Recording deleted", "Undo") { store.dropSound(s.id, false); load() } })) }
+        Panel.menu(frame, v, listOf(Choice("All recordings", R.drawable.ic_mic) { list(act.soundButton) }, Choice("Rename", R.drawable.ic_pen) { rename(s) }, Choice("Share audio", R.drawable.ic_share) { share(s) }, Choice("Delete", R.drawable.ic_trash) { drop(s) })) }
+
+    // ---------------------------------------------------------------- the lectures of this note
+
+    private fun choose(s: Sound) { if (now?.id != s.id) { early = false; halt(); now = s; refresh(); loadSpeech() }; if (!shown) show(true) }
+
+    /** Every recording of the note like the episodes of a podcast, the newest on top, with one button for the next. */
+    fun list(from: View) {
+        if (Tape.id != null) { show(true); if (Tape.note != note) act.say("Recording in another note"); return }
+        store.lectures(note) { l -> lateinit var p: Panel
+            val box = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12), px(14), px(12), px(12)); contentDescription = "Lectures" }
+            fun pill(t: String, icon: View, back: Int, f: () -> Unit) = LinearLayout(act).apply { gravity = Gravity.CENTER; contentDescription = t; background = Ui.ripple(Ui.round(back, 25 * dp), 25 * dp); springy(.96f); addView(icon, LinearLayout.LayoutParams(px(17), px(17)).apply { marginEnd = px(10) }); addView(act.label(t, 16f, bold = true)); setOnClickListener { p.close(); f() } }
+            val top = LinearLayout(act); val latest = l.firstOrNull()?.sound
+            top.addView(pill(if (l.isEmpty()) "Record" else "Record next", View(act).apply { background = Ui.oval(0xFFFF4B3E.toInt()) }, 0xFF48484B.toInt()) { record() }, LinearLayout.LayoutParams(0, px(50), 1f))
+            // After a break the same lecture can simply go on.
+            if (latest != null && System.currentTimeMillis() - ((latest.parts.lastOrNull()?.let { it.first + latest.length - it.second }) ?: 0) < 4 * 3600_000L) top.addView(pill("Continue", ImageView(act).apply { setImageResource(R.drawable.ic_mic); imageTintList = ColorStateList.valueOf(Ui.TEXT) }, 0xFF3A3A3D.toInt()) { record(latest) }, LinearLayout.LayoutParams(0, px(50), 1f).apply { marginStart = px(8) })
+            box.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(if (l.isEmpty()) 2 else 8) })
+            l.forEachIndexed { n, q -> val s = q.sound; val there = q.placings.lastOrNull(page::holds)
+                box.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Lecture ${title(s)}"; setPadding(px(6), px(8), 0, px(8)); background = Ui.ripple(if (s.id == now?.id && shown) Ui.round(0xFF3A3A3D.toInt(), 16 * dp) else null, 16 * dp)
+                    addView(act.label("${l.size - n}", 14.5f, Ui.SOFT, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(px(34), -2))
+                    addView(LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; addView(act.label(title(s), 16f, bold = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; val day = java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(s.began)); addView(act.label("$day  ·  ${Talk.clock(s.length)}", 13f, Ui.SOFT))
+                            if (s.notes && !q.done) addView(act.label("  ·  Making notes", 13f, 0xFF8DB1FF.toInt())) }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(2) }) }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(4) })
+                    addView(act.iconButton(R.drawable.ic_more, "Options for ${title(s)}", Ui.SOFT, 40, 10) { v -> Panel.menu(frame, v, listOfNotNull(
+                        Choice("Notes", R.drawable.ic_stars) { p.close(); choose(s); if (panel == null) openPanel(true) else panel?.show(true) }, Choice("Rename", R.drawable.ic_pen) { p.close(); rename(s) }, Choice("Share audio", R.drawable.ic_share) { share(s) },
+                        if (n == 0) Choice("Continue recording", R.drawable.ic_mic) { p.close(); record(s) } else null, if (n < l.size - 1) Choice("Join with the one before", R.drawable.ic_enter) { p.close(); join(l[n + 1].sound, s) } else null, Choice("Delete", R.drawable.ic_trash) { p.close(); drop(s) })) })
+                    // It opens where its notes are; until they are in the note, beside it.
+                    setOnClickListener { p.close(); choose(s); if (there != null) { panel?.close(); page.goTo(there) } else if (panel == null) openPanel(true) else panel?.show(true) } }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(2) }) }
+            p = Panel.at(frame, from, android.widget.ScrollView(act).apply { isVerticalScrollBarEnabled = false; addView(box) }, 380)
+        }
+    }
+
+    private fun join(a: Sound, b: Sound) { val box = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(px(24), px(24), px(24), px(10)) }; lateinit var p: Panel
+        box.addView(act.label("Join these two?", 18f, bold = true)); box.addView(act.label("${title(a)}\n${title(b)}\n\nTheir notes are made again as one.", 15f, Ui.SOFT).apply { setLineSpacing(0f, 1.2f) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
+        val row = LinearLayout(act); for ((n, f) in listOf<Pair<String, () -> Unit>>("Cancel" to {}, "Join" to { halt(); now = null; Lecture.join(act.applicationContext, a.id, b.id) { load() } })) row.addView(act.label(n, 16f, bold = true).apply { gravity = Gravity.CENTER; background = Ui.ripple(null, 20 * dp); setOnClickListener { p.close(); f() } }, LinearLayout.LayoutParams(0, px(48), 1f))
+        box.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(12) }); p = Panel.middle(frame, box, 340) }
 
     // ---------------------------------------------------------------- what was said
 
@@ -317,7 +365,7 @@ class SpeechPanel(c: Context, private val host: FrameLayout, private val sheet: 
     private var talk = ""; private var taught = ""
     fun show(n: Boolean) { notes = n; first.setTextColor(if (n) Ui.TEXT else 0xFF77777C.toInt()); second.setTextColor(if (n) 0xFF77777C.toInt() else Ui.TEXT); more9.visibility = if (n) VISIBLE else GONE
         sheet.visibility = if (n) VISIBLE else GONE; list.visibility = if (n) GONE else VISIBLE; empty.visibility = if (!n && says.isEmpty()) VISIBLE else GONE; state.text = if (n) taught else talk }
-    fun teach(l: List<Lesson.Line>, shots: Map<Int, String>, say: String, ask: Boolean, whole: Boolean, now: String) { taught = now; if (notes) state.text = now; sheet.fill(l, shots, say, ask, whole, wide) }
+    fun teach(l: List<Lesson.Line>, shots: Map<Int, String>, say: String, ask: Boolean, whole: Boolean, now: String, there: Boolean) { taught = now; if (notes) state.text = now; sheet.fill(l, shots, say, ask, whole, wide, there) }
     private val wide get() = minOf(px(400), (host.width * .56f).toInt())
 
     private inner class Row : LinearLayout(context) {

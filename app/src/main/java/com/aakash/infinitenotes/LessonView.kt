@@ -43,7 +43,9 @@ class LessonView(c: Context, private val hear: (Long) -> Unit, private val shoot
     private val word = c.label("", 15f, Ui.SOFT).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f) }
     private val button = pill("Make notes", R.drawable.ic_stars) { make() }
     private val empty = LinearLayout(c).apply { orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(px(34), px(50), px(34), 0); addView(word); addView(button, LayoutParams(-2, px(46)).apply { topMargin = px(20) }) }
-    private val foot = FrameLayout(c).apply { setPadding(px(14), px(8), px(14), px(14)); addView(pill("Add to note", R.drawable.ic_plus) { add() }, FrameLayout.LayoutParams(-1, px(48))) }
+    private val put = pill("Add to note", R.drawable.ic_plus) { add() }
+    private val show = pill("Show in note", R.drawable.ic_pages) { add() }
+    private val foot = FrameLayout(c).apply { setPadding(px(14), px(8), px(14), px(14)); addView(put, FrameLayout.LayoutParams(-1, px(48))); addView(show, FrameLayout.LayoutParams(-1, px(48))) }
     private var lines: List<Lesson.Line> = emptyList()
     private var shots: Map<Int, String> = emptyMap()
     private var room = 300
@@ -57,7 +59,8 @@ class LessonView(c: Context, private val hear: (Long) -> Unit, private val shoot
     }
 
     /** [say] stands in place of notes that aren't there yet; [ask] offers to make them. [whole]: they can go into the note. */
-    fun fill(l: List<Lesson.Line>, s: Map<Int, String>, say: String, ask: Boolean, whole: Boolean, wide: Int) {
+    fun fill(l: List<Lesson.Line>, s: Map<Int, String>, say: String, ask: Boolean, whole: Boolean, wide: Int, there: Boolean = false) {
+        put.visibility = if (there) GONE else VISIBLE; show.visibility = if (there) VISIBLE else GONE
         room = wide - px(64); val low = !list.canScrollVertically(1); val was = lines; val pics = shots != s; lines = l; shots = s
         empty.visibility = if (l.isEmpty()) VISIBLE else GONE; word.text = say; button.visibility = if (ask) VISIBLE else GONE; foot.visibility = if (whole && l.isNotEmpty()) VISIBLE else GONE
         // Only what is new comes in; the rest stands still.

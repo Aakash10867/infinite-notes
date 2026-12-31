@@ -16,6 +16,7 @@ FORMAT. Plain lines, one note per line, each starting with its time in the lectu
 
 RULES
 - Only what was said or written or can be seen. Never add facts, numbers or examples of your own. The transcript was made by a machine: correct words that are clearly misheard, and leave out what stays unclear.
+- Earlier lectures of the course, if given, are there only so that you know the names, symbols and terms and write them the same way. Never write down anything from them that was not said today.
 - The class may be in English, in Hindi, or in both mixed within a sentence, and the transcript may write either language in Devanagari or in Latin letters. Understand all of it, and always write the notes in English. Hindi parts count exactly as much as English ones: translate their meaning, not word for word, and use the subject's usual English terms.
 - English, short sentences, not a transcript. Keep the names, numbers, worked examples step by step, and the reasons behind things. Leave out small talk.
 - A long lecture comes in several parts. The topics already finished are listed: go on after them, without an introduction and without repeating them. Write no summary at the start or the end.

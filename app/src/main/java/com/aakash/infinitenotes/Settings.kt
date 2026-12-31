@@ -51,6 +51,8 @@ class Prefs private constructor(c: Context) {
     var blockBack get() = p.getBoolean("blockBack", false); set(v) = put { putBoolean("blockBack", v) }
     /** Notes are made while a lecture is being recorded. */
     var lecture get() = p.getBoolean("lecture", true); set(v) = put { putBoolean("lecture", v) }
+    /** The paper that lecture notes are set on; -1 for the same as the note. */
+    var lecturePaper get() = p.getInt("lecturePaper", -1); set(v) = put { putInt("lecturePaper", v) }
     var hideNav get() = p.getBoolean("hideNav", true); set(v) = put { putBoolean("hideNav", v) }
 
     /** The tools in their order; those after [LINE] are off the toolbar. */
@@ -206,6 +208,8 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
         addView(ImageView(act).apply { setImageResource(icon); imageTintList = ColorStateList.valueOf(Ui.TEXT) }, LinearLayout.LayoutParams(px(22), px(22)).apply { marginEnd = px(16) })
         addView(act.label(name, 16.5f), LinearLayout.LayoutParams(0, -2, 1f)); addView(ImageView(act).apply { setImageResource(R.drawable.ic_back); rotation = 180f; imageTintList = ColorStateList.valueOf(Ui.SOFT) }, LinearLayout.LayoutParams(px(18), px(18))) }
     private fun flip(name: String, on: Boolean, f: (Boolean) -> Unit) = Look.switch(act, name, on) { f(it); changed() }.apply { setPadding(px(20), 0, px(20), 0); minimumHeight = px(58) }
+    private fun pick(name: String, now: String, all: List<Choice>) = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = name; setPadding(px(20), 0, px(20), 0); minimumHeight = px(58); background = Ui.ripple(null, 0f)
+        addView(act.label(name, 16.5f), LinearLayout.LayoutParams(0, -2, 1f)); val v = act.label(now, 15f, 0xFF8DB1FF.toInt()); addView(v); setOnClickListener { Panel.menu(host, v, all) } }
     private fun body(page: LinearLayout): LinearLayout { val l = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(px(14), 0, px(14), px(24)) }
         page.addView(ScrollView(act).apply { isVerticalScrollBarEnabled = false; isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(px(20)); addView(l) }, LinearLayout.LayoutParams(-1, 0, 1f)); return l }
 
@@ -224,7 +228,7 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
             l.removeAllViews()
             card(l, null, *Service.entries.map { service(it, asking) }.toTypedArray())
             trouble?.let { l.addView(act.label(it, 14f, 0xFFFF8A7E.toInt()).apply { contentDescription = "AI trouble" }, LinearLayout.LayoutParams(-1, -2).apply { marginStart = px(14); topMargin = px(12) }) }
-            card(l, "Recordings", flip("Lecture notes", set.lecture) { set.lecture = it })
+            card(l, "Recordings", flip("Lecture notes", set.lecture) { set.lecture = it }, pick("Pages for them", LECTURE.first { it.first == set.lecturePaper || it.first == -1 }.second.let { if (set.lecturePaper < 0) "Same as the note" else Papers.name(set.lecturePaper) }, LECTURE.map { (v, n) -> Choice(n, checked = v == set.lecturePaper) { set.lecturePaper = v; fill() } }))
             val used = Ai.used(act).filter { it.second > 0 }.sortedByDescending { it.second.toFloat() / Ladder.limits(it.first).second }
             if (used.isNotEmpty()) card(l, "Used today", *used.map { (m, n) -> meter(m, n, Ladder.limits(m).second) }.toTypedArray())
         }
@@ -340,6 +344,7 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
     }
 
     companion object {
+        private val LECTURE = listOf(-1 to "Same as the note", Papers.LINED to "Lined", 15 to "Grid", 18 to "Dot", Papers.BLANK to "Blank")
         const val HOME = 0; const val STYLE = 1; const val TOOLBAR = 2; const val AI = 3
         @SuppressLint("StaticFieldLeak") private var now: SettingsSheet? = null
         /** The Back button goes one page back inside the settings before it closes them. */

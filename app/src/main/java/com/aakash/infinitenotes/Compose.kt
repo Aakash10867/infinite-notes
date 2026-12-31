@@ -7,7 +7,7 @@ import java.util.UUID
 import kotlin.math.ceil
 
 /** Sets lecture notes on pages: ordinary text, strokes and pictures that can be changed like anything else. Runs on the main thread. */
-class Compose(private val first: Page, private val textSize: Float, private val k: Double, private val scale: Double, private val spot: (Double, Double) -> Pair<Big, Big>, private val paged: Boolean, private var z: Double) {
+class Compose(private val first: Page, private val textSize: Float, private val k: Double, private val scale: Double, private val spot: (Double, Double) -> Pair<Big, Big>, private val paged: Boolean, private var z: Double, under: Double = 0.0) {
     val pages = arrayListOf(first); val items = ArrayList<Item>()
     private val dark = Color.luminance(first.tint) < .3f
     private val tones = if (dark) NIGHT else DAY
@@ -16,11 +16,12 @@ class Compose(private val first: Page, private val textSize: Float, private val 
     private val base: Double = if (ruled != null) ruled.first + (if (ruled.first < 90) ceil((90 - ruled.first) / ruled.second.toDouble()) * ruled.second else 0.0) else 90.0
     private val left = Papers.margin(first.paper).toDouble(); private val wide = PAGE_W - 44 - left
     private val rows = if (first.grow == GROWS || !paged) Int.MAX_VALUE else ((first.h - 46 - base) / gap).toInt() + 1
-    private var row = 0
+    /** Under other writing, notes start a little below it. */
+    private var row = if (under <= 0) 0 else ceil((under - base) / gap).toInt().coerceAtLeast(0) + 4
     private val id get() = if (paged) pages.last().id else null
     private val measure = TextPaint(Type.paint(100f, 0)).let { p -> { t: String, s: Float -> p.measureText(t) * s / 100 } }
 
-    private fun next() { pages.add(Page(UUID.randomUUID().toString(), first.h, first.paper, first.tint, mm = first.mm)); row = 0 }
+    private fun next() { pages.add(Page(UUID.randomUUID().toString(), first.h, first.paper, first.tint, first.pdf, first.pdfPage, first.mm)); row = 0 }
     private fun need(n: Int) { if (row > 0 && row + n > rows) next() }
     private fun add(x: Double, y: Double, kind: Int, color: Int, width: Float, pts: Points, text: String? = null) { val (a, b) = spot(x, y); items.add(Item(UUID.randomUUID().toString(), a, b, scale, z++, kind, color, width, pts, id, text)) }
     private fun words(t: String, x: Double, y: Double, size: Double, color: Int, w: Double, line: Double): Double { val s = (size * k).toFloat(); val a = (w * k).toFloat(); val l = (line * k).toFloat(); val tall = Type.tall(t, s, a, l)
@@ -41,10 +42,11 @@ class Compose(private val first: Page, private val textSize: Float, private val 
         for (w in a.words) words(w.text, x0 + w.x * f, y0 + w.y * f, w.size * f, tones[w.tone], measure(w.text, w.size) * f * 1.04 + 4, w.size * f * 1.24)
         row += n }
 
-    fun build(title: String, lines: List<Lesson.Line>, shots: Map<Int, Photos.Pic>): Compose {
+    fun build(title: String, day: String, lines: List<Lesson.Line>, shots: Map<Int, Photos.Pic>): Compose {
         if (title.isNotEmpty()) row += write(title, left, wide, 0, textSize * 1.55)
+        if (day.isNotEmpty()) row += write(day, left, wide, 9, textSize * .85)
         for (l in lines) when (l.kind) {
-            Lesson.Kind.TOPIC -> { if (row > 0 && items.size > 1) row++; val s = textSize * 1.25; need(tall(l.text, wide, s) + 2); row += write(l.text, left, wide, 1, s) }
+            Lesson.Kind.TOPIC -> { if (row > 0 && items.size > 2) row++; val s = textSize * 1.25; need(tall(l.text, wide, s) + 2); row += write(l.text, left, wide, 1, s) }
             Lesson.Kind.PART -> { need(tall(l.text, wide) + 1); row += write(l.text, left, wide, 1) }
             Lesson.Kind.POINT -> text(l.text, 26.0, 0, "•"); Lesson.Kind.DETAIL -> text(l.text, 60.0, 0, "–")
             Lesson.Kind.TERM -> text(l.text, 26.0, 0, bar = 2); Lesson.Kind.EXAM -> text(l.text, 26.0, 4, bar = 4); Lesson.Kind.TASK -> text(l.text, 26.0, 3, "☐")

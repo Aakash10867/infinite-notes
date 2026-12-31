@@ -401,7 +401,7 @@ class MainActivity : Activity(), PenDesk {
         head.addView(title, LinearLayout.LayoutParams(0, -1, 1f))
         readButton = iconButton(R.drawable.ic_read, "Reading mode", INK) { read(!page.reading) }.also { head.addView(it) }
         head.addView(iconButton(R.drawable.ic_plus, "Insert", INK) { insert(it) })
-        soundButton = iconButton(R.drawable.ic_mic, "Recordings", INK) { sounds.toggle() }.also { it.visibility = View.GONE; head.addView(it) }
+        soundButton = iconButton(R.drawable.ic_mic, "Recordings", INK) { sounds.list(it) }.also { head.addView(it) }
         pagesButton = iconButton(R.drawable.ic_page_panel, "Pages", INK) { togglePages() }.also { head.addView(it) }
         head.addView(iconButton(R.drawable.ic_full, "Full screen", INK) { fullScreen(true) })
         head.addView(iconButton(R.drawable.ic_more, "More options", INK, 40) { more(it) })
@@ -612,13 +612,14 @@ class MainActivity : Activity(), PenDesk {
     override fun onResume() { super.onResume(); if (::custom.isInitialized) applySettings(); if (::sounds.isInitialized) sounds.come(); Speech.catchUp(applicationContext); Lecture.catchUp(applicationContext) }
 
     /** A short message with one thing to do about it. */
-    fun snack(text: String, action: String, f: () -> Unit) {
+    fun snack(text: String, action: String, f: () -> Unit) = snack(text, listOf(action to f))
+    fun snack(text: String, actions: List<Pair<String, () -> Unit>>) {
         (area.findViewWithTag<View>("snack"))?.let { area.removeView(it) }
         val v = LinearLayout(this).apply { tag = "snack"; gravity = Gravity.CENTER_VERTICAL; background = Ui.round(0xF02F2F32.toInt(), 22 * dp); elevation = 8 * dp; setPadding(px(20), 0, px(8), 0) }
         fun gone() = v.animate().alpha(0f).translationY(20 * dp).setDuration(180).withEndAction { area.removeView(v) }.start()
-        v.addView(label(text, 14.5f)); v.addView(label(action, 14.5f, 0xFF8DB1FF.toInt(), true).apply { gravity = Gravity.CENTER; contentDescription = action + " add"; setPadding(px(14), 0, px(14), 0); background = Ui.ripple(null, 18 * dp); setOnClickListener { f(); gone() } }, LinearLayout.LayoutParams(-2, px(36)))
+        v.addView(label(text, 14.5f)); for ((action, f) in actions) v.addView(label(action, 14.5f, 0xFF8DB1FF.toInt(), true).apply { gravity = Gravity.CENTER; contentDescription = action + " add"; setPadding(px(14), 0, px(14), 0); background = Ui.ripple(null, 18 * dp); setOnClickListener { f(); gone() } }, LinearLayout.LayoutParams(-2, px(36)))
         area.addView(v, FrameLayout.LayoutParams(-2, px(44), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(28) })
-        v.alpha = 0f; v.translationY = 20 * dp; v.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(Ui.EASE).start(); v.postDelayed({ if (v.parent != null) gone() }, 4000)
+        v.alpha = 0f; v.translationY = 20 * dp; v.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(Ui.EASE).start(); v.postDelayed({ if (v.parent != null) gone() }, if (actions.size > 1) 9000 else 4000)
     }
 
     // ---------------------------------------------------------------- tool strip

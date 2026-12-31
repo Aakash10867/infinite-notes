@@ -860,16 +860,63 @@ class PageView(context: Context, private val store: Store) :
         setPages(st.pages.toMutableList().apply { addAll(after + 1, pages) }, added = items); goTo(whereIs(pages[0]))
     }
 
-    /** Sets the notes of a lecture on new pages at the end, or on an infinite canvas below what is on screen. What is there stays as it is. */
-    fun addLesson(title: String, lines: List<Lesson.Line>, shots: Map<Int, Photos.Pic>) {
-        finishText(); unpick(); val st = stack
-        if (st == null) { val k = width * .86 / PAGE_W; val x0 = worldX(width * .07f)
-            val low = scene.items.maxOfOrNull { i -> val f = scene.k(i); val x = scene.ox(i); val y = scene.oy(i); if (x + i.right * f > 0 && x + i.left * f < width && y + i.bottom * f > 0 && y + i.top * f < height) y + i.bottom * f else 0.0 } ?: 0.0
-            val y0 = worldY(low.toFloat()); val c = Compose(Page("", tint = tint), textSize.toFloat(), k, camera.scale, { x, y -> x0 + Big.of(x * k / camera.scale) to y0 + Big.of(y * k / camera.scale) }, false, nextZ).build(title, lines, shots); nextZ += c.items.size; change(emptyList(), c.items); return }
-        val p = another(st.pages.size).let { if (it.grow == GROWS) it else Page(it.id, it.h, it.paper, it.tint, mm = it.mm) }
-        val c = Compose(p, textSize.toFloat(), fitScale, fitScale, { x, y -> Big.of(x) to Big.of(y) }, true, nextZ).build(title, lines, shots); nextZ += c.items.size
-        setPages(st.pages + c.pages, added = c.items); goTo(whereIs(c.pages[0]))
+    /** The kind of page lecture notes are set on: like the note's own, or always the one chosen in the settings. */
+    private fun lecturePage(): Page {
+        val set = Prefs.get(context); val id = UUID.randomUUID().toString(); val like = stack!!.pages.lastOrNull(::free)
+        if (set.lecturePaper >= 0) return Page(id, if (like == null || like.grow != 0) A4_H else like.h, set.lecturePaper, like?.tint ?: set.tint, mm = like?.mm ?: A4_MM)
+        if (like == null) return Page(id, A4_H, set.paper, set.tint)
+        return Page(id, if (like.grow != 0) A4_H else like.h, like.paper, like.tint, like.pdf, like.pdfPage, like.mm)
     }
+
+    /**
+     * Sets the notes of a lecture at the end: on new pages, on the infinite page below the writing, or on a canvas below everything.
+     * [old] notes of the same lecture make room, but only if nobody has touched them since. The screen stays where it is.
+     */
+    fun addLesson(title: String, day: String, lines: List<Lesson.Line>, shots: Map<Int, Photos.Pic>, old: List<Store.Placing> = emptyList()): Store.Placing {
+        finishText(); unpick(); val st = stack; val have = scene.items.associateBy { it.id }
+        val gone = old.filter { o -> o.items.isNotEmpty() && o.items.all { it in have } && scene.items.none { it.page in o.pages && it.id !in o.items } && (st == null || o.pages.size < st.pages.size) }
+        val out = gone.flatMap { o -> o.items.mapNotNull { have[it] } }; val left = scene.items.filter { it !in out.toHashSet() }
+        if (st == null) {
+            // As large as most of the writing there.
+            val size = left.map { it.scale }.sorted().let { if (it.isEmpty()) camera.scale else it[it.size / 2] }; val k = width * .7 / PAGE_W; val r = left.firstOrNull()
+            val x0 = if (r == null) worldX(width * .07f) else r.x + Big.of(left.minOf { (it.x - r.x) + it.left / it.scale }); val y0 = if (r == null) worldY(height * .1f) else r.y + Big.of(left.maxOf { (it.y - r.y) + it.bottom / it.scale } + 60 * dp / size)
+            val c = Compose(Page("", tint = tint), textSize.toFloat(), k, size, { x, y -> x0 + Big.of(x * k / size) to y0 + Big.of(y * k / size) }, false, nextZ).build(title, day, lines, shots); nextZ += c.items.size
+            val e = Edit(out, c.items); swap(e.removed, e.added, null); remember(e)
+            return Store.Placing(emptyList(), c.items.map { it.id }.toSet(), "$x0|$y0|$size")
+        }
+        val end = last!!
+        if (end.grow == GROWS) {
+            val foot = left.maxOfOrNull { if (it.page == end.id) it.foot else 0.0 } ?: 0.0
+            val c = Compose(end, textSize.toFloat(), fitScale, fitScale, { x, y -> Big.of(x) to Big.of(y) }, true, nextZ, foot).build(title, day, lines, shots); nextZ += c.items.size
+            val e = Edit(out, c.items); swap(e.removed, e.added, null); remember(e)
+            return Store.Placing(emptyList(), c.items.map { it.id }.toSet(), "${end.id}|${c.items.minOf { it.head }}")
+        }
+        val c = Compose(lecturePage(), textSize.toFloat(), fitScale, fitScale, { x, y -> Big.of(x) to Big.of(y) }, true, nextZ).build(title, day, lines, shots); nextZ += c.items.size
+        val drop = gone.flatMap { it.pages }.toSet(); val at = camera; setPages(st.pages.filter { it.id !in drop } + c.pages, out, c.items); if (drop.isEmpty()) look(at)
+        return Store.Placing(c.pages.map { it.id }, c.items.map { it.id }.toSet(), c.pages[0].id)
+    }
+
+    /** Whether notes put there are still in this note. */
+    fun holds(p: Store.Placing) = if (p.pages.isNotEmpty()) stack?.pages?.any { it.id == p.pages[0] } == true else scene.items.any { it.id in p.items }
+    fun goTo(p: Store.Placing) {
+        val f = p.spot.split('|'); val st = stack
+        if (st == null) { if (f.size == 3) flyTo(Camera(Big.parse(f[0]) + Big.of(-width * .07 / f[2].toDouble()), Big.parse(f[1]) + Big.of(-height * .06 / f[2].toDouble()), f[2].toDouble())); return }
+        val n = st.pages.indexOfFirst { it.id == f[0] }; if (n < 0) return
+        if (st.side || f.size < 2) goTo(n) else { level(); flyTo(st.bound(Camera(camera.x, Big.of(st.tops[n] + max(0.0, f[1].toDouble() - 70)), camera.scale), width.toDouble(), usable.toDouble()), keep = false) }
+    }
+
+    /** Takes notes out again. A page that has been written on since stays, with that writing. */
+    fun takeBack(p: Store.Placing) {
+        finishText(); unpick(); val out = scene.items.filter { it.id in p.items }; val st = stack
+        val drop = p.pages.filter { id -> scene.items.none { it.page == id && it.id !in p.items } }
+        if (st != null && drop.isNotEmpty() && drop.size < st.pages.size) setPages(st.pages.filter { it.id !in drop }, out)
+        else if (out.isNotEmpty()) { val e = Edit(out, emptyList()); swap(e.removed, e.added, null); remember(e) }
+    }
+
+    private var touchedAt = 0L
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean { touchedAt = android.os.SystemClock.uptimeMillis(); return super.dispatchTouchEvent(e) }
+    /** Nobody is in the middle of anything, so something may be added at the end. */
+    val calm get() = loaded && width > 0 && !busy && !typing && picked.isEmpty() && pad == null && android.os.SystemClock.uptimeMillis() - touchedAt > 3000
 
     private var glows: List<Store.Hit> = emptyList()
     private var found: List<Store.Hit>? = null

@@ -41,6 +41,8 @@ class Sound(val id: String, val note: String, val title: String, val began: Long
         fun pack(p: List<Pair<Long, Long>>) = p.joinToString(",") { "${it.first}:${it.second}" }
         fun unpack(t: String) = t.split(',').mapNotNull { x -> x.split(':').takeIf { it.size == 2 }?.let { it[0].toLong() to it[1].toLong() } }
         fun length(f: File): Long { var n = 0; if (f.exists()) f.inputStream().use { s -> Adts.scan(s, f.length()) { i, _, _ -> n = i + 1 } }; return (n * Adts.FRAME_MS).toLong() }
+        /** Cuts off a last frame that was never finished, so that more can follow. */
+        fun mend(f: File) { var end = 0L; if (!f.exists()) return; val size = f.length(); f.inputStream().use { s -> Adts.scan(s, size) { _, at, len -> end = at + len } }; if (end < size) RandomAccessFile(f, "rw").use { it.setLength(end) } }
         /** The sound between two moments, as a small file of its own. */
         fun cut(f: File, from: Long, to: Long): ByteArray {
             var a = -1L; var b = 0L; val size = f.length()
@@ -52,8 +54,8 @@ class Sound(val id: String, val note: String, val title: String, val began: Long
 }
 
 /** Turns plain samples into a small sound file as they come. */
-class AacWriter(file: File) {
-    private val out = file.outputStream().buffered(4096)
+class AacWriter(file: File, more: Boolean = false) {
+    private val out = java.io.FileOutputStream(file, more).buffered(4096)
     private val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
         configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, Adts.RATE, 1).apply { setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC); setInteger(MediaFormat.KEY_BIT_RATE, 32000); setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384) }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); start() }
     private val info = MediaCodec.BufferInfo()
@@ -113,9 +115,11 @@ object Tape {
     private val main = Handler(Looper.getMainLooper())
     private fun tell() = main.post { watch.toList().forEach { it() } }
     @Volatile private var stopping = false
+    private var base = 0L
 
-    fun start(c: Context, note: String) { if (id != null) return; id = UUID.randomUUID().toString(); this.note = note; ms = 0; paused = false; stopping = false; parts.clear(); synchronized(levels) { levels.clear() }; began = System.currentTimeMillis()
-        Store.get(c).addSound(Sound(id!!, note, "", began, 0, emptyList(), true, "", false, Prefs.get(c).lecture)); c.startForegroundService(Intent(c, RecordService::class.java)); tell() }
+    /** Records something new, or goes on with the recording [more]. */
+    fun start(c: Context, note: String, more: Sound? = null) { if (id != null) return; id = more?.id ?: UUID.randomUUID().toString(); this.note = note; ms = more?.length ?: 0; base = ms; paused = false; stopping = false; parts.clear(); more?.let { parts.addAll(it.parts) }; synchronized(levels) { levels.clear() }; began = more?.began ?: System.currentTimeMillis()
+        if (more != null) Store.get(c).goOn(more.id) else Store.get(c).addSound(Sound(id!!, note, "", began, 0, emptyList(), true, "", false, Prefs.get(c).lecture)); c.startForegroundService(Intent(c, RecordService::class.java)); tell() }
     fun pause(on: Boolean) { if (id == null || paused == on) return; paused = on; tell() }
     fun stop() { if (id != null) stopping = true }
 
@@ -125,12 +129,12 @@ object Tape {
         val mine = id ?: return; val store = Store.get(c); val size = maxOf(AudioRecord.getMinBufferSize(Adts.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), Adts.RATE * 4)
         var mic: AudioRecord? = null; var w: AacWriter? = null
         try {
-            mic = AudioRecord(MediaRecorder.AudioSource.MIC, Adts.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size); w = AacWriter(Sound.file(c, mine)); val b = ShortArray(1024); var on = false; var saved = 0L
+            mic = AudioRecord(MediaRecorder.AudioSource.MIC, Adts.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size); val f = Sound.file(c, mine); if (base > 0) Sound.mend(f); w = AacWriter(f, base > 0); val b = ShortArray(1024); var on = false; var saved = ms
             while (!stopping) {
                 if (paused) { if (on) { mic.stop(); on = false }; Thread.sleep(80); continue }
                 if (!on) { mic.startRecording(); on = true; synchronized(parts) { parts.add(System.currentTimeMillis() to ms) }; store.keepSound(mine, ms, synchronized(parts) { parts.toList() }, true) }
                 val n = mic.read(b, 0, b.size); if (n <= 0) { Thread.sleep(20); continue }
-                w.feed(b, n); ms = w.ms; var sum = 0.0; for (i in 0 until n) sum += b[i].toDouble() * b[i]
+                w.feed(b, n); ms = base + w.ms; var sum = 0.0; for (i in 0 until n) sum += b[i].toDouble() * b[i]
                 synchronized(levels) { levels.addLast((sqrt(sum / n) / 4000).toFloat().coerceIn(0f, 1f)); while (levels.size > 400) levels.removeFirst() }
                 if (ms - saved > 10_000) { saved = ms; store.keepSound(mine, ms, synchronized(parts) { parts.toList() }, true); Speech.catchUp(c) }
             }
@@ -201,5 +205,5 @@ object Speech {
         }
     }
     /** So that search finds what was said. */
-    private fun index(store: Store, s: Sound, p: List<com.aakash.infinitenotes.core.Talk.Piece>) = store.read("say:${s.note}:${s.id}", com.aakash.infinitenotes.core.Talk.join(p).map { Line(it.text, android.graphics.RectF(it.at.toFloat(), 0f, 0f, 0f)) })
+    fun index(store: Store, s: Sound, p: List<com.aakash.infinitenotes.core.Talk.Piece>) = store.read("say:${s.note}:${s.id}", com.aakash.infinitenotes.core.Talk.join(p).map { Line(it.text, android.graphics.RectF(it.at.toFloat(), 0f, 0f, 0f)) })
 }
