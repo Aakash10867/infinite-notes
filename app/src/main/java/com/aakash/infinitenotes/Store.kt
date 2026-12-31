@@ -230,6 +230,25 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     // These run on the thread that asks.
     /** Finished notes of the lectures before this one, the latest first. */
     fun earlier(s: Sound): List<Pair<Sound, Taught>> = writableDatabase.rawQuery("$soundSql AND note=? AND began<? AND id!=? AND id IN (SELECT sound FROM lesson WHERE done=1) ORDER BY began DESC LIMIT 15", arrayOf(s.note, "${s.began}", s.id)).all(::sound).mapNotNull { x -> lesson(x.id, true)?.takeIf { it.lines.isNotEmpty() }?.let { x to it } }
+    /** A piece of what a note says: of a page, or of a lecture, which then has a [tag] of its own. */
+    class Part(val page: String?, val text: String, val tag: String? = null)
+    /** Everything written, typed, printed and taught in a note. Notes of lectures that stand on its pages are not given twice. */
+    fun material(note: String): List<Part> { val db = writableDatabase; val out = ArrayList<Part>()
+        fun lines(spots: String) = spots.split('\n').joinToString("\n") { it.substringAfter('\t', "").substringBefore(" ¦ ") }
+        db.rawQuery("SELECT page.id,spots FROM page JOIN seen ON src=pdf||'#'||pdfpage WHERE note=? AND deleted=0 AND seen.text!='' ORDER BY ord", arrayOf(note)).use { c -> while (c.moveToNext()) out.add(Part(c.getString(0), lines(c.getString(1)))) }
+        db.rawQuery("SELECT page,text FROM item WHERE note=? AND deleted=0 AND (kind&15)=$TEXT AND text!='' ORDER BY z", arrayOf(note)).use { c -> while (c.moveToNext()) out.add(Part(c.getString(0), c.getString(1))) }
+        db.rawQuery("SELECT item.page,spots FROM item JOIN seen ON src=${shot.replace("text", "item.text")} WHERE note=? AND deleted=0 AND (kind&15)=$IMAGE AND seen.text!=''", arrayOf(note)).use { c -> while (c.moveToNext()) out.add(Part(c.getString(0), lines(c.getString(1)))) }
+        for ((src, _, spots) in inked(db, "ink:$note:%")) out.add(Part(src.substringAfterLast(':').ifEmpty { null }, lines(spots)))
+        val live = db.rawQuery("SELECT id FROM page WHERE note=? AND deleted=0", arrayOf(note)).all { it.getString(0) }.toSet(); val there = out.filterTo(ArrayList()) { it.page == null || it.page in live }
+        db.rawQuery("$soundSql AND note=? ORDER BY began", arrayOf(note)).all(::sound).forEachIndexed { n, s -> val t = lesson(s.id, true) ?: return@forEachIndexed
+            val placed = placings(db, "sound=?", s.id).any { p -> p.second.items.take(3).any { i -> db.rawQuery("SELECT 1 FROM item WHERE id=? AND deleted=0", arrayOf(i)).use { it.moveToFirst() } } }
+            if (!placed) there.add(Part(null, "Lecture L${n + 1} \"${s.title.ifEmpty { t.title }}\"\n" + t.lines.filter { it.kind != Lesson.Kind.PHOTO }.joinToString("\n") { "[L${n + 1} ${Talk.clock(it.at)}] ${it.text}" }, "L${n + 1}")) }
+        return there }
+    class Known(val note: String, val title: String, val number: Int, val part: Part)
+    /** The same for every note that isn't locked, page by page. */
+    fun everything(): List<Known> = writableDatabase.rawQuery("SELECT id,title FROM note WHERE deleted=0 AND locked=0 ORDER BY updated DESC LIMIT 600", null).all { it.getString(0) to it.getString(1) }.flatMap { (id, title) ->
+        val order = writableDatabase.rawQuery("SELECT id FROM page WHERE note=? AND deleted=0 ORDER BY ord", arrayOf(id)).all { it.getString(0) }
+        material(id).groupBy { it.tag ?: it.page }.map { (_, l) -> Known(id, title, l[0].page?.let { order.indexOf(it) + 1 } ?: 1, Part(l[0].page, l.joinToString("\n") { it.text }, l[0].tag)) } }
     fun soundNow(id: String) = writableDatabase.rawQuery("$soundSql AND id=?", arrayOf(id)).all(::sound).firstOrNull()
     /** Makes [b] the rest of [a]. The sound itself has been joined already; [from] is where [b] begins in it. */
     fun join(a: Sound, b: Sound, from: Long, length: Long) { val db = writableDatabase; db.beginTransaction()
@@ -316,6 +335,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         val db = writableDatabase
         val pdfs = db.rawQuery("SELECT DISTINCT pdf FROM page WHERE note=? AND pdf IS NOT NULL", arrayOf(id)).all { it.getString(0) }
         val shots = (db.rawQuery("SELECT DISTINCT text FROM item WHERE note=? AND (kind&15)=$IMAGE", arrayOf(id)).all { it.getString(0).substringBefore('|') } + db.rawQuery("SELECT file FROM shot WHERE sound IN (SELECT id FROM sound WHERE note=?)", arrayOf(id)).all { it.getString(0) }).toSet()
+        context.getSharedPreferences("asked", Context.MODE_PRIVATE).edit().remove(id).apply()
         for (t in listOf("item", "page")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
         db.execSQL("UPDATE note SET deleted=2, title='' WHERE id=?", arrayOf(id))
         thumb(id).delete(); db.execSQL("DELETE FROM seen WHERE src LIKE ?", arrayOf("ink:$id:%")); db.execSQL("DELETE FROM seen WHERE src LIKE ?", arrayOf("say:$id:%"))

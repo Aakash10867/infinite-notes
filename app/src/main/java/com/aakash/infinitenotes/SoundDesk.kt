@@ -222,6 +222,8 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
         if (fresh && n > 0) page.follow(order[n - 1].second)
     }
 
+    /** Plays lecture number [n] of this note from a moment on. */
+    fun hear(n: Int, at: Long) { val s = all.getOrNull(n) ?: return; choose(s); bar.postDelayed({ seek(at); if (player?.isPlaying != true) playOrPause() }, 400) }
     /** Shows the moment when something was said. */
     fun reveal(sound: String, at: Long) { val s = all.find { it.id == sound } ?: return; if (now?.id != s.id) { halt(); now = s; loadSpeech() }; if (!shown) show(true); if (panel == null) openPanel(false) else panel?.show(false); bar.postDelayed({ seek(at) }, 350) }
 
@@ -240,7 +242,7 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
         if (Tape.id != null) { show(true); return }; more9 = more
         val need = listOfNotNull(Manifest.permission.RECORD_AUDIO, if (android.os.Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null).filter { act.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (Manifest.permission.RECORD_AUDIO in need) { act.requestPermissions(need.toTypedArray(), 16); return }
-        halt(); panel?.close(); early = false; asked.clear(); Tape.start(act.applicationContext, note, more)
+        act.closeAssist(); halt(); panel?.close(); early = false; asked.clear(); Tape.start(act.applicationContext, note, more)
     }
     fun allowed() { if (act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) record(more9) else act.say("Allow the microphone to record") }
 
@@ -309,7 +311,7 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
             val t = if (panel?.notes == true) Lesson.plain(lesson) else says.joinToString("\n\n") { "${voices.name(voices.who(it.who))} (${Talk.clock(it.at)})\n${it.text}" }
             if (n == "Copy") { act.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Transcript", t)); act.say("Copied") }
             else act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null)) }) { panel = null }
-        panel!!.show(notes); panel!!.open(area); if (notes) unchip(); loadSpeech(); if (Tape.id == null) panel!!.mark(position(), true)
+        act.closeAssist(); panel!!.show(notes); panel!!.open(area); if (notes) unchip(); loadSpeech(); if (Tape.id == null) panel!!.mark(position(), true)
     }
 
     private fun voiceMenu(v: View, n: Int) { val s = now ?: return; val every = says.map { it.who }.distinct(); val others = every.map { voices.who(it) }.distinct().filter { it != n }.sorted()
@@ -417,8 +419,10 @@ class SpeechPanel(c: Context, private val host: FrameLayout, private val sheet: 
 
 /** One photo over the whole screen. A tap closes it. */
 object Viewer {
-    fun open(host: FrameLayout, file: String) { val v = ImageView(host.context).apply { contentDescription = "Photo"; setBackgroundColor(0xF2000000.toInt()); elevation = 24 * dp; scaleType = ImageView.ScaleType.FIT_CENTER; alpha = 0f; setOnClickListener { animate().alpha(0f).setDuration(160).withEndAction { host.removeView(this) }.start() } }
-        host.addView(v, FrameLayout.LayoutParams(-1, -1)); v.animate().alpha(1f).setDuration(200).start(); kotlin.concurrent.thread { val b = Photos.get(file, 3000f); v.post { v.setImageBitmap(b) } } }
+    fun open(host: FrameLayout, file: String) = put(host).let { v -> kotlin.concurrent.thread { val b = Photos.get(file, 3000f); v.post { v.setImageBitmap(b) } } }
+    fun show(host: FrameLayout, b: android.graphics.Bitmap) = put(host).setImageBitmap(b)
+    private fun put(host: FrameLayout): ImageView { val v = ImageView(host.context).apply { contentDescription = "Photo"; setBackgroundColor(0xF2000000.toInt()); elevation = 24 * dp; scaleType = ImageView.ScaleType.FIT_CENTER; alpha = 0f; setOnClickListener { animate().alpha(0f).setDuration(160).withEndAction { host.removeView(this) }.start() } }
+        host.addView(v, FrameLayout.LayoutParams(-1, -1)); v.animate().alpha(1f).setDuration(200).start(); return v }
     /** Closes the photo, if one is open. */
     fun close(host: FrameLayout): Boolean { val v = (0 until host.childCount).map { host.getChildAt(it) }.find { it is ImageView && it.contentDescription == "Photo" } ?: return false; v.performClick(); return true }
 }

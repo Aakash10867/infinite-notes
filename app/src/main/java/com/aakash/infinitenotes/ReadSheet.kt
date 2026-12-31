@@ -85,7 +85,7 @@ class ReadSheet(private val act: Activity, private val host: FrameLayout, privat
 
     /** Grey lines with light passing over them, where text is about to appear. */
     @SuppressLint("ViewConstructor")
-    private class Shimmer(c: Context) : View(c) {
+    class Shimmer(c: Context) : View(c) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG); private val m = Matrix(); private var at = 0f
         private var light: LinearGradient? = null
         private val run = ValueAnimator.ofFloat(-1f, 2f).apply { duration = 1300; repeatCount = ValueAnimator.INFINITE; addUpdateListener { at = it.animatedValue as Float; invalidate() }; start() }

@@ -51,6 +51,7 @@ class Prefs private constructor(c: Context) {
     var blockBack get() = p.getBoolean("blockBack", false); set(v) = put { putBoolean("blockBack", v) }
     /** Notes are made while a lecture is being recorded. */
     var lecture get() = p.getBoolean("lecture", true); set(v) = put { putBoolean("lecture", v) }
+    var language: String get() = p.getString("language", "Hindi")!!; set(v) = put { putString("language", v) }
     /** The paper that lecture notes are set on; -1 for the same as the note. */
     var lecturePaper get() = p.getInt("lecturePaper", -1); set(v) = put { putInt("lecturePaper", v) }
     var hideNav get() = p.getBoolean("hideNav", true); set(v) = put { putBoolean("hideNav", v) }

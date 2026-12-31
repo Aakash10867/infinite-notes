@@ -2,7 +2,7 @@ package com.aakash.infinitenotes.core
 
 /** Notes of a lecture, line by line. The service writes one note on each line, "12:30 | # Topic"; assets/live.txt tells it how. */
 object Lesson {
-    enum class Kind { TOPIC, PART, POINT, DETAIL, TERM, MATHS, ASK, EXAM, TASK, FLOW, GRAPH, PHOTO }
+    enum class Kind { TOPIC, PART, POINT, DETAIL, TERM, MATHS, ASK, EXAM, TASK, FLOW, GRAPH, PHOTO, TEXT }
     /** One note. A photo with number 0 is a gap: a picture is wanted there. */
     class Line(val at: Long, val kind: Kind, val text: String, val photo: Int = 0) {
         val gap get() = kind == Kind.PHOTO && photo == 0
@@ -29,15 +29,18 @@ object Lesson {
             t.startsWith("[flow", true) -> made(Kind.FLOW, t.drop(5).removeSuffix("]"))?.takeIf { Flow.of(it.text) != null }
             t.startsWith("[graph", true) -> made(Kind.GRAPH, t.drop(6).removeSuffix("]"))?.takeIf { Plot.of(it.text) != null }
             t.startsWith("[photo", true) -> PICTURE.find(t)?.let { p -> Line(at, Kind.PHOTO, p.groupValues[2].trim(), p.groupValues[1].toIntOrNull() ?: 0) }
-            t.startsWith("[") -> null
+            t.startsWith("= ") -> made(Kind.TEXT, t.drop(1))
+            t.startsWith("[") && !t.startsWith("[p") && !t.startsWith("[L") && !t.startsWith("[N") -> null
             else -> made(Kind.POINT, t)
         }
     }
 
     fun write(l: Line): String = Talk.clock(l.at) + " | " + when (l.kind) {
         Kind.TOPIC -> "# ${l.text}"; Kind.PART -> "## ${l.text}"; Kind.POINT -> "- ${l.text}"; Kind.DETAIL -> "-- ${l.text}"; Kind.TERM -> "! ${l.text}"; Kind.MATHS -> "$ ${l.text}"
-        Kind.ASK -> "? ${l.text}"; Kind.EXAM -> "> ${l.text}"; Kind.TASK -> "~ ${l.text}"; Kind.FLOW -> "[flow ${l.text}]"; Kind.GRAPH -> "[graph ${l.text}]"; Kind.PHOTO -> if (l.photo == 0) "[photo ${l.text}]" else "[photo ${l.photo} ${l.text}]" }
+        Kind.ASK -> "? ${l.text}"; Kind.EXAM -> "> ${l.text}"; Kind.TASK -> "~ ${l.text}"; Kind.FLOW -> "[flow ${l.text}]"; Kind.GRAPH -> "[graph ${l.text}]"; Kind.TEXT -> "= ${l.text}"; Kind.PHOTO -> if (l.photo == 0) "[photo ${l.text}]" else "[photo ${l.photo} ${l.text}]" }
 
+    /** Lines without times, as they come when it is not about a lecture. */
+    fun loose(t: String) = t.trim().removePrefix("```").removeSuffix("```").trim().split('\n').filter { it.isNotBlank() && it.trim() != "---" }.mapNotNull { read(if (TIME.containsMatchIn(it)) it else "0:00 | ${it.trim()}") }.filter { !it.gap }
     fun unpack(t: String) = t.split('\n').mapNotNull(::read)
     fun pack(l: List<Line>) = l.joinToString("\n") { write(it) }
 
@@ -87,7 +90,7 @@ object Lesson {
         for (x in l) when (x.kind) {
             Kind.TOPIC -> b.append(if (b.isEmpty()) "" else "\n").append(x.text.uppercase()).append('\n'); Kind.PART -> b.append(x.text).append('\n'); Kind.POINT -> b.append("• ").append(x.text).append('\n'); Kind.DETAIL -> b.append("   – ").append(x.text).append('\n')
             Kind.MATHS -> b.append("\\[").append(x.text).append("\\]\n"); Kind.ASK -> { val (q, a) = ask(x.text); b.append("Q: ").append(q).append('\n'); if (a.isNotEmpty()) b.append("A: ").append(a).append('\n') }
-            Kind.TERM, Kind.EXAM -> b.append(x.text).append('\n'); Kind.TASK -> b.append("☐ ").append(x.text).append('\n'); Kind.FLOW -> b.append(x.text.split('|').joinToString("\n") { it.trim().replace("->", "→") }).append('\n')
+            Kind.TERM, Kind.EXAM, Kind.TEXT -> b.append(x.text).append('\n'); Kind.TASK -> b.append("☐ ").append(x.text).append('\n'); Kind.FLOW -> b.append(x.text.split('|').joinToString("\n") { it.trim().replace("->", "→") }).append('\n')
             Kind.GRAPH -> b.append(x.text.substringBefore('|').trim()).append('\n'); Kind.PHOTO -> if (x.photo > 0 && x.text.isNotEmpty()) b.append("(").append(x.text).append(")\n") }
         return b.toString().trim() }
     fun ask(t: String): Pair<String, String> = t.split("=>", limit = 2).let { it[0].trim() to (it.getOrNull(1)?.trim() ?: "") }

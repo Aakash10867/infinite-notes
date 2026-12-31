@@ -151,6 +151,10 @@ class NoteStyle(private val act: Activity, private val frame: FrameLayout, priva
         fun one() = cover ?: Covers.Cover()
         fun grid(n: Int) = GridLayout(act).apply { columnCount = n; list.addView(this) }
         fun GridLayout.put(v: View, size: Float, wide: Float, name: String, f: () -> Unit) = addView(FrameLayout(act).apply { contentDescription = name; springy(.93f); setOnClickListener { f() }; addView(v, FrameLayout.LayoutParams(px(size), px(size), Gravity.CENTER)) }, GridLayout.LayoutParams().apply { width = px(wide); height = px(size + 14) })
+        // One tap: colours, design and sticker that suit what the note is about.
+        list.addView(LinearLayout(act).apply { gravity = Gravity.CENTER; contentDescription = "Cover for me"; background = Ui.ripple(Ui.round(0xFF3A4A70.toInt(), 22 * dp), 22 * dp); val mark = ImageView(act).apply { setImageResource(R.drawable.ic_stars); imageTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT) }; addView(mark, LinearLayout.LayoutParams(px(19), px(19)).apply { marginEnd = px(9) }); addView(act.label("Choose for me", 15f, bold = true))
+            setOnClickListener { if (!isEnabled) return@setOnClickListener; isEnabled = false; alpha = .6f; val spin = android.animation.ObjectAnimator.ofFloat(mark, "rotation", 0f, 360f).apply { duration = 1400; repeatCount = -1; start() }
+                kotlin.concurrent.thread { val got = runCatching { Assist(act.applicationContext, page.note).cover() }; act.runOnUiThread { spin.cancel(); mark.rotation = 0f; isEnabled = true; alpha = 1f; got.onSuccess { (v, _) -> set(v) }.onFailure { android.widget.Toast.makeText(act, (it as? Trouble)?.message ?: "This didn't work", android.widget.Toast.LENGTH_SHORT).show() } } } } }, LinearLayout.LayoutParams(-1, px(44)).apply { topMargin = px(6); bottomMargin = px(4) })
         head("Colours"); grid(5).apply { Covers.themes.indices.forEach { n -> put(Swatch(THEME, theme = n), 42f, 373 / 5f, "Theme ${n + 1}") { set(one().with(theme = n, photo = "")) } } }
         head("Covers"); grid(4).apply {
             put(Swatch(NONE), 74f, 373 / 4f, "No cover") { set(null) }

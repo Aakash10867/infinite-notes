@@ -50,6 +50,7 @@ class Compose(private val first: Page, private val textSize: Float, private val 
             Lesson.Kind.PART -> { need(tall(l.text, wide) + 1); row += write(l.text, left, wide, 1) }
             Lesson.Kind.POINT -> text(l.text, 26.0, 0, "•"); Lesson.Kind.DETAIL -> text(l.text, 60.0, 0, "–")
             Lesson.Kind.TERM -> text(l.text, 26.0, 0, bar = 2); Lesson.Kind.EXAM -> text(l.text, 26.0, 4, bar = 4); Lesson.Kind.TASK -> text(l.text, 26.0, 3, "☐")
+            Lesson.Kind.TEXT -> text(l.text, 0.0)
             Lesson.Kind.MATHS -> text("\\[" + l.text + "\\]", 60.0)
             Lesson.Kind.ASK -> { val (q, a) = Lesson.ask(l.text); need(tall(q, wide - 26) + 1); text(q, 26.0, 2, "Q"); if (a.isNotEmpty()) text(a, 26.0, 0, "A") }
             Lesson.Kind.FLOW -> Flow.of(l.text)?.let { f -> art(f.title) { Art.flow(f, wide.toFloat(), textSize * .86f, measure) } }

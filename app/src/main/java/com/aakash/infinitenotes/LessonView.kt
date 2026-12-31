@@ -49,6 +49,16 @@ class LessonView(c: Context, private val hear: (Long) -> Unit, private val shoot
     private var lines: List<Lesson.Line> = emptyList()
     private var shots: Map<Int, String> = emptyMap()
     private var room = 300
+    /** Told when a source such as "[p3]" is tapped; without it sources are only text. [called] says what to show for one. */
+    var cite: ((String) -> Unit)? = null
+    var called: (String) -> String = { it.trim('[', ']') }
+    /** The same rows standing still, for a place that scrolls by itself. */
+    fun still(l: List<Lesson.Line>, wide: Int) = LinearLayout(context).apply { orientation = VERTICAL; room = wide - px(64); l.forEachIndexed { n, x -> val v = LinearLayout(context).apply { orientation = HORIZONTAL; layoutParams = RecyclerView.LayoutParams(-1, -2) }; row(v, x, n); addView(v) } }
+    private fun sourced(t: CharSequence): CharSequence { val go = cite ?: return t; if (!Answers.TAG.containsMatchIn(t)) return t; val b = SpannableStringBuilder(t)
+        for (m in Answers.TAG.findAll(t).toList().reversed()) { val name = "\u00A0" + called(m.value).replace(' ', '\u00A0') + "\u00A0"; b.replace(m.range.first, m.range.last + 1, name); val z = m.range.first + name.length
+            b.setSpan(object : android.text.style.ClickableSpan() { override fun onClick(v: View) = go(m.value); override fun updateDrawState(p: android.text.TextPaint) { p.color = 0xFFA9C4FF.toInt(); p.bgColor = 0x333E7BFA; p.textSize *= .82f } }, m.range.first, z, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        return b }
+    private fun TextView.sources() { if (cite != null) movementMethod = android.text.method.LinkMovementMethod.getInstance() }
 
     private fun pill(t: String, icon: Int, f: () -> Unit) = LinearLayout(context).apply { gravity = Gravity.CENTER; contentDescription = t; background = Ui.ripple(Ui.round(0xFF3E7BFA.toInt(), 24 * dp), 24 * dp); setPadding(px(22), 0, px(24), 0); springy(.96f)
         addView(ImageView(context).apply { setImageResource(icon); imageTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT) }, LayoutParams(px(19), px(19)).apply { marginEnd = px(9) }); addView(context.label(t, 15.5f, bold = true)); setOnClickListener { f() } }
@@ -76,7 +86,7 @@ class LessonView(c: Context, private val hear: (Long) -> Unit, private val shoot
         override fun onBindViewHolder(h: Holder, n: Int) { val v = h.itemView as LinearLayout; v.removeAllViews(); v.background = null; v.contentDescription = null; row(v, lines[n], n); if (!lines[n].gap) v.setOnClickListener { hear(lines[n].at) } }
     }
 
-    private fun say(t: String, size: Float, color: Int, bold: Boolean = false): TextView = context.label("", size, color, bold).apply { setLineSpacing(0f, 1.18f); text = Maths.rich(t, textSize, color, room.toFloat()) }
+    private fun say(t: String, size: Float, color: Int, bold: Boolean = false): TextView = context.label("", size, color, bold).apply { setLineSpacing(0f, 1.18f); text = sourced(Maths.rich(t, textSize, color, room.toFloat())); sources() }
     private fun row(v: LinearLayout, l: Lesson.Line, n: Int) {
         val soft = Ui.SOFT; val tones = Compose.NIGHT; v.setPadding(px(20), px(4), px(20), px(4)); v.gravity = Gravity.TOP; (v.layoutParams as RecyclerView.LayoutParams).setMargins(0, 0, 0, 0)
         fun mark(t: String, color: Int, inset: Int = 0) = v.addView(context.label(t, 15.5f, color, true).apply { setPadding(px(inset), 0, 0, 0); setLineSpacing(0f, 1.18f) }, LayoutParams(px(20 + inset), -2))
@@ -86,9 +96,10 @@ class LessonView(c: Context, private val hear: (Long) -> Unit, private val shoot
                 v.addView(context.label("", 19f, tones[1], true).apply { text = t }) }
             Kind.PART -> { v.setPadding(px(20), px(11), px(20), px(3)); v.addView(say(l.text, 16.5f, Ui.TEXT, true)) }
             Kind.POINT -> { mark("•", soft); v.addView(say(l.text, 15.5f, Ui.TEXT), LayoutParams(0, -2, 1f)) }
+            Kind.TEXT -> v.addView(say(l.text, 15.5f, Ui.TEXT))
             Kind.DETAIL -> { mark("–", soft, 20); v.addView(say(l.text, 14.8f, 0xFFD0D0D4.toInt()), LayoutParams(0, -2, 1f)) }
             Kind.TERM -> { card(0xFF24262E.toInt()); val t = SpannableStringBuilder(Maths.rich(l.text, 15.5f * dp, Ui.TEXT, room.toFloat())); val c = l.text.indexOf(':'); if (c in 1..60) { t.setSpan(StyleSpan(Typeface.BOLD), 0, c, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); t.setSpan(ForegroundColorSpan(tones[2]), 0, c, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
-                v.addView(context.label("", 15.5f).apply { setLineSpacing(0f, 1.18f); text = t }) }
+                v.addView(context.label("", 15.5f).apply { setLineSpacing(0f, 1.18f); text = sourced(t); sources() }) }
             Kind.MATHS -> { v.setPadding(px(36), px(8), px(20), px(8)); v.addView(say("\\[" + l.text + "\\]", 17f, Ui.TEXT)) }
             Kind.ASK -> { val (q, a) = Lesson.ask(l.text); mark("?", tones[2]); v.addView(LinearLayout(context).apply { orientation = VERTICAL; addView(say(q, 15.5f, tones[2])); if (a.isNotEmpty()) addView(say(a, 15.5f, Ui.TEXT)) }, LayoutParams(0, -2, 1f)) }
             Kind.EXAM -> { card(0xFF362324.toInt()); mark("!", tones[4]); v.addView(say(l.text, 15.5f, 0xFFFFC2BD.toInt()), LayoutParams(0, -2, 1f)) }

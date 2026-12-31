@@ -268,7 +268,7 @@ class LassoTest {
 
     @org.junit.Test fun lessonLinesSurvive() {
         val t = "0:03 | # Risk\n0:20 | ## Kinds\n1:05 | - A point\n1:06 | -- More\n1:10 | ! Beta: how much\n1:20 | $ \\sigma^2\n1:30 | ? Why => Because\n1:40 | > On the exam\n1:50 | ~ Read chapter 3\n2:00 | [flow Rates | Up -> Down : slowly | Down -> Out]\n2:10 | [graph G | x: Risk | y: Return | Line: 0,2 3,6 | point M: 1,2]\n2:20 | [photo the table]\n1:02:30 | [photo 3 the board]"
-        val l = com.aakash.infinitenotes.core.Lesson.unpack(t); org.junit.Assert.assertEquals(com.aakash.infinitenotes.core.Lesson.Kind.entries.size + 1, l.size); org.junit.Assert.assertEquals(t, com.aakash.infinitenotes.core.Lesson.pack(l)); org.junit.Assert.assertTrue(l[11].gap); org.junit.Assert.assertEquals(3, l[12].photo); org.junit.Assert.assertEquals(3750_000L, l[12].at)
+        val l = com.aakash.infinitenotes.core.Lesson.unpack(t); org.junit.Assert.assertEquals(com.aakash.infinitenotes.core.Lesson.Kind.entries.size, l.size); org.junit.Assert.assertEquals(t, com.aakash.infinitenotes.core.Lesson.pack(l)); org.junit.Assert.assertTrue(l[11].gap); org.junit.Assert.assertEquals(3, l[12].photo); org.junit.Assert.assertEquals(3750_000L, l[12].at)
         // What cannot be drawn is left out, and slips in the form are forgiven.
         org.junit.Assert.assertEquals(0, rows("1:00 | [graph D | x: a | y: b | Shape: centred below zero]\nhello\n1:00 | [flow Nothing]").size)
         org.junit.Assert.assertEquals("04:02 without a mark", 1, rows("04:02 | Just words").size)
@@ -301,4 +301,19 @@ class LassoTest {
     }
 
     @org.junit.Test fun longLecturesAreCut() { val l = (0..90).map { it * 60_000L }; val p = com.aakash.infinitenotes.core.Lesson.parts(l, 30 * 60_000L) { it }; org.junit.Assert.assertEquals(3, p.size); org.junit.Assert.assertEquals(l, p.flatten()); org.junit.Assert.assertEquals(1, com.aakash.infinitenotes.core.Lesson.parts(listOf(5L), 100L) { it }.size) }
+
+    // ---- checking, translating, asking
+
+    @org.junit.Test fun correctionsAreRead() { val A = com.aakash.infinitenotes.core.Answers
+        val f = A.fixes("B1 | recieve => receive | spelling\n- [P3] | the datas shows => the data show | grammar\nB2 | same => same\nAll good otherwise"); org.junit.Assert.assertEquals(listOf("B1", "P3"), f.map { it.where }); org.junit.Assert.assertEquals("the data show", f[1].right)
+        org.junit.Assert.assertEquals("I receive it, irecieve", A.mend("I recieve it, irecieve", "recieve", "receive")); org.junit.Assert.assertEquals("The bond", A.mend("Teh bond", "teh", "The")); org.junit.Assert.assertNull(A.mend("fine", "wrong", "right"))
+        org.junit.Assert.assertEquals("cost $5", A.mend("cost 5$", "5$", "$5"))
+    }
+    @org.junit.Test fun translatedPiecesKeepTheirNumbers() { val p = com.aakash.infinitenotes.core.Answers.pieces("1 | एक\n2 | दो\nऔर\n4 | चार | पाँच"); org.junit.Assert.assertEquals(setOf(1, 2, 4), p.keys); org.junit.Assert.assertEquals("दो\nऔर", p[2]); org.junit.Assert.assertEquals("चार | पाँच", p[4]) }
+    @org.junit.Test fun sourcesAreFound() { val A = com.aakash.infinitenotes.core.Answers; val t = "Beta is risk [p3, p12]. He said so [L2 1:02:30] and [N4 p7]."
+        val s = A.TAG.findAll(t).flatMap { A.sources(it.value) }.toList(); org.junit.Assert.assertEquals(listOf(3, 12, 0, 7), s.map { it.page }); org.junit.Assert.assertEquals(2, s[2].lecture); org.junit.Assert.assertEquals(3750_000L, s[2].at); org.junit.Assert.assertEquals(4, s[3].note)
+        org.junit.Assert.assertEquals("Beta is risk. He said so and.", A.untag(t)); org.junit.Assert.assertFalse(A.TAG.containsMatchIn("[flow A] x[2]"))
+        org.junit.Assert.assertEquals(listOf(2, 0), A.best(listOf("beta and risk", "the weather", "beta beta measures market risk premium", "nothing"), A.terms("What is the risk premium of beta?"), 5))
+    }
+    @org.junit.Test fun looseLines() { val l = com.aakash.infinitenotes.core.Lesson.loose("# Bonds\n- fall when rates rise [p2]\n= A plain sentence\n[p3] says more\n$ x^2"); org.junit.Assert.assertEquals(listOf("TOPIC", "POINT", "TEXT", "POINT", "MATHS"), l.map { it.kind.name }) }
 }

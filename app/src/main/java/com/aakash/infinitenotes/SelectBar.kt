@@ -21,7 +21,7 @@ class SelectBar(c: Context) : LinearLayout(c) {
         val want = actions.joinToString { it.first }
         if (want != key || visibility != View.VISIBLE) {
             key = want; removeAllViews()
-            for ((n, f) in actions) addView(if (n == "More") context.iconButton(R.drawable.ic_more, "More actions", Ui.TEXT, 36, 8, f) else context.label(n, 14.5f, bold = true).apply {
+            for ((n, f) in actions) addView(if (n == "More") context.iconButton(R.drawable.ic_more, "More actions", Ui.TEXT, 36, 8, f) else if (n == "Assist") context.iconButton(R.drawable.ic_stars, "Assist selection", 0xFF8DB1FF.toInt(), 38, 9, f) else context.label(n, 14.5f, bold = true).apply {
                 gravity = Gravity.CENTER; contentDescription = n; setPadding(px(10), 0, px(10), 0); background = Ui.ripple(null, px(9).toFloat()); setOnClickListener(f) }, LayoutParams(-2, px(42)))
         }
         val host = parent as FrameLayout

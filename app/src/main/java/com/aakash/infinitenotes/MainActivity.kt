@@ -103,7 +103,7 @@ class MainActivity : Activity(), PenDesk {
         onBack(::goBack)
         page.onChange = ::refresh
         page.onPick = { b -> if (b != null && toRead) { val shot = page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true); val at = RectF(b); page.post { putBack(); readText(shot, at) } } else if (b == null) choices.hide() else choices.show(b, listOf("Cut" to { _ -> page.copy(); page.deletePicked() }, "Copy" to { _ -> page.copy(); page.unpick() },
-            "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Crop" to { _ -> crop() }, "Extract text" to { _ -> extract() }, "Lock" to { _ -> lockIt() }, "Change style" to { v -> stylePanel(v, true) }, "More" to ::moreChoices)
+            "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Assist" to ::assistPicked, "Crop" to { _ -> crop() }, "Extract text" to { _ -> extract() }, "Lock" to { _ -> lockIt() }, "Change style" to { v -> stylePanel(v, true) }, "More" to ::moreChoices)
             .filter { when (it.first) { "Paste" -> page.canPaste; "Crop", "Extract text" -> page.picked.singleOrNull()?.pictured == true; "Lock" -> page.picked.all { i -> i.pictured }; "Change style" -> page.picked.any { i -> !i.pictured }; else -> true } }) }
         page.onArea = { r -> if (toRead) { val b = page.pictureOf(r); val at = RectF(r); page.post { page.unpick(); putBack(); readText(b, at) } } else choices.show(r, listOf("Extract text" to { _ -> val b = page.pictureOf(r); page.unpick(); readText(b, r) }, "Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Tap with the lasso to paste") },
             "Share" to { _ -> Export.share(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))) }, "Save as image" to { _ -> Export.gallery(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))); page.unpick() })) }
@@ -131,7 +131,7 @@ class MainActivity : Activity(), PenDesk {
     }
 
     private fun show(note: String, find: String? = null) {
-        if (finder != null) closeFinder()
+        if (finder != null) closeFinder(); helper?.close(now = true)
         page.open(note); if (!find.isNullOrBlank()) store.hits(note, find) { if (page.note == note) page.show(it) };  lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
         sheet?.close()
         store.locked(note) { on -> if (page.note == note) sealed = on; if (on && page.note == note && Lock.passed != note) leave() }
@@ -310,11 +310,24 @@ class MainActivity : Activity(), PenDesk {
         }
     }
 
-    private fun assist(v: View) = Panel.menu(frame, v, listOfNotNull(
+    private var helper: AssistPanel? = null
+    fun closeAssist() { helper?.close() }
+    /** Opens the panel for one of the stars button's tasks, about the page or about what is selected. */
+    private fun assist(task: AssistPanel.Task, chosen: List<Item>? = null) {
+        val shot = if (chosen != null && chosen.any { !it.typed }) page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true) else null
+        page.finishText(); page.unpick(); choices.hide(); page.save(); sounds.back(); helper?.close(now = true); helper = AssistPanel(this, frame, page, store, task, chosen, shot) { helper = null }.also { it.open(area) }
+    }
+    private fun assist(v: View) = Panel.menu(frame, v, AssistPanel.Task.entries.map { t -> Choice(t.label, t.icon) { assist(t) } } + listOf(
+        Choice("Extract text", R.drawable.ic_scan) { extracts(v) }, Choice("AI settings", R.drawable.ic_settings) { settings(SettingsSheet.AI) }))
+    private fun extracts(v: View) = Panel.menu(frame, v, listOfNotNull(
         Choice("Text from this page", R.drawable.ic_text_page) { readPages(false) },
         if ((page.stack?.pages?.size ?: 1) > 1) Choice("Text from all pages", R.drawable.ic_pages) { readPages(true) } else null,
-        Choice("Text from an area", R.drawable.ic_lasso) { wasTool = page.tool; wasBox = kit.lassoBox; kit.lassoBox = true; page.tool = Tool.LASSO; applyTools(); toRead = true; say("Draw around it") },
-        Choice("AI settings", R.drawable.ic_settings) { settings(SettingsSheet.AI) }))
+        Choice("Text from an area", R.drawable.ic_lasso) { wasTool = page.tool; wasBox = kit.lassoBox; kit.lassoBox = true; page.tool = Tool.LASSO; applyTools(); toRead = true; say("Draw around it") }))
+    /** The same for a selection. */
+    private fun assistPicked(v: View) { val chosen = page.picked.toList(); Panel.menu(frame, v, AssistPanel.Task.entries.filter { it != AssistPanel.Task.ASK }.map { t -> Choice(t.label, t.icon) { if (page.picked.isNotEmpty()) assist(t, chosen) } }) }
+
+    /** Opens another note at one of its pages. */
+    fun visit(note: String, n: Int) { page.finishText(); page.save(); show(note); var tries = 0; fun go() { if (page.note != note || tries++ > 60) return; if (!page.loaded) { page.postDelayed(::go, 80); return }; if (n > 0 && n < (page.stack?.pages?.size ?: 0)) page.goTo(n) }; page.postDelayed(::go, 120) }
 
     private fun moreChoices(v: View) {
         val picture = { Export.write(this, page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true), "$savedTitle part") }
@@ -375,6 +388,7 @@ class MainActivity : Activity(), PenDesk {
             dropper != null -> dropper!!.cancel()
             sheet != null -> sheet!!.close()
             finder != null -> closeFinder()
+            helper != null -> helper!!.close()
             sounds.back() -> Unit
             wheel != null -> { wheel!!.close(); wheel = null }
             cropper != null -> cropper!!.close(null)

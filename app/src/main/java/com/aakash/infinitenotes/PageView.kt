@@ -821,8 +821,8 @@ class PageView(context: Context, private val store: Store) :
     }
 
     /** Adds the pages of a PDF after the one being looked at. */
-    fun addSheets(sheets: List<Page>) {
-        val st = stack ?: return; val at = current + 1
+    fun addSheets(sheets: List<Page>, at: Int = current + 1) {
+        val st = stack ?: return
         setPages(st.pages.toMutableList().apply { addAll(at, sheets) }); goTo(whereIs(sheets[0]))
     }
 
@@ -911,6 +911,22 @@ class PageView(context: Context, private val store: Store) :
         val drop = p.pages.filter { id -> scene.items.none { it.page == id && it.id !in p.items } }
         if (st != null && drop.isNotEmpty() && drop.size < st.pages.size) setPages(st.pages.filter { it.id !in drop }, out)
         else if (out.isNotEmpty()) { val e = Edit(out, emptyList()); swap(e.removed, e.added, null); remember(e) }
+    }
+
+    /** Gives text boxes new words, each where it is. */
+    fun retype(new: Map<String, String>, renamed: (String, String) -> Unit = { _, _ -> }): Boolean {
+        finishText(); unpick(); val old = scene.items.filter { it.typed && it.id in new && it.text != new[it.id] }; if (old.isEmpty()) return false
+        val e = Edit(old, old.map { i -> val t = new.getValue(i.id); val p = i.pts; i.with(text = t, pts = Points(p.x, floatArrayOf(0f, Type.tall(t, i.width, p.x[1], p.y[2]), p.y[2]), p.t, p.pressure, p.tilt, p.orient)).also(Ink::shape) }); swap(e.removed, e.added, null); remember(e); e.removed.zip(e.added).forEach { (a, b) -> renamed(a.id, b.id) }; return true
+    }
+    /** Puts text in the place of [old] things, in one step. */
+    fun replace(old: List<Item>, text: String): Boolean {
+        finishText(); unpick(); val ids = old.map { it.id }.toSet(); val out = scene.items.filter { it.id in ids }; if (out.isEmpty()) return false
+        out.singleOrNull()?.takeIf { it.typed }?.let { return retype(mapOf(it.id to text)) }
+        val s = if (paged) fitScale else camera.scale; val l = out.minOf { scene.ox(it) + it.left * scene.k(it) }; val t = out.minOf { scene.oy(it) + it.top * scene.k(it) }; val r = out.maxOf { scene.ox(it) + it.right * scene.k(it) }
+        val like = out.firstOrNull { it.typed }; val size = if (like != null) (like.width * s / like.scale).toFloat() else if (paged) (textSize * s).toFloat() else textSize * .75f * dp; val line = size * 1.35f; val x = worldX(l.toFloat()); val y = worldY(t.toFloat())
+        val (id, atX, atY) = home(typed(text, x, y, s, size, 10f, line, null), x, y); val left = if (stack == null) 0.0 else (x - Big.ZERO - atX).coerceIn(0.0, PAGE_W - 320); var wide = max((r - l) / camera.scale * s, 380.0 * if (paged) s else dp.toDouble()); if (stack != null) wide = min(wide, (PAGE_W - 30 - left) * s)
+        val i = typed(text, if (stack == null) x else Big.of(left), if (stack == null) y else Big.of(max(0.0, y - Big.ZERO - atY)), s, size, wide.toFloat(), line, id, Type.tall(text, size, wide.toFloat(), line)).let { if (like != null) it.with(color = like.color) else it }.also(Ink::shape)
+        val e = Edit(out, listOf(i)); swap(e.removed, e.added, null); remember(e); return true
     }
 
     private var handledAt = 0L
