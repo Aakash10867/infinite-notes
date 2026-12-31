@@ -36,8 +36,12 @@ object Papers {
     /** Papers with nothing but a ruling follow the real size of the page: a larger sheet holds more lines. */
     private fun plain(paper: Int) = paper in 1..5 || paper == 9 || paper in 12..20
     fun ruled(p: Page): Pair<Float, Float>? = ruled(p.paper)?.let { (a, b) -> if (plain(p.paper)) { val k = p.fine.toFloat(); a * k to b * k } else a to b }
-    /** The height closest to [p]'s at which the ruling runs on without a break into the next page. */
-    fun seamless(p: Page): Page { if (p.pdf != null || p.paper !in 12..20) return p; val step = ruled(p)!!.second.toDouble(); val h = Math.round(p.h / step) * step; return if (kotlin.math.abs(h - p.h) < .01) p else p.with(h = h) }
+    /** An infinite page ended below everything written on it, at the end of a line. [end] is how far down that goes. */
+    fun ended(p: Page, end: Double): Page {
+        if (end <= 0) return p.with(h = A4_H, grow = 0)
+        val step = ruled(p)?.second?.toDouble() ?: 1.0; val h = maxOf(400.0, end + 40)
+        return p.with(h = kotlin.math.ceil(h / step) * step, grow = ENDED)
+    }
     /** Where typing starts on this paper. */
     fun margin(paper: Int) = when (paper) { 1, 2 -> 124f; 6 -> 294f; else -> 48f }
 
@@ -54,22 +58,25 @@ object Papers {
         val dark = dark(p.tint)
         fun on(v: Int) = if (dark) mix(v) else v
         paint.strokeWidth = maxOf(1f, 1.1f * s)
+        // A long page has far more lines than the screen shows: only those are drawn.
+        val clip = c.clipBounds; val top = (clip.top - y) / s; val foot = (clip.bottom - y) / s
+        fun skip(from: Float, step: Float) = from + maxOf(0f, kotlin.math.ceil((top - from) / step) - 1) * step
         fun hl(at: Float, a: Float = 0f, b: Float = w, col: Int = LINE) { paint.color = on(col); c.drawLine(x + a * s, y + at * s, x + b * s, y + at * s, paint) }
-        fun vl(at: Float, a: Float = 0f, b: Float = h, col: Int = LINE) { paint.color = on(col); c.drawLine(x + at * s, y + a * s, x + at * s, y + b * s, paint) }
-        fun lines(from: Float, step: Float, a: Float = 0f, b: Float = w, to: Float = h - 30) { var q = from; while (q < to) { hl(q, a, b); q += step } }
+        fun vl(at: Float, a: Float = 0f, b: Float = h, col: Int = LINE) { paint.color = on(col); c.drawLine(x + at * s, y + maxOf(a, minOf(top, b)) * s, x + at * s, y + minOf(b, maxOf(a, foot)) * s, paint) }
+        fun lines(from: Float, step: Float, a: Float = 0f, b: Float = w, to: Float = h - 30) { var q = skip(from, step); while (q < minOf(to, foot)) { hl(q, a, b); q += step } }
         fun grid(step: Float, col: Int) {
             var q = step; while (q < w) { vl(q, col = col); q += step }
-            q = step; while (q < h) { hl(q, col = col); q += step }
+            q = skip(step, step); while (q < minOf(h, foot)) { hl(q, col = col); q += step }
         }
         when (p.paper) {
             in 12..17 -> {
                 paint.strokeWidth = maxOf(1f, 1.25f * s); val gap = step(p.paper)
-                var q = first(p.paper); while (q < h - 8) { hl(q, col = GREY); q += gap }
+                var q = skip(first(p.paper), gap); while (q < minOf(h - 8, foot)) { hl(q, col = GREY); q += gap }
                 if (p.paper > 14) { q = w % gap / 2; while (q < w) { vl(q, col = GREY); q += gap } }
             }
             in 18..20 -> {
                 val gap = step(p.paper); val side = w % gap / 2; paint.color = on(0xFFB0B0B0.toInt())
-                var b = first(p.paper); while (b < h - 8) { var a = side; while (a < w) { c.drawCircle(x + a * s, y + b * s, maxOf(.7f, 2.2f * s), paint); a += gap }; b += gap }
+                var b = skip(first(p.paper), gap); while (b < minOf(h - 8, foot + 3)) { var a = side; while (a < w) { c.drawCircle(x + a * s, y + b * s, maxOf(.7f, 2.2f * s), paint); a += gap }; b += gap }
             }
             1 -> { lines(120f, 40f); vl(110f, col = RED) }
             2 -> { lines(100f, 28f); vl(110f, col = RED) }
@@ -77,8 +84,8 @@ object Papers {
             4 -> grid(25f, FAINT)
             5 -> {
                 paint.color = on(0xFFB4BECC.toInt())
-                var b = 40f
-                while (b < h) { var a = 40f; while (a < w) { c.drawCircle(x + a * s, y + b * s, maxOf(.6f, 1.8f * s), paint); a += 40f }; b += 40f }
+                var b = skip(40f, 40f)
+                while (b < minOf(h, foot + 3)) { var a = 40f; while (a < w) { c.drawCircle(x + a * s, y + b * s, maxOf(.6f, 1.8f * s), paint); a += 40f }; b += 40f }
             }
             6 -> { hl(130f); vl(280f, 130f, h - 260); hl(h - 260); lines(170f, 40f, 280f, w, h - 265) }
             7 -> {

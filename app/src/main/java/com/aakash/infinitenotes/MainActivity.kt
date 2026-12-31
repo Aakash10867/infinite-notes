@@ -100,6 +100,7 @@ class MainActivity : Activity(), PenDesk {
         page.onArea = { r -> choices.show(r, listOf("Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Tap with the lasso to paste") },
             "Share" to { _ -> Export.share(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))) }, "Save as image" to { _ -> Export.gallery(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))); page.unpick() })) }
         page.onPinned = { r, i -> choices.show(r, listOf("Unlock" to { _ -> page.unlock(i) })) }
+        page.inform = { say(it) }
         page.onInserted = { snack("Page added", "Undo") { page.undo() } }
         page.onHold = { page.tool = Tool.LASSO; applyTools() }
         page.onPad = { y -> padHead.visibility = if (y == null) View.GONE else View.VISIBLE; if (y != null) padHead.translationY = y; bar?.visibility = if (y != null || page.reading) View.GONE else View.VISIBLE; applyTools() }
@@ -410,7 +411,8 @@ class MainActivity : Activity(), PenDesk {
         if (page.anyLocked) Choice("Unlock all on this page") { page.unlockAll() } else null,
         Choice("Share") { forms(anchor, { Export.share(this, it) }, { Export.share(this, it) }) },
         Choice("Save as file") { forms(anchor, { Export.saveAs(this, it[0]) }, { Export.gallery(this, it) }) },
-        Choice("Print") { export({ listOf(Export.pdf(this, it)) }) { Export.print(this, it[0]) } },
+        if (page.canEnd) Choice("End page here") { page.endPage(); snack("Page ended", "Undo") { page.undo() } } else if (page.canContinue) Choice("Make infinite again") { page.makeInfinite() } else null,
+        Choice("Print") { export({ listOf(Export.pdf(this, it, print = true)) }) { Export.print(this, it[0]) } },
         Choice("Note style") { openStyle(anchor) }, Choice("Page settings") { pageSettings(anchor) }, Choice("Settings") { settings(SettingsSheet.HOME) },
         Choice(if (fav) "Remove from favourites" else "Add to favourites") { fav = !fav; store.favourite(page.note, fav) },
         Choice("Move to recycle bin") { store.trash(page.note, true); leave() }))
@@ -490,7 +492,7 @@ class MainActivity : Activity(), PenDesk {
             box.addView(View(this).apply { setBackgroundColor(0xFF454548.toInt()) }, LinearLayout.LayoutParams(-1, px(1)).apply { topMargin = px(18) })
             box.addView(switchRow("All pages", true) { all = it }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(-1, px(50)))
             part("Page size") { again -> val p = now(); if (p.pdf != null && !Styles.own(p.pdf)) label("This page comes from a PDF and keeps its size", 14f, Ui.SOFT) else {
-                val (w, h) = PaperSize.of(p)?.let { (z, side) -> z.shape(side) } ?: (p.mm to p.mm * p.h / PAGE_W); Look.sizes(this, frame, w, h) { a, b -> page.setSize(a, b, all); again() } } }
+                val (w, h) = PaperSize.of(p)?.let { (z, side) -> z.shape(side) } ?: (p.mm to p.mm * p.h / PAGE_W); Look.sizes(this, frame, if (p.grow == GROWS) 210.0 else w, if (p.grow == GROWS) 297.0 else h, p.grow == GROWS, { page.makeInfinite(); again() }) { a, b -> page.setSize(a, b, all); again() } } }
         }
         part("Colour") { again -> Look.tints(this, if (sheets) now().tint else page.tint) { page.setTint(it, all); again() } }
         panel = Panel.at(frame, anchor, android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(box) }, 380, over = true, color = Ui.PANEL)

@@ -40,7 +40,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
  * Saves each change the moment it happens, off the main thread and in order.
  * Nothing is really removed, only marked as deleted: undo stays cheap and sync can pass deletions on.
  */
-class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 6) {
+class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 7) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     init { Photos.app = context }
@@ -52,7 +52,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY, note TEXT, x TEXT, y TEXT, scale REAL, z REAL," +
             " kind INTEGER, color INTEGER, width REAL, pts BLOB, deleted INTEGER, updated INTEGER)")
         db.execSQL("CREATE INDEX item_note ON item(note, deleted, z)")
-        onUpgrade(db, 1, 6)
+        onUpgrade(db, 1, 7)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -79,6 +79,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         if (old < 4) db.execSQL("ALTER TABLE item ADD COLUMN text TEXT")
         if (old < 5) db.execSQL("ALTER TABLE note ADD COLUMN cover TEXT")
         if (old < 6) { db.execSQL("ALTER TABLE note ADD COLUMN view INTEGER NOT NULL DEFAULT 0"); db.execSQL("ALTER TABLE page ADD COLUMN mm REAL NOT NULL DEFAULT 210") }
+        if (old < 7) db.execSQL("ALTER TABLE page ADD COLUMN grow INTEGER NOT NULL DEFAULT 0")
     }
 
     private fun <T> ask(work: (SQLiteDatabase) -> T, done: (T) -> Unit) = io.execute { val r = work(writableDatabase); main.post { done(r) } }
@@ -149,7 +150,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             val pages = db.rawQuery("SELECT id FROM page WHERE note=? AND deleted=0", arrayOf(id)).all { it.getString(0) as String? } + null
             for (p in pages) {
                 val q = if (p == null) null else UUID.randomUUID().toString()
-                if (p != null) db.execSQL("INSERT INTO page SELECT ?,?,ord,h,paper,tint,pdf,pdfpage,0,?,mm FROM page WHERE id=?", arrayOf<Any?>(q, to, now, p))
+                if (p != null) db.execSQL("INSERT INTO page SELECT ?,?,ord,h,paper,tint,pdf,pdfpage,0,?,mm,grow FROM page WHERE id=?", arrayOf<Any?>(q, to, now, p))
                 db.execSQL("INSERT INTO item(id,note,x,y,scale,z,kind,color,width,pts,deleted,updated,page,text) SELECT lower(hex(randomblob(16))),?,x,y,scale,z,kind,color,width,pts,0,?,?,text FROM item WHERE note=? AND deleted=0 AND IFNULL(page,'')=?",
                     arrayOf<Any?>(to, now, q, id, p ?: ""))
             }
@@ -204,8 +205,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.beginTransaction()
         try {
             db.execSQL("UPDATE page SET deleted=1, updated=? WHERE note=?", arrayOf<Any>(now, note))
-            pages.forEachIndexed { n, p -> db.execSQL("INSERT OR REPLACE INTO page VALUES(?,?,?,?,?,?,?,?,0,?,?)",
-                arrayOf<Any?>(p.id, note, n, p.h, p.paper, p.tint, p.pdf, p.pdfPage, now, p.mm)) }
+            pages.forEachIndexed { n, p -> db.execSQL("INSERT OR REPLACE INTO page VALUES(?,?,?,?,?,?,?,?,0,?,?,?)",
+                arrayOf<Any?>(p.id, note, n, p.h, p.paper, p.tint, p.pdf, p.pdfPage, now, p.mm, p.grow)) }
             db.execSQL("UPDATE note SET updated=? WHERE id=?", arrayOf<Any>(now, note))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
@@ -222,8 +223,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     /** Reads a note in batches so the first ink shows at once. Callbacks run on the save thread. */
     fun load(note: String, head: (NoteHead) -> Unit, batch: (List<Item>) -> Unit, done: () -> Unit) = io.execute {
         val db = writableDatabase
-        val pages = db.rawQuery("SELECT id,h,paper,tint,pdf,pdfpage,mm FROM page WHERE note=? AND deleted=0 ORDER BY ord", arrayOf(note))
-            .all { Page(it.getString(0), it.getDouble(1), it.getInt(2), it.getInt(3), it.getString(4), it.getInt(5), it.getDouble(6)) }
+        val pages = db.rawQuery("SELECT id,h,paper,tint,pdf,pdfpage,mm,grow FROM page WHERE note=? AND deleted=0 ORDER BY ord", arrayOf(note))
+            .all { Page(it.getString(0), it.getDouble(1), it.getInt(2), it.getInt(3), it.getString(4), it.getInt(5), it.getDouble(6), it.getInt(7)) }
         db.rawQuery("SELECT kind,paper,tint,x,y,scale,view FROM note WHERE id=?", arrayOf(note)).use {
             if (it.moveToFirst()) head(NoteHead(it.getInt(0), it.getInt(1), it.getInt(2),
                 if (it.isNull(3)) null else Camera(Big.parse(it.getString(3)), Big.parse(it.getString(4)), it.getDouble(5)), pages, it.getInt(6)))

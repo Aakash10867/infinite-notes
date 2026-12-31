@@ -36,12 +36,14 @@ class Prefs private constructor(c: Context) {
     private fun put(f: android.content.SharedPreferences.Editor.() -> Unit) = p.edit().apply(f).apply()
 
     // What a new note looks like.
-    var view get() = p.getInt("view", DOWN); set(v) = put { putInt("view", v) }
+    var view get() = p.getInt("view", DOWN).let { if (it == ENDLESS) DOWN else it }; set(v) = put { val e = endless; putInt("view", v); putBoolean("endless", e) }
     var wide get() = p.getFloat("wide", 210f).toDouble(); set(v) = put { putFloat("wide", v.toFloat()) }
     var tall get() = p.getFloat("tall", 297f).toDouble(); set(v) = put { putFloat("tall", v.toFloat()) }
     var paper get() = p.getInt("paper", Papers.LINED); set(v) = put { putInt("paper", v) }
     var tint get() = p.getInt("tint", -1); set(v) = put { putInt("tint", v) }
-    fun newPage(): Page = Page(UUID.randomUUID().toString(), PaperSize.height(wide, tall), paper, tint, mm = wide).let { if (view == ENDLESS) Papers.seamless(it) else it }
+    /** New notes start with an infinite page. */
+    var endless get() = p.getBoolean("endless", p.getInt("view", DOWN) == ENDLESS); set(v) = put { putBoolean("endless", v) }
+    fun newPage(): Page = UUID.randomUUID().toString().let { if (endless) Page(it, 2 * A4_H, paper, tint, grow = GROWS) else Page(it, PaperSize.height(wide, tall), paper, tint, mm = wide) }
 
     var quick get() = p.getBoolean("quick", true); set(v) = put { putBoolean("quick", v) }
     var hideStrip get() = p.getBoolean("hideStrip", false); set(v) = put { putBoolean("hideStrip", v) }
@@ -95,31 +97,37 @@ object Look {
     private fun row(c: Context, all: List<View>, n: Int) = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL
         for ((k, part) in all.chunked(n).withIndex()) addView(LinearLayout(c).apply { for (i in 0 until n) addView(part.getOrNull(i) ?: View(c), LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = px(9) }) }, LinearLayout.LayoutParams(-1, -2).apply { if (k > 0) topMargin = px(12) }) }
 
-    fun directions(c: Context, now: Int, pick: (Int) -> Unit): View = row(c, listOf(DOWN to "Vertical", SIDE to "Horizontal", PAIR to "2 pages", ENDLESS to "Infinite").map { (v, name) ->
+    fun directions(c: Context, now: Int, pick: (Int) -> Unit): View = row(c, listOf(DOWN to "Vertical", SIDE to "Horizontal", PAIR to "2 pages").map { (v, name) ->
         named(c, Tile(c, now == v) { k, p, _ ->
             val x = width / 2f; val y = height / 2f; val w = 13 * dp; val h = 18 * dp; val far = height + 10 * dp
             when (v) {
                 DOWN -> { sheet(k, p, x - w, y - h, x + w, y + h, 4); p.alpha = 120; sheet(k, p, x - w, -10 * dp, x + w, y - h - 5 * dp); sheet(k, p, x - w, y + h + 5 * dp, x + w, far) }
                 SIDE -> { sheet(k, p, x - w, y - h, x + w, y + h, 4); p.alpha = 120; k.save(); k.clipRect(4 * dp, 0f, width - 4 * dp, height.toFloat()); sheet(k, p, -30 * dp, y - h, x - w - 5 * dp, y + h); sheet(k, p, x + w + 5 * dp, y - h, width + 30 * dp, y + h); k.restore() }
                 PAIR -> { val q = w * .9f; sheet(k, p, x - 2 * q, y - h, x - 1 * dp, y + h, 4); sheet(k, p, x + 1 * dp, y - h, x + 2 * q, y + h, 4) }
-                else -> { p.alpha = 255; k.drawLine(x - w, 0f, x - w, height.toFloat(), p); k.drawLine(x + w, 0f, x + w, height.toFloat(), p); val a = p.alpha; p.alpha = a / 2; var t = 8 * dp; var n = 0; while (t < height - 4 * dp) { k.drawLine(x - w + 5 * dp, t, x + w - (if (n++ % 3 == 2) 13 else 5) * dp, t, p); t += 6 * dp } }
+                else -> Unit
             }
         }, name, now == v, 74) { pick(v) }
-    }, 4)
+    }, 3)
 
     /** Paper sizes drawn to scale, a switch to lay them on their side, and a size of your own. */
-    fun sizes(c: Context, host: FrameLayout, wide: Double, tall: Double, pick: (Double, Double) -> Unit): View {
-        val mine = PaperSize.of(Page("", PaperSize.height(wide, tall), mm = wide)); val side = mine?.second ?: (wide > tall)
+    fun sizes(c: Context, host: FrameLayout, wide: Double, tall: Double, endless: Boolean, forever: () -> Unit, pick: (Double, Double) -> Unit): View {
+        val mine = if (endless) null else PaperSize.of(Page("", PaperSize.height(wide, tall), mm = wide)); val own1 = !endless && mine == null; val side = mine?.second ?: (wide > tall)
         val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         fun shape(w: Double, h: Double, on: Boolean) = Tile(c, on) { k, p, col ->
             val f = (min(54f / h, 54f / w) * .62 * (max(w, h) / 297.0).coerceIn(.72, 1.55)).toFloat() * dp; val a = (w * f / 2).toFloat(); val b = (h * f / 2).toFloat(); val x = width / 2f; val y = height / 2f
             p.style = Paint.Style.FILL; p.color = col; p.alpha = 50; k.drawRoundRect(x - a, y - b, x + a, y + b, 2.5f * dp, 2.5f * dp, p); p.alpha = 255; p.style = Paint.Style.STROKE; k.drawRoundRect(x - a, y - b, x + a, y + b, 2.5f * dp, 2.5f * dp, p)
         }
         val tiles = PaperSize.all.map { z -> val on = mine?.first === z; val lie = if (z.name.startsWith("Slide") && !on) true else side; val (w, h) = z.shape(lie); named(c, shape(w, h, on), z.name, on, 74) { pick(w, h) } }
-        val own = named(c, if (mine == null) shape(wide, tall, true) else Tile(c, false) { k, p, _ -> val x = width / 2f; val y = height / 2f; k.drawLine(x - 8 * dp, y, x + 8 * dp, y, p); k.drawLine(x, y - 8 * dp, x, y + 8 * dp, p) }, if (mine == null) "${Math.round(wide)}×${Math.round(tall)}" else "Your size", mine == null, 74) { askSize(host, wide, tall, pick) }
+        val own = named(c, if (own1) shape(wide, tall, true) else Tile(c, false) { k, p, _ -> val x = width / 2f; val y = height / 2f; k.drawLine(x - 8 * dp, y, x + 8 * dp, y, p); k.drawLine(x, y - 8 * dp, x, y + 8 * dp, p) }, if (own1) "${Math.round(wide)}×${Math.round(tall)}" else "Your size", own1, 74) { askSize(host, wide, tall, pick) }
         own.contentDescription = "Your size"
-        box.addView(row(c, tiles + own, 5))
-        if (wide != tall) box.addView(switch(c, "Turn sideways", side) { pick(tall, wide) }, LinearLayout.LayoutParams(-1, c.dpx(46)).apply { topMargin = c.dpx(4) })
+        // A sheet whose sides run on and on.
+        val on = named(c, Tile(c, endless) { k, p, col -> val x = width / 2f; val w = 13 * dp; val t = 12 * dp; val b = height - 4 * dp
+            p.style = Paint.Style.FILL; p.color = col; p.alpha = 50; k.drawRect(x - w, t, x + w, b, p); p.alpha = 255; p.style = Paint.Style.STROKE
+            k.drawLine(x - w, t, x + w, t, p); k.drawLine(x - w, t, x - w, b, p); k.drawLine(x + w, t, x + w, b, p); val m = height / 2f + 2 * dp
+            k.drawLine(x, m - 11 * dp, x, m + 11 * dp, p); k.drawLine(x, m + 11 * dp, x - 5 * dp, m + 6 * dp, p); k.drawLine(x, m + 11 * dp, x + 5 * dp, m + 6 * dp, p)
+        }, "Infinite", endless, 74, forever)
+        box.addView(row(c, listOf(tiles[0], on) + tiles.drop(1) + own, 4))
+        if (!endless && wide != tall) box.addView(switch(c, "Turn sideways", side) { pick(tall, wide) }, LinearLayout.LayoutParams(-1, c.dpx(46)).apply { topMargin = c.dpx(4) })
         return box
     }
 
@@ -216,7 +224,7 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
                 val l = body(inner)
                 fun part(t: String, v: View) { card(l, t, FrameLayout(act).apply { setPadding(px(14), px(14), px(14), px(14)); addView(v) }) }
                 part("Scrolling", Look.directions(act, set.view) { set.view = it; fill() })
-                part("Page size", Look.sizes(act, host, set.wide, set.tall) { w, h -> set.wide = w; set.tall = h; fill() })
+                part("Page size", Look.sizes(act, host, set.wide, set.tall, set.endless, { set.endless = true; fill() }) { w, h -> set.endless = false; set.wide = w; set.tall = h; fill() })
                 part("Colour", Look.tints(act, set.tint) { set.tint = it; fill() })
                 (inner.getChildAt(0) as ScrollView).post { (inner.getChildAt(0) as ScrollView).scrollTo(0, was) }
             }

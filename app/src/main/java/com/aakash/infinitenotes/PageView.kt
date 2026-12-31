@@ -107,7 +107,7 @@ class PageView(context: Context, private val store: Store) :
     private val wy get() = camera.y - Big.ZERO
     val current: Int get() = stack?.let { it.at(wx + width / 2.0 / camera.scale, wy + height / 2.0 / camera.scale) } ?: 0
 
-    /** How the sheets of this note follow each other: [DOWN], [SIDE], [PAIR] or [ENDLESS]. */
+    /** How the sheets of this note follow each other: [DOWN], [SIDE] or [PAIR]. */
     var view = DOWN
         private set
     private val side get() = stack?.side == true
@@ -116,10 +116,29 @@ class PageView(context: Context, private val store: Store) :
         set(v) { if (v == field) return; field = v; stack?.let { val n = current; lay(it.pages); look(camera); if (loaded) jump(n) } }
     var hideBar = false
 
+    /** Sideways with a long page: how far down each page hangs, and where on a long page you last were. */
+    private val shifts = HashMap<String, Double>()
+    private val rests = HashMap<String, Double>()
+
     private fun lay(pages: List<Page>) {
-        val st = Stack(pages, if (view == ENDLESS || hideStrip) 0.0 else GAP, view)
+        val st = Stack(pages, if (view == ENDLESS || hideStrip) 0.0 else GAP, view, shifts)
         stack = st
-        scene.setPages(st.map())
+        if (st.uneven) level() else { shifts.clear(); rests.clear(); if (st.side) stack = Stack(pages, st.gap, view) }
+        scene.setPages(stack!!.map())
+    }
+
+    /**
+     * Sideways, a long page scrolls by itself. The pages beside it are hung at the height of the screen,
+     * so they come in where they should be and nothing jumps on the way.
+     */
+    private fun level() {
+        val st = stack ?: return; if (!st.uneven || width == 0) return
+        val c = current; val k = st.lead(c); val s = camera.scale; val v = usable.toDouble()
+        rests[st.pages[k].id] = wy - st.shift(c); val new = HashMap<String, Double>(); val step = if (view == PAIR) 2 else 1
+        for (n in st.pages.indices step step) { val id = st.pages[n].id
+            new[id] = if (n == k) st.shift(n) else wy - st.rest(n, if (st.extent(n) > TALL) rests[id] ?: 0.0 else 0.0, v, s) }
+        shifts.clear(); shifts.putAll(new)
+        stack = Stack(st.pages, st.gap, view, shifts); scene.setPages(stack!!.map())
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
@@ -157,7 +176,7 @@ class PageView(context: Context, private val store: Store) :
         inkId = null; erasing = false; penTap = -1; fingers = 0; pull = 0f
         dropGuide(); removeCallbacks(stillness); laser.clear(); lasing = false
         pdfs.close(); pdfs = newPdfs()
-        note = id; loaded = false; scene = Scene(); stack = null; view = DOWN; grown.clear(); nextZ = 1.0
+        note = id; loaded = false; scene = Scene(); stack = null; view = DOWN; shifts.clear(); rests.clear(); lastSize = null; nextZ = 1.0
         paper = Papers.DOTS; tint = -1
         undos.clear(); redos.clear(); trail.clear()
         look(Camera.HOME)
@@ -180,7 +199,7 @@ class PageView(context: Context, private val store: Store) :
             list.forEach { Ink.shape(it) }
             post { list.forEach { scene.add(it); nextZ = max(nextZ, it.z + 1) }; look(camera) }
         },
-        done = { post { loaded = true; grow(); onChange() } })
+        done = { post { if (view == ENDLESS) join(); loaded = true; grow(); onChange() } })
 
     private fun look(c: Camera) {
         val was = camera
@@ -208,51 +227,98 @@ class PageView(context: Context, private val store: Store) :
     /** Every change to the sheets goes through here, so all of it can be undone. */
     private fun setPages(pages: List<Page>, removed: List<Item> = emptyList(), added: List<Item> = emptyList()) {
         finishText(); unpick()
-        val e = Edit(removed, added, stack!!.pages, if (view == ENDLESS) pages.map(Papers::seamless) else pages)
+        val e = Edit(removed, added, stack!!.pages, tidy(pages, removed, added))
         swap(e.removed, e.added, e.after)
         remember(e)
     }
+    /** Only the last page can be infinite. One that gets something after it ends below its writing, or goes away if nothing is on it. */
+    private fun tidy(pages: List<Page>, removed: List<Item>, added: List<Item>): List<Page> = pages.mapIndexedNotNull { n, p ->
+        if (n == pages.size - 1 || p.grow != GROWS) return@mapIndexedNotNull p
+        val gone = removed.toHashSet(); val ink = scene.items.filter { it.page == p.id && it !in gone } + added.filter { it.page == p.id }
+        if (ink.isEmpty()) null else Papers.ended(p, ink.maxOf { it.foot })
+    }
+    private fun whereIs(p: Page) = stack!!.pages.indexOfFirst { it.id == p.id }.coerceAtLeast(0)
 
     /** Changes how the sheets follow each other, staying on the same one. */
     fun setView(v: Int) {
         val st = stack ?: return; if (v == view) return
         finishText(); unpick(); closePad(); stopMotion(); opening?.end(); val n = current
-        // Seamless pages are cut where the ruling repeats; others have exactly the size of their paper.
-        val pages = if (v == ENDLESS) st.pages.map(Papers::seamless) else if (view == ENDLESS) st.pages.map { p -> if (p.pdf != null) p else PaperSize.of(p)?.let { (z, on) -> val (a, b) = z.shape(on); p.with(h = PaperSize.height(a, b)) } ?: p } else st.pages
-        view = v; store.saveView(note, v); lay(pages); store.savePages(note, pages); grow()
+        view = v; store.saveView(note, v); shifts.clear(); rests.clear(); lay(st.pages)
         look(Camera(Big.ZERO, Big.ZERO, fitScale)); jump(n)
         dry.alpha = 0f; dry.animate().alpha(1f).setDuration(220).start()
     }
     /** Puts page [n] on screen at once. */
-    private fun jump(n: Int) { val st = stack ?: return; look(Camera(if (st.side) Big.of(st.stop(n, width.toDouble(), camera.scale)) else camera.x, Big.of(if (st.side) wy else st.tops[n]), camera.scale)) }
+    private fun jump(n: Int) { level(); val st = stack ?: return; look(Camera(if (st.side) Big.of(st.stop(n, width.toDouble(), camera.scale)) else camera.x, Big.of(if (st.side) wy else st.tops[n]), camera.scale)) }
 
-    /** Gives sheets another size, in millimetres. Writing that would fall off the bottom is made smaller to fit. */
+    /** Gives sheets another size, in millimetres. Writing that would fall off the bottom is made smaller to fit; a long page is cut into sheets instead. */
     fun setSize(w: Double, tall: Double, all: Boolean) {
         val now = current
         // Trying one size after another always starts from the page as it was, and is one step for Undo.
         if (lastSize != null && undos.lastOrNull() === lastSize && lastSizeFor == (if (all) -1 else now)) { undo(); redos.clear() }
         val st = stack ?: return; val h = PaperSize.height(w, tall); val gone = ArrayList<Item>(); val new = ArrayList<Item>()
-        val pages = st.pages.mapIndexed { n, p ->
-            if (p.pdf != null || !all && n != now || abs(p.h - h) < .01 && abs(p.mm - w) < .01) return@mapIndexed p
-            val ink = inkOn(p.id); val end = ink.maxOfOrNull { (it.y - Big.ZERO) + it.bottom / it.scale } ?: 0.0
+        val pages = st.pages.flatMapIndexed { n, p ->
+            if (p.pdf != null || !all && n != now || p.grow != GROWS && abs(p.h - h) < .01 && abs(p.mm - w) < .01) return@flatMapIndexed listOf(p)
+            val ink = inkOn(p.id); val end = ink.maxOfOrNull { it.foot } ?: 0.0; val first = p.with(h = h, mm = w, grow = 0)
+            if (end > h && p.grow != 0) {
+                val cuts = Cuts.of(end, h, ink.map { it.head to it.foot }); val sheets = cuts.indices.map { if (it == 0) first else Page(UUID.randomUUID().toString(), h, p.paper, p.tint, mm = w) }
+                for (i in ink) { val k = Cuts.sheet(cuts, i.head); if (k > 0) { gone.add(i); new.add(i.with(y = i.y + Big.of(-cuts[k]), page = sheets[k].id).also(Ink::shape)) } }
+                return@flatMapIndexed sheets
+            }
             if (end > h && h < p.h) { val m = Lasso.Move(Big.ZERO, Big.ZERO, Big.ZERO, Big.ZERO, (h - 12) / end); gone.addAll(ink); ink.mapTo(new) { m.apply(it).also(Ink::shape) } }
-            p.with(h = h, mm = w)
+            listOf(first)
         }
-        if (pages.indices.all { pages[it] === st.pages[it] }) { lastSize = null; look(Camera(camera.x, camera.y, fitScale)); jump(now); return }
+        if (pages.size == st.pages.size && pages.indices.all { pages[it] === st.pages[it] }) { lastSize = null; look(Camera(camera.x, camera.y, fitScale)); jump(now); return }
         setPages(pages, removed = gone, added = new); lastSize = undos.last(); lastSizeFor = if (all) -1 else now
-        look(Camera(camera.x, camera.y, fitScale)); jump(now)
+        look(Camera(camera.x, camera.y, fitScale)); jump(min(now, stack!!.pages.size - 1))
     }
     private var lastSize: Edit? = null
     private var lastSizeFor = -1
 
-    /** Pages that were added by themselves at the end of an endless note, in case Undo and Redo need them again. */
-    private val grown = HashMap<String, Page>()
-    /** An endless note always has an empty stretch at its end. */
+    // ---- the infinite page: a last page that grows while you write
+
+    private val last get() = stack?.pages?.last()
+    private fun footOf(page: String) = scene.items.maxOfOrNull { if (it.page == page) it.foot else 0.0 } ?: 0.0
+    /** There is always a good stretch of empty paper under the last writing. */
     private fun grow() {
-        val st = stack ?: return; if (view != ENDLESS || !loaded) return
-        val last = st.pages.last(); if (last.pdf == null && scene.items.none { it.page == last.id }) return
-        val new = Papers.seamless(another(st.pages.size)).let { if (last.pdf == null) it else Page(it.id, paper = Papers.LINED) }; grown[new.id] = new
-        lay(st.pages + new); store.savePages(note, stack!!.pages); dry.invalidate()
+        val st = stack ?: return; val p = last!!; if (p.grow != GROWS || !loaded) return
+        val need = max(2 * A4_H, footOf(p.id) + 1500); if (need <= p.h) return
+        lay(st.pages.dropLast(1) + p.with(h = need + 1500)); store.savePages(note, stack!!.pages); look(camera)
+    }
+    /** The last page can be ended here and now, or made infinite again. */
+    val canEnd get() = last?.grow == GROWS && current == stack!!.pages.size - 1
+    val canContinue get() = last?.grow == ENDED && current == stack!!.pages.size - 1
+
+    /** Cuts the infinite page below its last writing, and shows where. */
+    fun endPage() {
+        val p = last ?: return; if (p.grow != GROWS) return; closePad()
+        setPages(stack!!.pages.dropLast(1) + Papers.ended(p, footOf(p.id)))
+        level(); val st = stack!!; val n = st.pages.size - 1; val s = camera.scale
+        val y = max(st.tops[n], st.tops[n] + st.pages[n].h + (if (side) 0.0 else st.gap) - usable / s)
+        flyTo(st.bound(Camera(camera.x, Big.of(y), s), width.toDouble(), usable.toDouble()), keep = false)
+    }
+
+    /** Makes the last page infinite. After pages of a PDF a new one is added. */
+    fun makeInfinite() {
+        val st = stack ?: return; val p = last!!; if (p.grow == GROWS) return; val was = current; closePad()
+        if (lastSize != null && undos.lastOrNull() === lastSize) { undo(); redos.clear(); lastSize = null; makeInfinite(); return }
+        if (p.pdf != null) { val new = Page(UUID.randomUUID().toString(), 2 * A4_H, Papers.LINED, p.tint, grow = GROWS); setPages(st.pages + new); goTo(whereIs(new)); return }
+        setPages(st.pages.dropLast(1) + p.with(h = max(p.h, 2 * A4_H), grow = GROWS)); lastSize = null
+        look(Camera(camera.x, camera.y, fitScale)); if (was != stack!!.pages.size - 1 || side) goTo(stack!!.pages.size - 1)
+    }
+
+    /** Notes from 2.5.3 had many seamless sheets. Those become one page, with all writing where it was. */
+    private fun join() {
+        val st = stack ?: return; val gone = ArrayList<Item>(); val new = ArrayList<Item>(); val pages = ArrayList<Page>(); var n = 0
+        while (n < st.pages.size) {
+            val p = st.pages[n]; if (p.pdf != null) { pages.add(p); n++; continue }
+            var off = 0.0; var foot = 0.0; val from = n
+            while (n < st.pages.size && st.pages[n].pdf == null) {
+                for (i in inkOn(st.pages[n].id)) { foot = max(foot, off + i.foot); if (n > from) { gone.add(i); new.add(i.with(y = i.y + Big.of(off), page = p.id).also(Ink::shape)) } }
+                off += st.pages[n].h; n++
+            }
+            pages.add(if (n == st.pages.size) p.with(h = max(2 * A4_H, foot + 1500), grow = GROWS) else Papers.ended(p, foot))
+        }
+        view = DOWN; swap(gone, new, pages); store.saveView(note, DOWN)
     }
 
     /** Adds a sheet so that it becomes page number [at] (from 0), on the same paper as the one before it. */
@@ -260,13 +326,13 @@ class PageView(context: Context, private val store: Store) :
         val st = stack ?: return
         val new = another(at)
         setPages(st.pages.toMutableList().apply { add(at, new) })
-        goTo(at)
+        goTo(whereIs(new))
     }
 
     fun copyPage(at: Int) {
         val st = stack ?: return
         val p = st.pages[at]
-        val new = Page(UUID.randomUUID().toString(), p.h, p.paper, p.tint, p.pdf, p.pdfPage, p.mm)
+        val new = Page(UUID.randomUUID().toString(), p.h, p.paper, p.tint, p.pdf, p.pdfPage, p.mm, p.grow)
         val ink = inkOn(p.id).map {
             it.with(z = nextZ++, page = new.id).also(Ink::shape)
         }
@@ -302,14 +368,19 @@ class PageView(context: Context, private val store: Store) :
 
     fun setStyle(s: Style, all: Boolean) {
         val st = stack ?: run { setPaper(s.paper, tint, false); return }; val now = current
-        setPages(st.pages.mapIndexed { n, p -> if (free(p) && (all || n == now)) Page(p.id, if (s.pdf != null) s.h else if (p.pdf != null) A4_H else p.h, s.paper, p.tint, s.pdf, s.pdfPage, if (s.pdf != null || p.pdf != null) A4_MM else p.mm) else p })
+        // A picture has one size, so it can't be the paper of a page that is longer.
+        fun long(p: Page) = s.pdf != null && p.grow != 0 && footOf(p.id) > s.h
+        if (st.pages.filterIndexed { n, p -> free(p) && (all || n == now) }.let { it.isNotEmpty() && it.all(::long) }) { inform("This style only fits pages with an end"); return }
+        setPages(st.pages.mapIndexed { n, p -> if (free(p) && (all || n == now) && !long(p)) Page(p.id, if (s.pdf != null) s.h else if (p.pdf != null) A4_H else p.h, s.paper, p.tint, s.pdf, s.pdfPage, if (s.pdf != null || p.pdf != null) A4_MM else p.mm, if (s.pdf != null) 0 else p.grow) else p })
     }
+    var inform: (String) -> Unit = {}
     fun setTint(tint: Int, all: Boolean) {
         val st = stack ?: run { setPaper(paper, tint, false); return }; val now = current
         setPages(st.pages.mapIndexed { n, p -> if (all || n == now) p.with(tint = tint) else p })
     }
 
     fun goTo(page: Int) {
+        level()
         val st = stack ?: return
         flyTo(st.bound(Camera(if (st.side) Big.of(st.stop(page, width.toDouble(), camera.scale)) else camera.x, if (st.side) camera.y else Big.of(st.tops[page]), camera.scale), width.toDouble(), usable.toDouble()), keep = false)
     }
@@ -325,10 +396,9 @@ class PageView(context: Context, private val store: Store) :
     private fun swap(removed: List<Item>, added: List<Item>, pages: List<Page>?) {
         removed.forEach(scene::remove)
         if (pages != null) { lay(pages); store.savePages(note, pages) }
-        stack?.let { st -> val lost = added.mapNotNull { it.page }.distinct().filter { id -> st.pages.none { it.id == id } }.mapNotNull { grown[it] }; if (lost.isNotEmpty()) { lay(st.pages + lost); store.savePages(note, stack!!.pages) } }
         added.forEach(scene::add)
         if (removed.isNotEmpty() || added.isNotEmpty()) store.apply(note, removed, added)
-        look(camera)
+        look(camera); grow()
     }
 
     private fun remember(e: Edit) {
@@ -387,6 +457,7 @@ class PageView(context: Context, private val store: Store) :
     private var erasing = false
     private var penUpAt = 0L
     private var penTap = -1
+    private var penDown: MotionEvent? = null
 
     private fun wantsErase(ev: MotionEvent) = tool == Tool.ERASER ||
         ev.getToolType(ev.actionIndex) == MotionEvent.TOOL_TYPE_ERASER ||
@@ -395,7 +466,7 @@ class PageView(context: Context, private val store: Store) :
     private fun pen(ev: MotionEvent) {
         val i = ev.actionIndex
         val id = ev.getPointerId(i)
-        penUpAt = ev.eventTime
+        val rested = ev.eventTime - penUpAt; penUpAt = ev.eventTime
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 stopMotion()
@@ -403,15 +474,19 @@ class PageView(context: Context, private val store: Store) :
                 // Ask for samples as they happen instead of once per screen refresh.
                 requestUnbufferedDispatch(ev)
                 predictor.record(ev)
-                penTap = if (padding) -1 else gapAt(ev.x, ev.y, 0f)
-                if (penTap >= 0) return
+                penTap = if (padding || rested < 700) -1 else gapAt(ev.x, ev.y, 0f)
+                if (penTap >= 0) { penDown?.recycle(); penDown = MotionEvent.obtain(ev); return }
                 if (wantsErase(ev)) startErase(ev)
                 else if (tool == Tool.STYLE) { styling = true; goneIds.clear(); newIds.clear(); eraseX = mapX(ev.x); eraseY = mapY(ev.y); touchUp(eraseX, eraseY) }
                 else if (tool == Tool.LASER) { lasing = true; laser.down(ev.x, ev.y) }
                 else startInk(ev, id)
             }
             MotionEvent.ACTION_MOVE -> {
-                if (penTap >= 0) return
+                if (penTap >= 0) {
+                    // Writing that happens to start on a plus is writing.
+                    val from = penDown ?: return; if (hypot(ev.x - from.x, ev.y - from.y) < 5 * dp || !onPlus(penTap, from.x, from.y)) return
+                    penTap = -1; if (wantsErase(from)) startErase(from) else if (tool != Tool.STYLE && tool != Tool.LASER) startInk(from, id) else return
+                }
                 if (lasing) { for (h in 0 until ev.historySize) laser.move(ev.getHistoricalX(h), ev.getHistoricalY(h)); laser.move(ev.x, ev.y); return }
                 guide?.let { it.to(ev.x, ev.y); return }
                 if (styling) { for (h in 0 until ev.historySize) touchUp(mapX(ev.getHistoricalX(h)), mapY(ev.getHistoricalY(h))); touchUp(mapX(ev.x), mapY(ev.y)); return }
@@ -748,7 +823,7 @@ class PageView(context: Context, private val store: Store) :
     /** Adds the pages of a PDF after the one being looked at. */
     fun addSheets(sheets: List<Page>) {
         val st = stack ?: return; val at = current + 1
-        setPages(st.pages.toMutableList().apply { addAll(at, sheets) }); goTo(at)
+        setPages(st.pages.toMutableList().apply { addAll(at, sheets) }); goTo(whereIs(sheets[0]))
     }
 
     fun crop(r: RectF) { val i = picked.singleOrNull { it.pictured } ?: return; change(listOf(i), listOf(Photos.trim(i, r).also(Ink::shape))) }
@@ -961,7 +1036,7 @@ class PageView(context: Context, private val store: Store) :
         val to = if (step == null) y + tall * .9 else y + step * max(1.0, ceil(tall * .55 / step))
         if (to + tall <= st.tops[n] + page.h + 4) { movePad(p.start, Big.of(to)); return }
         // The next line is on the next page, which is added if need be.
-        if (n == st.pages.size - 1) addPage(n + 1)
+        if (n == st.pages.size - 1) { if (page.grow == GROWS) { movePad(p.start, Big.of(to)); return }; addPage(n + 1) }
         stack!!.let { movePad(p.start + Big.of(it.lefts[n + 1] - it.lefts[n]), Big.of(it.tops[n + 1] + onLine(it.pages[n + 1], 0.0, tall))) }
     }
     private val advance = Runnable { if (inkId == null) stepPad(1) else later() }
@@ -1156,7 +1231,7 @@ class PageView(context: Context, private val store: Store) :
             fingers = 0
             // A touch right after the pen lifts is the side of the hand.
             if (guide != null || lasing || styling || inkId != null || erasing || ev.eventTime - penUpAt < 200) return
-            before = camera; moved = false; zoomed = false; startPage = current
+            level(); before = camera; moved = false; zoomed = false; startPage = current; way = 0
             downX = ev.x; downY = ev.y
             speed?.recycle(); speed = VelocityTracker.obtain()
             measure(ev, -1)
@@ -1175,10 +1250,14 @@ class PageView(context: Context, private val store: Store) :
                 // Locked: two fingers move the page, three can still zoom, one does nothing.
                 if (locked && ev.pointerCount < 2) return
                 if (!moved && hypot(ev.x - downX, ev.y - downY) < slop) return
-                if (!moved) { moved = true; measure(ev, -1); return }
+                if (!moved) { moved = true
+                    // Sideways a finger either turns pages or scrolls the page it is on.
+                    if (side && camera.scale <= fitScale * 1.03) way = if (abs(ev.x - downX) >= abs(ev.y - downY)) 1 else 2
+                    measure(ev, -1); return }
                 val ox = midX; val oy = midY; val os = span
-                measure(ev, -1)
-                var c = if (side) camera.pan(dragged(midX - ox), (midY - oy).toDouble()) else camera.pan((midX - ox).toDouble(), dragged(midY - oy))
+                measure(ev, -1); if (ev.pointerCount > 1) way = 0
+                val mx = if (way == 2) 0f else midX - ox; val my = if (way == 1) 0f else midY - oy
+                var c = if (side) camera.pan(dragged(mx), my.toDouble()) else camera.pan(mx.toDouble(), dragged(my))
                 if (ev.pointerCount > (if (locked) 2 else 1) && os > 20 * dp && span > 20 * dp) {
                     var f = (span / os).toDouble()
                     if (paged) {
@@ -1191,7 +1270,7 @@ class PageView(context: Context, private val store: Store) :
                     zoomed = true
                 }
                 val before = pull
-                stack?.let { if (!zoomed && view != ENDLESS) pull += max(0.0, (it.bound(c, width.toDouble(), usable.toDouble()).let { b -> if (it.side) c.x - b.x else c.y - b.y } * c.scale) * (if (pull > full) GIVE * .35f else GIVE)).toFloat() }
+                stack?.let { if (!zoomed && !it.open && way != 2) pull += max(0.0, (it.bound(c, width.toDouble(), usable.toDouble()).let { b -> if (it.side) c.x - b.x else c.y - b.y } * c.scale) * (if (pull > full) GIVE * .35f else GIVE)).toFloat() }
                 if (before < full && pull >= full) performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 look(c)
             }
@@ -1201,7 +1280,7 @@ class PageView(context: Context, private val store: Store) :
                 if (zoomed && paged) { settle(); return }
                 if (!moved) { if (!locked) tap(ev.x, ev.y) } else if (!zoomed) {
                     speed?.computeCurrentVelocity(1000)
-                    if (!snap(speed?.xVelocity ?: 0f)) fling(speed?.xVelocity ?: 0f, speed?.yVelocity ?: 0f)
+                    if (way == 2) { if (stack!!.uneven) fling(0f, speed?.yVelocity ?: 0f) } else if (!snap(speed?.xVelocity ?: 0f)) fling(speed?.xVelocity ?: 0f, speed?.yVelocity ?: 0f)
                 }
             }
             // The tablet decided this was a palm: put the page back where it was.
@@ -1233,6 +1312,8 @@ class PageView(context: Context, private val store: Store) :
     }
 
     private var startPage = 0
+    /** Which way a finger moves sideways notes: 1 across, 2 along the page, 0 freely. */
+    private var way = 0
     /** Sideways, a page or pair always comes to rest in the middle, unless it is enlarged. [v] is the speed of the finger to the right. */
     private fun snap(v: Float, to: Int? = null): Boolean {
         val st = stack ?: return false; if (!st.side || camera.scale > fitScale * 1.03) return false
@@ -1267,10 +1348,11 @@ class PageView(context: Context, private val store: Store) :
     private var newborn = ""
     private var bornAt = 0L
 
-    /** A page like the one before position [at]. */
+    /** A page like the one before position [at]. At the end of a note that was infinite, an infinite one. */
     private fun another(at: Int): Page {
-        val like = stack!!.pages[(at - 1).coerceAtLeast(0)]; val own = Styles.own(like.pdf)
-        return Page(UUID.randomUUID().toString(), like.h, like.paper, like.tint, if (own) like.pdf else null, if (own) like.pdfPage else 0, like.mm)
+        val pages = stack!!.pages; val like = pages[(at - 1).coerceAtLeast(0)]; val own = Styles.own(like.pdf); val id = UUID.randomUUID().toString()
+        if (at >= pages.size) pages.lastOrNull(::free)?.let { if (it.grow != 0) return Page(id, 2 * A4_H, it.paper, it.tint, mm = it.mm, grow = GROWS) }
+        return Page(id, if (like.grow != 0) A4_H else like.h, like.paper, like.tint, if (own) like.pdf else null, if (own) like.pdfPage else 0, like.mm)
     }
 
     /** The grey strip after page [k], on screen. */
@@ -1278,20 +1360,22 @@ class PageView(context: Context, private val store: Store) :
         val st = stack!!; val s = camera.scale; val x = ((st.lefts[k] - wx) * s).toFloat(); val y = ((st.tops[k] - wy) * s).toFloat(); val w = (PAGE_W * s).toFloat(); val h = (st.pages[k].h * s).toFloat(); val g = (st.gap * s).toFloat()
         return if (st.side) RectF(x + w, y, x + w + g, y + h) else RectF(x, y + h, x + w, y + h + g)
     }
-    /** The middle of the plus that belongs to the strip after page [k]: right under the page number, or beside it when there is no strip. */
-    private fun plus(k: Int): android.graphics.PointF {
-        val st = stack!!; val b = strip(k); val end = ((st.lefts[k] + PAGE_W - wx) * camera.scale).toFloat()
-        val foot = ((st.tops[k] + st.pages[k].h - wy) * camera.scale).toFloat(); val x = min(end, width.toFloat()) - 23.5f * dp
-        return if (st.gap == 0.0) android.graphics.PointF(x, foot - 19.5f * dp) else if (st.side) android.graphics.PointF(b.centerX(), min(foot, usable) - 19.5f * dp) else android.graphics.PointF(x, b.centerY())
+    /** The middle of the plus after page [k]: right beside its number, on the page itself. Null where the number isn't shown. */
+    private fun plus(k: Int): android.graphics.PointF? {
+        val st = stack!!; val p = st.pages[k]; if (p.grow == GROWS) return null; val s = camera.scale
+        val x = ((st.lefts[k] - wx) * s).toFloat(); val y = ((st.tops[k] - wy) * s).toFloat()
+        val end = min(x + (PAGE_W * s).toFloat(), width.toFloat()); val foot = min(y + (p.h * s).toFloat(), usable)
+        return if (foot > y + 48 * dp && end > x + 80 * dp) android.graphics.PointF(end - 23.5f * dp, foot - 19.5f * dp) else null
     }
+    private fun onPlus(k: Int, x: Float, y: Float) = plus(k)?.let { hypot(x - it.x, y - it.y) < 10 * dp } == true
 
-    /** Which page has the strip or plus after it at this point, or -1. A finger may miss by [slack]. The end of the note has none: there you pull. */
+    /** Which page has the plus or the strip after it at this point, or -1. A finger may miss by [slack]. */
     private fun gapAt(x: Float, y: Float, slack: Float): Int {
-        val st = stack ?: return -1; if (view == ENDLESS) return -1
+        val st = stack ?: return -1
         val n = st.at(wx + x / camera.scale, wy + y / camera.scale)
-        for (k in n - 1..n + 1) if (k in 0 until st.pages.size - 1) {
-            val o = plus(k); if (hypot(x - o.x, y - o.y) < 10 * dp + slack) return k
-            if (st.gap > 0) { val b = strip(k); if (st.side) b.inset(-slack, 0f) else b.inset(0f, -slack); if (b.contains(x, y)) return k }
+        for (k in n - 1..n + 1) if (k in st.pages.indices) {
+            plus(k)?.let { o -> if (hypot(x - o.x, y - o.y) < 10 * dp + slack) return k }
+            if (st.gap > 0 && k < st.pages.size - 1) { val b = strip(k); if (st.side) b.inset(-slack, 0f) else b.inset(0f, -slack); if (b.contains(x, y)) return k }
         }
         return -1
     }
@@ -1333,7 +1417,7 @@ class PageView(context: Context, private val store: Store) :
         if (ev.actionMasked == MotionEvent.ACTION_MOVE) { val st = stack ?: return; val b = bar() ?: return
             if (st.side) { val all = st.width * camera.scale; look(camera.pan(-(ev.x - barY) * (all - width) / (width - b.width() - 12 * dp), 0.0)); barY = ev.x }
             else { val all = st.height * camera.scale; look(camera.pan(0.0, -(ev.y - barY) * (all - usable) / (usable - b.height() - 12 * dp))); barY = ev.y } }
-        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) { barring = false; startPage = current; snap(0f) }
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) { barring = false; startPage = current; level(); snap(0f) }
     }
 
     private fun measure(ev: MotionEvent, skip: Int) {
@@ -1457,7 +1541,7 @@ class PageView(context: Context, private val store: Store) :
         private fun drawSheets(canvas: Canvas, st: Stack) {
             canvas.drawColor(0xFFE6E6E8.toInt())
             canvas.save()
-            val across = st.side; val endless = view == ENDLESS
+            val across = st.side
             if (across) canvas.translate(-pull, 0f) else canvas.translate(0f, -pull)
             val s = camera.scale.toFloat(); val wide = PAGE_W.toFloat() * s
             // While a page opens between two others, those after it are still on their way.
@@ -1472,7 +1556,7 @@ class PageView(context: Context, private val store: Store) :
                 canvas.save(); canvas.translate(slipX, slipY)
                 val x = ((st.lefts[n] - wx) * camera.scale).toFloat(); val y = ((st.tops[n] - wy) * camera.scale).toFloat(); val tall = p.h.toFloat() * s
                 spot.set(x, y, x + wide * (if (across) part else 1f), y + tall * (if (across) 1f else part))
-                if (!endless) { fill.color = 0x14000000; canvas.drawRect(spot.left - dp, spot.top, spot.right + dp, spot.bottom + 2 * dp, fill) }
+                if (view != ENDLESS) { fill.color = 0x14000000; canvas.drawRect(spot.left - dp, spot.top, spot.right + dp, spot.bottom + 2 * dp, fill) }
                 canvas.save()
                 canvas.clipRect(spot)
                 spot.set(x, y, x + wide, y + tall) // uncovered at its own size, never squashed
@@ -1484,26 +1568,22 @@ class PageView(context: Context, private val store: Store) :
                         canvas.drawBitmap(t.bitmap, null, spot, picture)
                     }
                 }
-                if (!endless) drawInk(canvas, p.id)
+                drawInk(canvas, p.id)
                 if (born < 1) { fill.color = 0xFFE6E6E8.toInt(); fill.alpha = (rise * 255).toInt(); canvas.drawRect(x, y, x + wide, y + tall, fill); fill.alpha = 255 }
                 // Pages that touch are told apart by a hairline.
-                if (st.gap == 0.0 && !endless && n < st.pages.size - 1) { fill.color = 0xFFB9B9BE.toInt(); if (across) canvas.drawRect(x + wide - max(1f, dp * .6f), y, x + wide, y + tall, fill) else canvas.drawRect(x, y + tall - max(1f, dp * .6f), x + wide, y + tall, fill) }
+                if (st.gap == 0.0 && view != ENDLESS && n < st.pages.size - 1) { fill.color = 0xFFB9B9BE.toInt(); if (across) canvas.drawRect(x + wide - max(1f, dp * .6f), y, x + wide, y + tall, fill) else canvas.drawRect(x, y + tall - max(1f, dp * .6f), x + wide, y + tall, fill) }
                 canvas.restore()
                 // Every page carries its number in its bottom right corner. While that corner is below the screen, the number waits at the screen's edge.
                 val foot = min(y + tall, usable + if (across) 0f else pull) - 14 * dp; val end = min(x + wide, width.toFloat() + if (across) pull else 0f) - 18 * dp
-                val shy = if (st.gap == 0.0 && n < st.pages.size - 1 && y + tall <= usable + 1) 21 * dp else 0f
-                if (!magnified && !endless && part == 1f && foot > y + 34 * dp && end > x + 40 * dp) { small.color = GREY; canvas.drawText("${n + 1}/${st.pages.size}", end - shy, foot, small) }
-                canvas.restore(); slipX = 0f; slipY = 0f
-                if (!magnified && !endless && n < st.pages.size - 1) {
-                    val o = plus(n); val back = if (shut > 0 && n >= openAt) shut else 0f; val px = o.x - if (across) back else 0f; val py = o.y - if (across) 0f else back
-                    // The strip it was tapped on hands its plus over to the page that is opening.
-                    val a = if (shut > 0 && (n == openAt || n == openAt - 1)) room else 1f; val q = (if (st.gap == 0.0) 5.5f * dp else min(5.5f * dp, st.gap.toFloat() * s * .36f)) * a
-                    ring.color = GREY; ring.alpha = (a * 255).toInt(); ring.strokeCap = Paint.Cap.ROUND; ring.strokeWidth = 1.6f * dp
-                    canvas.drawLine(px - q, py, px + q, py, ring); canvas.drawLine(px, py - q, px, py + q, ring); ring.alpha = 255; ring.strokeWidth = 1.5f * dp
+                // Beside it is the plus that adds a page after this one. An infinite page has neither: it has no end.
+                if (!magnified && part == 1f && p.grow != GROWS && view != ENDLESS && foot > y + 34 * dp && end > x + 62 * dp) {
+                    small.color = GREY; canvas.drawText("${n + 1}/${st.pages.size}", end - 20 * dp, foot, small)
+                    val px = end - 5.5f * dp; val py = foot - 5.5f * dp; val q = 5.5f * dp
+                    ring.color = GREY; ring.strokeCap = Paint.Cap.ROUND; ring.strokeWidth = 1.6f * dp
+                    canvas.drawLine(px - q, py, px + q, py, ring); canvas.drawLine(px, py - q, px, py + q, ring); ring.strokeWidth = 1.5f * dp
                 }
+                canvas.restore(); slipX = 0f; slipY = 0f
             }
-            // Without seams writing may cross from one stretch into the next, so all of it lies above all paper.
-            if (endless) for (n in max(0, shown.first - 1)..shown.last) { slip(st, n, shut, 0f); canvas.save(); canvas.translate(slipX, slipY); drawInk(canvas, st.pages[n].id); canvas.restore(); slipX = 0f; slipY = 0f }
             canvas.restore()
             if (magnified) return
             if (pull > 0) {
@@ -1673,7 +1753,7 @@ class PageView(context: Context, private val store: Store) :
     fun save() {
         keepStyle()
         if (loaded) {
-            store.saveCamera(note, camera)
+            store.saveCamera(note, if (stack?.uneven == true) Camera(camera.x, Big.of(wy - stack!!.shift(current)), camera.scale) else camera)
             val st = stack
             val w = 480; val h = 600
             val file = store.thumb(note)
