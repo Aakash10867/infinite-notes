@@ -45,7 +45,7 @@ class HomeActivity : Activity() {
     private fun px(v: Number) = (v.toFloat() * dp).toInt()
 
     private var where: Where = Where.All
-    private var counts = Counts(0, 0, 0, emptyList())
+    private var counts = Counts(0, 0, 0, 0, emptyList())
     private var items: List<Any> = emptyList()
     private val chosen = LinkedHashSet<String>()
     private var selecting = false
@@ -201,6 +201,8 @@ class HomeActivity : Activity() {
         store.counts { c ->
             counts = c
             (where as? Where.In)?.let { w -> c.folders.find { it.id == w.folder.id }?.let { if (where === asked) where = Where.In(it) } }
+            // With the last one unlocked there is nothing left to show here.
+            if (c.locked == 0 && where is Where.Locked) { go(Where.All); return@counts }
             rail.fill(); header()
         }
         store.library(asked, sort, favFirst) { f, n ->
@@ -231,7 +233,7 @@ class HomeActivity : Activity() {
         fun n(c: Int, w: String) = "$c $w" + if (c == 1) "" else "s"
         val w = where
         title.text = if (selecting) (if (chosen.isEmpty()) "Select items" else "${chosen.size} selected") else when (w) {
-            is Where.All -> "All notes"; is Where.Imported -> "Recently imported"; is Where.Trash -> "Recycle bin"
+            is Where.All -> "All notes"; is Where.Locked -> "Locked notes"; is Where.Imported -> "Recently imported"; is Where.Trash -> "Recycle bin"
             is Where.Folders -> "Folders"; is Where.In -> w.folder.name; is Where.Search -> "Search"
         }
         val fs = items.count { it is FolderInfo }; val ns = items.size - fs
@@ -241,7 +243,7 @@ class HomeActivity : Activity() {
         val on = selecting && chosen.isNotEmpty()
         if (on) fillActions()
         actions.animate().translationY(if (on) 0f else px(120).toFloat()).setDuration(300).setInterpolator(Ui.EASE).start()
-        val canAdd = !selecting && w !is Where.Trash
+        val canAdd = !selecting && w !is Where.Trash && w !is Where.Locked
         add.animate().scaleX(if (canAdd) 1f else 0f).scaleY(if (canAdd) 1f else 0f).setDuration(220).setInterpolator(Ui.EASE).start()
         add.isEnabled = canAdd
     }
@@ -267,7 +269,7 @@ class HomeActivity : Activity() {
             }, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(12) })
         } else row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         if (w !is Where.Trash) {
-            row.addView(iconButton(R.drawable.ic_pdf_add, "Import PDF", Ui.TEXT) { pickPdf() })
+            if (w !is Where.Locked) row.addView(iconButton(R.drawable.ic_pdf_add, "Import PDF", Ui.TEXT) { pickPdf() })
             row.addView(iconButton(R.drawable.ic_search, "Search", Ui.TEXT) { go(Where.Search("")) })
         }
         row.addView(iconButton(R.drawable.ic_more, "More options", Ui.TEXT, 40) { more(it) })
@@ -556,7 +558,7 @@ class HomeActivity : Activity() {
         private val date = context.label("", 12f, Ui.SOFT).apply { gravity = Gravity.CENTER }
         private val star = ImageView(context).apply { setImageResource(R.drawable.ic_star_on) }
         private val check = Check(false, true)
-        private val seal = ImageView(context).apply { setImageResource(R.drawable.ic_lock); imageTintList = ColorStateList.valueOf(0xFF8E8E94.toInt()); contentDescription = "Locked"; visibility = GONE }
+        private val seal = ImageView(context).apply { setImageResource(R.drawable.ic_lock_solid); imageTintList = ColorStateList.valueOf(0xFF9A9A9E.toInt()); contentDescription = "Locked"; visibility = GONE }
 
         init {
             layoutParams = ViewGroup.LayoutParams(-1, -2); setPadding(px(10), px(3), px(10), px(22)); springy(.96f)
@@ -568,7 +570,9 @@ class HomeActivity : Activity() {
         fun show(n: NoteInfo) {
             val side = cardW - px(20)
             picture.layoutParams = LayoutParams(-1, side)
-            seal.layoutParams = LayoutParams(px(38), px(38), Gravity.CENTER_HORIZONTAL).apply { topMargin = side / 2 - px(19) }; seal.visibility = if (n.locked) VISIBLE else GONE
+            val z = side * 17 / 100; seal.layoutParams = LayoutParams(z, z, Gravity.CENTER_HORIZONTAL).apply { topMargin = (side - z) / 2 }
+            if (n.locked != (seal.visibility == VISIBLE)) picture.background = if (n.locked) android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF3B3B3D.toInt(), 0xFF323234.toInt(), 0xFF242426.toInt())).apply { cornerRadius = 12 * dp } else Ui.round(Color.WHITE, 12 * dp)
+           ; seal.visibility = if (n.locked) VISIBLE else GONE
             name.layoutParams = LayoutParams(-1, -2).apply { topMargin = side + px(11) }
             date.layoutParams = LayoutParams(-1, -2).apply { topMargin = side + px(33) }
             contentDescription = n.title; name.text = n.title.ifEmpty { "Untitled" }
@@ -656,13 +660,14 @@ class HomeActivity : Activity() {
                 addView(iconButton(R.drawable.ic_menu, "Menu", Ui.TEXT) { toggle() }, LayoutParams(px(44), px(44), Gravity.CENTER_VERTICAL).apply { marginStart = px(14) })
             }, LinearLayout.LayoutParams(-1, px(66)).apply { bottomMargin = px(8) })
             row(R.drawable.ic_notes, "All notes", counts.all, where is Where.All) { go(Where.All) }
+            if (counts.locked > 0) row(if (where is Where.Locked) R.drawable.ic_lock_solid else R.drawable.ic_lock, "Locked notes", counts.locked, where is Where.Locked) { go(Where.Locked) }
             row(R.drawable.ic_imported, "Recently imported", counts.imported, where is Where.Imported) { go(Where.Imported) }
             row(R.drawable.ic_trash, "Recycle bin", counts.trash, where is Where.Trash) { go(Where.Trash) }
             list.addView(object : View(context) {
                 private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF6E6E72.toInt() }
                 override fun onDraw(c: Canvas) { var x = 15 * dp; val end = sheet.width - 15 * dp; while (x < end) { c.drawCircle(x, height / 2f, .9f * dp, p); x += 4.6f * dp } }
             }.also { stretch.add(it) }, LinearLayout.LayoutParams(-1, px(14)))
-            row(R.drawable.ic_folder_solid, "Folders", counts.folders.size, where is Where.Folders || where is Where.In) { go(Where.Folders) }
+            row(if (where is Where.Folders || where is Where.In) R.drawable.ic_folder_solid else R.drawable.ic_folder_line, "Folders", counts.folders.size, where is Where.Folders || where is Where.In) { go(Where.Folders) }
             fun tree(parent: String?, depth: Int) { for (f in counts.folders) if (f.parent == parent) {
                 row(R.drawable.ic_folder_line, f.name, f.count, false, f.color, 34 + depth * 18, f) { go(Where.In(f)) }.also { folds.add(it) }; tree(f.id, depth + 1) } }
             tree(null, 0)

@@ -34,6 +34,8 @@ object Lecture {
 
     private fun all(app: Context) {
         val store = Store.get(app)
+        // Notes finished before they could be searched.
+        for ((note, id) in store.unsearchable()) store.lesson(id, true)?.let { index(store, note, id, it.lines) }
         for (s in store.untaught()) {
             val p = store.pieces(s.id); val till = p.maxOfOrNull { it.to } ?: 0L
             if (s.said) finish(app, store, s, Talk.join(p)) else if ((s.id == Tape.id || s.id == going) && p.isNotEmpty()) goOn(app, store, s, Talk.join(p), till - Talk.OVERLAP / 2)
@@ -80,10 +82,14 @@ object Lecture {
         // Photos taken in the meantime belong to it as well.
         val every = store.shots(s.id); val had = store.lesson(s.id, false)?.lines ?: live; val known = every.map { it.n }.toSet(); val all = Lesson.settle(out, every.map { x -> had.find { it.photo == x.n } ?: Lesson.Line(x.at, Lesson.Kind.PHOTO, "", x.n) }, known)
         val short = runCatching { Ai.ask(app, prompt(app, "short.txt") + "\n\nNOTES\n" + Lesson.pack(all)) }.getOrDefault(""); val top = short.split('\n').mapNotNull(Lesson::read).filter { it.kind == Lesson.Kind.POINT }.take(6).map { Lesson.Line(0, it.kind, it.text) }
+        // A class in Hindi is written down in Hindi letters; its English notes make it findable by English words.
+        index(store, s.note, s.id, all)
         val title = Lesson.title(short); if (s.title.isEmpty() && title.isNotEmpty()) store.nameSound(s.id, title)
         store.saveLesson(s.id, true, Store.Taught((if (top.isEmpty()) emptyList() else listOf(Lesson.Line(0, Lesson.Kind.TOPIC, "In short")) + top) + all, s.length, title)); for (k in parts.indices) ready.remove("${s.id} $k ${parts.size}")
         android.util.Log.i("AI", "notes finished: $title, ${all.size} lines"); tell()
     }
+
+    private fun index(store: Store, note: String, id: String, l: List<Lesson.Line>) = store.read("say:$note:notes:$id", l.filter { it.kind != Lesson.Kind.FLOW && it.kind != Lesson.Kind.GRAPH && it.text.isNotEmpty() }.map { Line(it.text, android.graphics.RectF(it.at.toFloat(), 0f, 0f, 0f)) })
 
     /** Makes notes of a recording that has none, or makes them again. */
     fun make(app: Context, id: String) { val store = Store.get(app); store.wantNotes(id); store.background { store.dropLesson(id); catchUp(app) } }

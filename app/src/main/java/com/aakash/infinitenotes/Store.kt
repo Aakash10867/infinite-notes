@@ -19,11 +19,12 @@ const val PAGED = 1
 
 class NoteInfo(val id: String, val title: String, val folder: String?, val kind: Int, val updated: Long, val created: Long, val fav: Boolean, val cover: String? = null, val locked: Boolean = false)
 class FolderInfo(val id: String, val name: String, val count: Int, val color: Int, val parent: String?)
-class Counts(val all: Int, val imported: Int, val trash: Int, val folders: List<FolderInfo>)
+class Counts(val all: Int, val locked: Int, val imported: Int, val trash: Int, val folders: List<FolderInfo>)
 
 /** What the library is showing. */
 sealed class Where {
     object All : Where()
+    object Locked : Where()
     object Imported : Where()
     object Trash : Where()
     object Folders : Where()
@@ -114,6 +115,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         var args = emptyArray<String>()
         val filter = when (where) {
             is Where.All -> "deleted=0"
+            is Where.Locked -> "deleted=0 AND locked=1"
             is Where.Imported -> "deleted=0 AND imported>0"
             is Where.Trash -> "deleted=1"
             // Notes that are in no folder, or whose folder is gone, live beside the folders.
@@ -214,6 +216,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun usedShot(id: String, n: Int) = writableDatabase.execSQL("UPDATE shot SET used=1 WHERE sound=? AND n=?", arrayOf<Any>(id, n))
     /** Recordings whose notes are wanted and not finished. */
     fun untaught() = writableDatabase.rawQuery("$soundSql AND notes=1 AND id NOT IN (SELECT sound FROM lesson WHERE done=1) AND note IN (SELECT id FROM note WHERE deleted=0) ORDER BY live DESC, began DESC", null).all(::sound)
+    fun unsearchable() = writableDatabase.rawQuery("SELECT note,id FROM sound WHERE deleted=0 AND id IN (SELECT sound FROM lesson WHERE done=1) AND 'say:'||note||':notes:'||id NOT IN (SELECT src FROM seen)", null).all { it.getString(0) to it.getString(1) }
     /** What was written by hand in a note, as far as it has been read. */
     fun handwriting(note: String) = inked(writableDatabase, "ink:$note:%").joinToString("\n") { (_, _, l) -> l.split('\n').joinToString("\n") { it.substringAfter('\t', "") } }
     fun liveSounds() = writableDatabase.rawQuery("$soundSql AND live=1", null).all(::sound)
@@ -224,7 +227,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
 
     fun counts(done: (Counts) -> Unit) = ask({ db ->
         fun n(w: String) = db.rawQuery("SELECT COUNT(*) FROM note WHERE $w", null).use { it.moveToFirst(); it.getInt(0) }
-        Counts(n("deleted=0"), n("deleted=0 AND imported>0"), n("deleted=1"), db.rawQuery("$folderSql ORDER BY name COLLATE NOCASE", null).all(::folder))
+        Counts(n("deleted=0"), n("deleted=0 AND locked=1"), n("deleted=0 AND imported>0"), n("deleted=1"), db.rawQuery("$folderSql ORDER BY name COLLATE NOCASE", null).all(::folder))
     }, done)
 
     fun create(kind: Int, title: String, folder: String?, pages: List<Page>, imported: Boolean = false, view: Int = DOWN): String {
