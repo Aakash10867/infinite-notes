@@ -97,12 +97,17 @@ class Assist(private val app: Context, private val note: String) {
         val usual = all.map { it.high }.sorted()[all.size / 2]
         val out = b.copy(Bitmap.Config.ARGB_8888, true); val c = Canvas(out); val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         for ((i, k) in all.withIndex()) { val t = got[i + 1] ?: continue; if (t == k.text) continue
-            val (back, ink) = colours(b, k.at); val r = RectF(k.at).apply { inset(-k.high * .3f, -k.high * .12f) }; paint.color = back; c.drawRect(r, paint)
+            val (back, ink) = colours(b, k.at); val y0 = k.at.top.toInt().coerceIn(0, b.height - 1); val y1 = k.at.bottom.toInt().coerceIn(y0, b.height - 1)
+            /** Nothing but ground in this column. */
+            fun bare(x: Int): Boolean { for (y in y0..y1 step max(1, (y1 - y0) / 60)) { val v = b.getPixel(x, y); if (Math.abs(Color.red(v) - Color.red(back)) + Math.abs(Color.green(v) - Color.green(back)) + Math.abs(Color.blue(v) - Color.blue(back)) > 60) return false }; return true }
+            // The reader's boxes sometimes cut into the first letter: they reach out until there is a gap.
+            fun reach(from: Float, way: Int): Float { var x = from.toInt(); var gap = 0; var end = x; while (x in 0 until b.width && Math.abs(x - from) < k.high * 1.4f && gap < k.high * .22f) { if (bare(x)) gap++ else { gap = 0; end = x }; x += way }; return if (gap < k.high * .22f) from else end + way * 2f }
+            val r = RectF(min(k.at.left, reach(k.at.left, -1)), k.at.top - k.high * .12f, max(k.at.right, reach(k.at.right, 1)), k.at.bottom + k.high * .12f); paint.color = back; c.drawRect(r, paint)
             // Another language may need more room: first to the right as far as it is empty, then smaller letters.
-            val free = all.filter { it !== k && it.at.top < k.at.bottom && it.at.bottom > k.at.top && it.at.left >= k.at.right }.minOfOrNull { it.at.left } ?: (w * .97f); val wide = min(max(k.at.width() * 1.02f, min(k.at.width() * 1.35f, free - k.at.left - k.high * .5f)), w - k.at.left)
+            val free = all.filter { it !== k && it.at.top < k.at.bottom && it.at.bottom > k.at.top && it.at.left >= k.at.right }.minOfOrNull { it.at.left } ?: (w * .97f); var room = r.right.toInt() + 1; while (room < min(free, w * .97f) && bare(room)) room++; val wide = min(max(k.at.width() * 1.02f, min(k.at.width() * 1.35f, room - r.left - k.high * .6f)), w - r.left)
             val q = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; textSize = k.high * .98f; if (k.high > usual * 1.3f) typeface = Ui.medium }; var l: StaticLayout
             while (true) { l = StaticLayout.Builder.obtain(t, 0, t.length, q, wide.toInt().coerceAtLeast(8)).setIncludePad(false).setLineSpacing(0f, if (k.rows > 1) min(1.12f, k.at.height() / k.rows / (k.high * 1.17f)).coerceAtLeast(.92f) else 1f).setAlignment(Layout.Alignment.ALIGN_NORMAL).build(); if (l.height <= k.at.height() + k.high * (if (k.rows == 1) .5f else .25f) && (k.rows > 1 || l.lineCount == 1) || q.textSize < k.high * .45f) break; q.textSize *= .95f }
-            c.save(); c.translate(k.at.left, k.at.top + max(0f, if (k.rows == 1) (k.at.height() - l.height) / 2 else 0f)); l.draw(c); c.restore() }
+            c.save(); c.translate(r.left + 1, k.at.top + max(0f, if (k.rows == 1) (k.at.height() - l.height) / 2 else 0f)); l.draw(c); c.restore() }
         return Sheet(out, p.h, all.size)
     }
     /** The colour around a paragraph, and the one it is written in. */
