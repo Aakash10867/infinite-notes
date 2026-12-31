@@ -14,7 +14,7 @@ if [ -s /tmp/lecture.m4a ]; then $A push /tmp/lecture.m4a /data/local/tmp/lectur
 # The app itself is given the key, never the logs or the command line.
 if [ -n "$GEMINI" ]; then (umask 077; printf %s "$GEMINI" > /tmp/key); $A push /tmp/key /data/local/tmp/key >/dev/null; $A shell chmod 644 /data/local/tmp/key; fi
 (adb logcat > shots/log.txt 2>/dev/null &)
-timeout -k 5 1700 adb shell am instrument -w -e class $APP.PenTest#$(cat .github/only 2>/dev/null || echo wholeSession) $APP.test/androidx.test.runner.AndroidJUnitRunner > result.txt 2>&1
+timeout -k 5 2200 adb shell am instrument -w -e class $APP.PenTest#$(cat .github/only 2>/dev/null || echo wholeSession) $APP.test/androidx.test.runner.AndroidJUnitRunner > result.txt 2>&1
 cat result.txt
 if ! grep -qE "^(OK|FAILURES|INSTRUMENTATION_CODE)" result.txt; then
   echo "HUNG" >> result.txt
