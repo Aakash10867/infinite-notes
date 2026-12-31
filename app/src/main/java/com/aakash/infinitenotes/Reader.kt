@@ -66,15 +66,18 @@ object Reader {
     /** Reads whatever has not been read yet, quietly, one page after another. */
     @Synchronized fun catchUp(app: Context) {
         if (busy) { more = true; return }; busy = true
-        work.execute { do { runCatching { script(app); print(app) }.onFailure { android.util.Log.i("AI", "reading stopped: ${it.javaClass.simpleName}") } } while (synchronized(this) { more.also { more = false; busy = it } }) }
+        work.execute { do { runCatching { if (!have()) print(app); script(app); print(app) }.onFailure { android.util.Log.i("AI", "reading stopped: ${it.javaClass.simpleName}") } } while (synchronized(this) { more.also { more = false; busy = it } }) }
     }
     private fun said() { if (!main.hasCallbacks(tell)) main.postDelayed(tell, 400) }
 
-    private fun print(app: Context) {
-        val store = Store.get(app); var doc: PdfRenderer? = null; var name = ""
+    /** Reads the print of one note that has not been read yet, for somebody who is waiting. */
+    fun printNow(app: Context, note: String) = print(app, note)
+
+    private fun print(app: Context, only: String? = null) {
+        val store = Store.get(app); var doc: PdfRenderer? = null; var name = ""; var n0 = 0
         try {
-            while (true) {
-                val src = store.unread() ?: break; val pdf = src.substringBeforeLast('#', "")
+            while (only == null || n0++ < 80) {
+                val src = store.unread(only) ?: break; val pdf = src.substringBeforeLast('#', "")
                 val found = runCatching {
                     val b = if (pdf.isEmpty()) Photos.get(src, 2000f) ?: error("no picture") else {
                         if (name != pdf) { doc?.close(); doc = null; doc = PdfRenderer(ParcelFileDescriptor.open(Pdfs.file(app, pdf), ParcelFileDescriptor.MODE_READ_ONLY)); name = pdf }
@@ -86,7 +89,7 @@ object Reader {
                 // A source that cannot be read is noted as empty and not tried again.
                 store.read(src, found); said()
                 // New handwriting does not wait behind a long PDF.
-                if (synchronized(this) { more }) script(app)
+                if (only == null && synchronized(this) { more }) script(app)
             }
         } finally { runCatching { doc?.close() } }
     }
@@ -96,6 +99,8 @@ object Reader {
     private val language by lazy { DigitalInkRecognitionModel.builder(DigitalInkRecognitionModelIdentifier.fromLanguageTag("en-US")!!).build() }
     private val hand by lazy { DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(language).setMaxResultCount(4).build()) }
 
+    /** Without that reader print goes first, so that it doesn't wait for the download. */
+    private fun have() = runCatching { Tasks.await(RemoteModelManager.getInstance().isModelDownloaded(language)) }.getOrDefault(false)
     /** The reader for handwriting is fetched once, about 20 MB, and then works without internet. */
     private fun ready(): Boolean = runCatching {
         val all = RemoteModelManager.getInstance()

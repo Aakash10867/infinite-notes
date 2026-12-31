@@ -148,8 +148,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     private val shot = "substr(text,1,instr(text||'|','|')-1)"
 
     /** The next PDF page ("file#number") or picture nobody has read yet, newest first. Runs on the thread that asks. */
-    fun unread(): String? = writableDatabase.rawQuery("SELECT pdf||'#'||pdfpage AS src, updated AS at FROM page WHERE deleted=0 AND pdf IS NOT NULL AND pdf NOT LIKE '${Styles.MARK}%' AND pdf||'#'||pdfpage NOT IN (SELECT src FROM seen)" +
-        " UNION ALL SELECT $shot, updated FROM item WHERE deleted=0 AND (kind&15)=$IMAGE AND $shot NOT IN (SELECT src FROM seen) ORDER BY at DESC, src LIMIT 1", null).use { if (it.moveToFirst()) it.getString(0) else null }
+    fun unread(note: String? = null): String? { val mine = if (note == null) "" else " AND note=?"; return writableDatabase.rawQuery("SELECT pdf||'#'||pdfpage AS src, updated AS at FROM page WHERE deleted=0$mine AND pdf IS NOT NULL AND pdf NOT LIKE '${Styles.MARK}%' AND pdf||'#'||pdfpage NOT IN (SELECT src FROM seen)" +
+        " UNION ALL SELECT $shot, updated FROM item WHERE deleted=0$mine AND (kind&15)=$IMAGE AND $shot NOT IN (SELECT src FROM seen) ORDER BY at DESC, src LIMIT 1", if (note == null) null else arrayOf(note, note)).use { if (it.moveToFirst()) it.getString(0) else null } }
 
     fun read(src: String, lines: List<Line>, made: Long = 0) = writableDatabase.execSQL("INSERT OR REPLACE INTO seen(src,text,spots,made) VALUES(?,?,?,?)", arrayOf<Any>(src, lines.joinToString(" ") { it.text }.lowercase(),
         lines.joinToString("\n") { l -> (if (l.ink.isEmpty()) "${l.at.left},${l.at.top},${l.at.right},${l.at.bottom}" else "#" + l.ink.joinToString(",")) + "\t" + l.text.replace('\n', ' ') }, made))

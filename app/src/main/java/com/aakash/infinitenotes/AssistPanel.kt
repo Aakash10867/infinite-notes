@@ -38,6 +38,8 @@ class AssistPanel(private val act: MainActivity, private val host: FrameLayout, 
     private val here = page.stack?.let { it.pages[page.current].id }; private val many = (page.stack?.pages?.size ?: 1) > 1
     private var whole = task == Task.SUMMARY && many || task == Task.ASK
     private var second = false
+    /** Translated as running text, not as a page that looks the same. */
+    private var plain = false
     private val chips = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(16), 0, px(16), 0) }
     private val body = LinearLayout(act).apply { orientation = VERTICAL; setPadding(0, px(4), 0, px(28)) }
     private val scroll = ScrollView(act).apply { isVerticalScrollBarEnabled = false; isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(px(18)); addView(body) }
@@ -83,7 +85,7 @@ class AssistPanel(private val act: MainActivity, private val host: FrameLayout, 
             Task.SUMMARY -> { chip("Short", !second) { if (second) { second = false; start() } }; chip("Detailed", second) { if (!second) { second = true; start() } }; val long = second; work({ brain.summary(s, long) }) { show(it, if (long) "Detailed summary" else "Summary") } }
             Task.FORMAT -> { chip("Notes", !second) { if (second) { second = false; start() } }; chip("Meeting", second) { if (!second) { second = true; start() } }; val m = second; work({ brain.order(s, m) }) { show(it, "") } }
             Task.SPELLING -> work({ brain.slips(s) }) { slips(it) }
-            Task.TRANSLATE -> { chip(set.language, true, menu = true) { v -> Panel.menu(host, v, Assist.LANGUAGES.map { l -> Choice(l, checked = l == set.language) { set.language = l; start() } }) }; translate(s) }
+            Task.TRANSLATE -> { chip(set.language, true, menu = true) { v -> Panel.menu(host, v, Assist.LANGUAGES.map { l -> Choice(l, checked = l == set.language) { set.language = l; start() } }) }; if (picked == null) chip("Text only", plain) { plain = !plain; start() }; translate(s) }
             Task.ASK -> Unit
         }
     }
@@ -99,7 +101,7 @@ class AssistPanel(private val act: MainActivity, private val host: FrameLayout, 
     private fun slips(all: List<Assist.Slip>) {
         if (all.isEmpty()) { body.addView(ImageView(act).apply { setImageResource(R.drawable.ic_check); imageTintList = ColorStateList.valueOf(0xFF5CC46B.toInt()) }, LayoutParams(px(46), px(46)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(50) }); body.addView(word("No mistakes found").apply { setPadding(px(30), px(14), px(30), 0) }); return }
         val left = ArrayList(all); val views = HashMap<Assist.Slip, View>(); val order = page.stack?.pages?.map { it.id }
-        fun gone(s: Assist.Slip) { left.remove(s); views[s]?.let { v -> v.animate().alpha(0f).translationX(60 * dp).setDuration(180).withEndAction { body.removeView(v); if (left.isEmpty()) { foot.removeAllViews(); slips(emptyList()) } else if (left.none { it.item != null }) foot.removeAllViews() }.start() } }
+        fun gone(s: Assist.Slip) { left.remove(s); views[s]?.let { v -> v.animate().alpha(0f).translationX(60 * dp).setDuration(180).withEndAction { body.removeView(v); if (left.isEmpty() && body.childCount == 0) { foot.removeAllViews(); slips(emptyList()) } else if (left.none { it.item != null }) foot.removeAllViews() }.start() } }
         /** Several corrections in one box follow each other. */
         fun fix(l: List<Assist.Slip>) { val new = HashMap<String, String>(); val now = page.scene.items.associateBy { it.id }
             for (s in l) { val id = s.item ?: continue; val t = new[id] ?: now[id]?.text ?: continue; Answers.mend(t, s.fix.wrong, s.fix.right)?.let { new[id] = it } }
@@ -119,7 +121,7 @@ class AssistPanel(private val act: MainActivity, private val host: FrameLayout, 
         // Typed boxes are translated where they stand.
         if (picked != null && picked.all { it.typed }) { work({ brain.boxes(picked, to) }) { m -> val l = picked.mapNotNull { m[it.id] }.map { Lesson.Line(0, Lesson.Kind.TEXT, it) }; body.addView(rows.still(l, wide)); button("Copy", R.drawable.ic_copy) { copy(l.joinToString("\n\n") { it.text }) }; button("Add", R.drawable.ic_plus) { add(l, "") }
             button("Replace", R.drawable.ic_restore, true) { if (page.retype(m)) { act.snack("Replaced", "Undo") { page.undo() }; close() } else act.say("The selection is gone") } }; return }
-        if (picked != null) { work({ brain.translate(s, to) }) { show(it, "") }; return }
+        if (picked != null || plain) { work({ brain.translate(s, to) }) { show(it, "") }; return }
         val mine = ++turn; body.removeAllViews(); foot.removeAllViews(); body.addView(waiting()); val made = ArrayList<Assist.Sheet>(); val at = here
         thread(name = "translate") { val got = runCatching {
             val n = brain.full(); val ids = if (s.whole) n.pages.map { it.id }.filter { brain.printed(n, it) }.take(60) else listOfNotNull(s.page).filter { brain.printed(n, it) }

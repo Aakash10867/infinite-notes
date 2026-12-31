@@ -35,7 +35,7 @@ class Assist(private val app: Context, private val note: String) {
         val n = full()
         if (s.picked != null) { val typed = s.picked.all { it.typed }; return Stuff(n, if (typed) s.picked.joinToString("\n\n") { it.text ?: "" } else "", if (typed) emptyList() else listOfNotNull(s.shot), "") }
         if (s.page != null || n.kind == INFINITE) { val p = Export.reading(app, n, s.page).take(4).map { small(it, 2200) }; if (p.isEmpty()) throw Trouble("There is nothing here yet"); return Stuff(n, "", p, if (p.size > 1) "The pictures show one long page from top to bottom." else "") }
-        val parts = store.material(note); val order = n.pages.map { it.id }
+        Reader.printNow(app, note); val parts = store.material(note); val order = n.pages.map { it.id }
         // Writing by hand is seen as it is, as far as that many pictures can be sent; everything else goes as text.
         val inked = n.items.filter { it.inked && !it.kind.high || it.pictured }.mapNotNull { it.page }.distinct().sortedBy { order.indexOf(it) }.take(pictures)
         val pics = ArrayList<Bitmap>(); val names = ArrayList<String>(); for (p in inked) Export.reading(app, n, p).firstOrNull()?.let { pics.add(small(it, 1500)); names.add("p${order.indexOf(p) + 1}") }
@@ -94,13 +94,14 @@ class Assist(private val app: Context, private val note: String) {
         if (all.size < 2 && all.sumOf { it.text.length } < 40) return null
         val got = Answers.pieces(Ai.ask(app, PIECES.format(to) + " The pieces are the paragraphs, labels and headings of one page and were read by a machine: correct clear misreadings silently. Repeat a piece unchanged when it is a formula, a number, a name or code.\n\n" + all.mapIndexed { i, k -> "${i + 1} | ${k.text}" }.joinToString("\n")))
         if (got.isEmpty()) throw Trouble("This page couldn't be translated")
+        val usual = all.map { it.high }.sorted()[all.size / 2]
         val out = b.copy(Bitmap.Config.ARGB_8888, true); val c = Canvas(out); val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         for ((i, k) in all.withIndex()) { val t = got[i + 1] ?: continue; if (t == k.text) continue
-            val (back, ink) = colours(b, k.at); val r = RectF(k.at).apply { inset(-k.high * .12f, -k.high * .1f) }; paint.color = back; c.drawRect(r, paint)
+            val (back, ink) = colours(b, k.at); val r = RectF(k.at).apply { inset(-k.high * .3f, -k.high * .12f) }; paint.color = back; c.drawRect(r, paint)
             // Another language may need more room: first to the right as far as it is empty, then smaller letters.
             val free = all.filter { it !== k && it.at.top < k.at.bottom && it.at.bottom > k.at.top && it.at.left >= k.at.right }.minOfOrNull { it.at.left } ?: (w * .97f); val wide = min(max(k.at.width() * 1.02f, min(k.at.width() * 1.35f, free - k.at.left - k.high * .5f)), w - k.at.left)
-            val q = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; textSize = k.high * .82f }; var l: StaticLayout
-            while (true) { l = StaticLayout.Builder.obtain(t, 0, t.length, q, wide.toInt().coerceAtLeast(8)).setIncludePad(false).setLineSpacing(0f, if (k.rows > 1) min(1.12f, k.at.height() / k.rows / (k.high * 1.17f)).coerceAtLeast(.92f) else 1f).setAlignment(Layout.Alignment.ALIGN_NORMAL).build(); if (l.height <= k.at.height() * 1.06f + k.high * .15f || q.textSize < k.high * .45f) break; q.textSize *= .95f }
+            val q = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; textSize = k.high * .98f; if (k.high > usual * 1.3f) typeface = Ui.medium }; var l: StaticLayout
+            while (true) { l = StaticLayout.Builder.obtain(t, 0, t.length, q, wide.toInt().coerceAtLeast(8)).setIncludePad(false).setLineSpacing(0f, if (k.rows > 1) min(1.12f, k.at.height() / k.rows / (k.high * 1.17f)).coerceAtLeast(.92f) else 1f).setAlignment(Layout.Alignment.ALIGN_NORMAL).build(); if (l.height <= k.at.height() + k.high * (if (k.rows == 1) .5f else .25f) && (k.rows > 1 || l.lineCount == 1) || q.textSize < k.high * .45f) break; q.textSize *= .95f }
             c.save(); c.translate(k.at.left, k.at.top + max(0f, if (k.rows == 1) (k.at.height() - l.height) / 2 else 0f)); l.draw(c); c.restore() }
         return Sheet(out, p.h, all.size)
     }
@@ -109,8 +110,10 @@ class Assist(private val app: Context, private val note: String) {
         val q = Rect(r.left.toInt().coerceIn(0, b.width - 2), r.top.toInt().coerceIn(0, b.height - 2), 0, 0).apply { right = r.right.toInt().coerceIn(left + 1, b.width - 1); bottom = r.bottom.toInt().coerceIn(top + 1, b.height - 1) }
         val many = HashMap<Int, IntArray>(); val sx = max(1, q.width() / 90); val sy = max(1, q.height() / 40)
         for (y in q.top..q.bottom step sy) for (x in q.left..q.right step sx) { val v = b.getPixel(x, y); val k = (Color.red(v) shr 4 shl 8) or (Color.green(v) shr 4 shl 4) or (Color.blue(v) shr 4); val a = many.getOrPut(k) { IntArray(4) }; a[0]++; a[1] += Color.red(v); a[2] += Color.green(v); a[3] += Color.blue(v) }
+        // The ground is exactly its commonest colour, so that no edge shows where it is covered.
+        val exact = HashMap<Int, Int>(); for (y in q.top..q.bottom step sy) for (x in q.left..q.right step sx) exact.merge(b.getPixel(x, y), 1, Int::plus)
         fun of(a: IntArray) = Color.rgb(a[1] / a[0], a[2] / a[0], a[3] / a[0])
-        val back = many.values.maxBy { it[0] }.let(::of); fun far(v: Int) = Math.abs(Color.red(v) - Color.red(back)) + Math.abs(Color.green(v) - Color.green(back)) + Math.abs(Color.blue(v) - Color.blue(back))
+        val back = many.values.maxBy { it[0] }.let(::of).let { v -> val e = exact.maxBy { it.value }; if (e.value > q.width() / sx * (q.height() / sy) / 8) e.key else v }; fun far(v: Int) = Math.abs(Color.red(v) - Color.red(back)) + Math.abs(Color.green(v) - Color.green(back)) + Math.abs(Color.blue(v) - Color.blue(back))
         // Few letters are as dark as they were meant to be, so the farthest colour that is not a speck counts.
         val total = many.values.sumOf { it[0] }; val ink = many.values.filter { it[0] >= max(2, total / 250) }.map(::of).maxByOrNull(::far)?.takeIf { far(it) > 90 } ?: if (Color.luminance(back) > .4f) Color.BLACK else Color.WHITE
         return back to ink
@@ -127,7 +130,7 @@ class Assist(private val app: Context, private val note: String) {
     fun ask(q: String, before: List<Pair<String, String>>, page: String?, everywhere: Boolean): Answer {
         val past = if (before.isEmpty()) "" else "\n\nTHE CONVERSATION SO FAR\n" + before.takeLast(5).joinToString("\n") { "Student: ${it.first}\nYou: ${it.second.take(1500)}" }
         if (!everywhere) {
-            val n = full(); val order = n.pages.map { it.id }; val text = tagged(store.material(note), order).take(400_000)
+            val n = full(); Reader.printNow(app, note); val order = n.pages.map { it.id }; val text = tagged(store.material(note), order).take(400_000)
             // The page he is looking at is seen as well: it may hold a drawing the question is about.
             val pics = (if (n.kind == INFINITE) Export.reading(app, n) else if (page != null) Export.reading(app, n, page) else emptyList()).take(1).map { small(it, 1800) }
             if (text.isBlank() && pics.isEmpty()) throw Trouble("There is nothing in this note yet")
