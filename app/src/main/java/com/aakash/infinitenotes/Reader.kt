@@ -30,9 +30,11 @@ object Reader {
         "Write formulas in plain characters such as σ², x₁, √, ∫, Σ, ≤ and a/b, never in LaTeX. Ignore crossed out words. If there is no text at all, answer with only: (none). " +
         "Give only the text, no comments and no formatting marks.%s"
 
-    /** The text in [pics], one piece for each. */
+    /** The print in [pics], read on this tablet. */
+    fun here(pics: List<Bitmap>): List<String> = pics.map { p -> lines(p).joinToString("\n\n") { k -> k.joinToString("\n") { it.text } } }
+
+    /** All text in [pics], handwriting too, one piece for each. */
     fun read(c: Context, pics: List<Bitmap>): List<String> {
-        if (!Keys.has(c, Service.GEMINI)) return pics.map { p -> lines(p).joinToString("\n\n") { k -> k.joinToString("\n") { it.text } } }
         val one = pics.size == 1
         val said = Ai.ask(c, ASK.format(if (one) "this picture" else "these ${pics.size} pictures", if (one) "" else " Between one picture and the next put a line with only =====."), pics)
         return (if (one) listOf(said) else said.split(Regex("\n?={5,}\n?"))).map { it.trim().let { t -> if (t == "(none)") "" else t } }

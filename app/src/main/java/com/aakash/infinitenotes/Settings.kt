@@ -165,8 +165,8 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
     private var at = start
     private var template = false
     private var tab = 0
-    /** Which keys were found to work. */
-    private val state = HashMap<Service, Ai.Check>()
+    /** What the server said about each service, once it has. */
+    private var state: Map<Service, Ai.State>? = null
 
     init {
         val h = min(780f, (host.height - host.paddingTop - host.paddingBottom) / dp - 40)
@@ -214,30 +214,30 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
         card(l, "Controls", flip("S Pen quick tools", set.quick) { set.quick = it }, flip("Block Back button while editing", set.blockBack) { set.blockBack = it }, flip("Hide navigation bar in full screen", set.hideNav) { set.hideNav = it })
     }
 
-    // ---- keys, and how much of the free allowance is used today
+    // ---- the AI services, and how much of the free allowance is used today
 
     private fun ai(page: LinearLayout) {
-        val l = body(page)
+        val l = body(page); var trouble: String? = null; var asking = true
         fun fill() {
             l.removeAllViews()
-            card(l, null, *Service.entries.map { s -> service(s) { if (at == AI) fill() } }.toTypedArray())
+            card(l, null, *Service.entries.map { service(it, asking) }.toTypedArray())
+            trouble?.let { l.addView(act.label(it, 14f, 0xFFFF8A7E.toInt()).apply { contentDescription = "AI trouble" }, LinearLayout.LayoutParams(-1, -2).apply { marginStart = px(14); topMargin = px(12) }) }
             val used = Ai.used(act).filter { it.second > 0 }.sortedByDescending { it.second.toFloat() / Ladder.limits(it.first).second }
             if (used.isNotEmpty()) card(l, "Used today", *used.map { (m, n) -> meter(m, n, Ladder.limits(m).second) }.toTypedArray())
         }
         fill()
-        for (s in Service.entries) if (Keys.has(act, s) && s !in state) test(s, Keys.get(act, s)) { if (at == AI) fill() }
+        kotlin.concurrent.thread {
+            val got = runCatching { Ai.status(act.applicationContext) }
+            act.runOnUiThread { asking = false; state = got.getOrNull(); trouble = got.exceptionOrNull()?.let { if (it is Trouble) it.message else "No internet" }; if (at == AI) fill() }
+        }
     }
 
-    private fun test(s: Service, key: String?, then: (Ai.Check) -> Unit) = kotlin.concurrent.thread {
-        val r = if (key == null) Ai.Check.WRONG else Ai.check(act.applicationContext, s, key); act.runOnUiThread { state[s] = r; then(r) } }
-
-    private fun service(s: Service, again: () -> Unit): View {
-        val has = Keys.has(act, s); val r = state[s]
-        val (word, tone) = when { !has -> "Add key" to 0xFF6C9BFF.toInt(); r == Ai.Check.GOOD -> "Ready" to 0xFF5CC46B.toInt(); r == Ai.Check.WRONG -> "Wrong key" to 0xFFFF6B5E.toInt(); r == Ai.Check.OFFLINE -> "Can't check" to Ui.SOFT; else -> "Checking" to Ui.SOFT }
-        return LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "${s.label} key"; setPadding(px(20), 0, px(18), 0); minimumHeight = px(66); background = Ui.ripple(null, 0f); setOnClickListener { askKey(s, again) }
+    private fun service(s: Service, asking: Boolean): View {
+        val (word, tone) = when (state?.get(s)) { Ai.State.GOOD -> "Ready" to 0xFF5CC46B.toInt(); Ai.State.WRONG -> "Wrong key" to 0xFFFF6B5E.toInt(); Ai.State.MISSING -> "No key" to 0xFFFF8A34.toInt(); else -> (if (asking) "Checking" else "Unknown") to Ui.SOFT }
+        return LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "${s.label}: $word"; setPadding(px(20), 0, px(18), 0); minimumHeight = px(66)
             addView(LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; addView(act.label(s.label, 16.5f)); addView(act.label(s.job, 13f, Ui.SOFT)) }, LinearLayout.LayoutParams(0, -2, 1f))
-            if (has) addView(View(act).apply { background = Ui.oval(tone) }, LinearLayout.LayoutParams(px(8), px(8)).apply { marginEnd = px(8) })
-            addView(act.label(word, 14.5f, if (has) Ui.TEXT else tone, !has).apply { tag = "state" }) }
+            addView(View(act).apply { background = Ui.oval(tone) }, LinearLayout.LayoutParams(px(8), px(8)).apply { marginEnd = px(8) })
+            addView(act.label(word, 14.5f)) }
     }
 
     /** How much of a model's free day is gone. */
@@ -246,31 +246,6 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
         addView(LinearLayout(act).apply { addView(act.label(m.removePrefix("gemini-").removeSuffix("-preview"), 14.5f), LinearLayout.LayoutParams(0, -2, 1f)); addView(act.label("$n / $most", 13.5f, Ui.SOFT)) })
         addView(LinearLayout(act).apply { background = Ui.round(0xFF3F3F42.toInt(), 3 * dp); clipToOutline = true
             addView(View(act).apply { setBackgroundColor(if (part < .8f) 0xFF3E7BFA.toInt() else 0xFFFF8A34.toInt()) }, LinearLayout.LayoutParams(0, -1, part.coerceAtLeast(.012f))); addView(View(act), LinearLayout.LayoutParams(0, -1, 1f - part.coerceIn(0f, .988f))) }, LinearLayout.LayoutParams(-1, px(6)).apply { topMargin = px(8) }) }
-
-    private fun askKey(s: Service, again: () -> Unit) {
-        val has = Keys.has(act, s); val box = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(px(24), px(22), px(24), px(12)) }
-        val keys = act.getSystemService(android.view.inputmethod.InputMethodManager::class.java); lateinit var card: Panel
-        box.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; addView(act.label("${s.label} key", 19f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(act.label("Get a key", 14.5f, 0xFF6C9BFF.toInt(), true).apply { gravity = Gravity.CENTER; setPadding(px(12), 0, px(12), 0); background = Ui.ripple(null, 16 * dp); setOnClickListener { runCatching { act.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(s.site))) } } }, LinearLayout.LayoutParams(-2, px(34))) })
-        val field = EditText(act).apply { hint = if (has) "Paste a new key" else "Paste the key"; setHintTextColor(Ui.SOFT); setTextColor(Ui.TEXT); textSize = 17f; isSingleLine = true; contentDescription = "Key"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO; backgroundTintList = ColorStateList.valueOf(0xFF6C9BFF.toInt()) }
-        box.addView(field, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14) })
-        val note = act.label("", 13.5f, 0xFFFF6B5E.toInt()); box.addView(note, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4) })
-        val foot = LinearLayout(act)
-        fun button(n: String, tone: Int = Ui.TEXT, f: (View) -> Unit) = foot.addView(act.label(n, 16f, tone, true).apply { gravity = Gravity.CENTER; contentDescription = n; background = Ui.ripple(null, 20 * dp); setOnClickListener(f) }, LinearLayout.LayoutParams(0, px(48), 1f))
-        fun leave() { keys.hideSoftInputFromWindow(field.windowToken, 0); card.close() }
-        if (has) button("Remove key", 0xFFFF6B5E.toInt()) { Keys.set(act, s, null); state.remove(s); leave(); again() } else button("Cancel") { leave() }
-        button("Save") { v ->
-            val k = field.text.toString().filterNot { it.isWhitespace() }; if (k.isEmpty()) { leave(); return@button }
-            v.isEnabled = false; note.setTextColor(Ui.SOFT); note.text = "Checking…"
-            test(s, k) { r -> v.isEnabled = true
-                // A key is kept when it works, or when there is no internet to find out.
-                if (r == Ai.Check.WRONG) { state.remove(s); note.setTextColor(0xFFFF6B5E.toInt()); note.text = "${s.label} doesn't accept this key" }
-                else { if (runCatching { Keys.set(act, s, k) }.isSuccess) { leave(); again() } else note.text = "The tablet couldn't store the key" } }
-        }
-        box.addView(foot, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
-        card = Panel.middle(host, box, 380, high = true); field.requestFocus(); field.postDelayed({ keys.showSoftInput(field, 0) }, 120)
-    }
 
     // ---- what new notes look like
 

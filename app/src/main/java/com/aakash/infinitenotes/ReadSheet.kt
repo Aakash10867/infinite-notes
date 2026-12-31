@@ -62,21 +62,24 @@ class ReadSheet(private val act: Activity, private val host: FrameLayout, privat
 
     /** Each step makes a few pictures and reads them; what is read shows at once. */
     fun start(steps: List<() -> List<Bitmap>>) = thread(name = "read text") {
-        val smart = Keys.has(act, Service.GEMINI); var trouble: String? = null
+        var trouble: String? = null; var here = false
         for ((n, step) in steps.withIndex()) {
             if (!open) return@thread
             if (steps.size > 1) act.runOnUiThread { count.text = "${n + 1} / ${steps.size}   " }
-            val got = try { step().let { if (it.isEmpty()) emptyList() else Reader.read(act.applicationContext, it) } }
-                catch (e: Trouble) { trouble = e.message; break } catch (e: Exception) { android.util.Log.e("AI", "reading", e); trouble = "This couldn't be read"; break }
+            val got = try {
+                val pics = step()
+                // Without the server the tablet reads what it can by itself.
+                if (pics.isEmpty()) emptyList() else if (here) Reader.here(pics) else try { Reader.read(act.applicationContext, pics) } catch (e: Trouble) { trouble = e.message; here = true; Reader.here(pics) }
+            } catch (e: Exception) { android.util.Log.e("AI", "reading", e); trouble = "This couldn't be read"; here = false; break }
             act.runOnUiThread { for (t in got) if (t.isNotBlank()) { if (text.isNotEmpty()) text.append("\n\n"); text.append(t) }; words.text = text }
         }
         act.runOnUiThread {
             if (!open) return@runOnUiThread
             count.text = ""; wait.stop(); wait.visibility = View.GONE
             val any = text.isNotEmpty(); if (any) { foot.alpha = 1f; for (i in 0 until foot.childCount) foot.getChildAt(i).isEnabled = true }
-            val say = trouble ?: if (!any) "No text here" else null
-            if (say != null || !smart) { hint.visibility = View.VISIBLE; hint.text = listOfNotNull(say, if (smart) null else "Add your Gemini key to read handwriting too").joinToString("\n"); hint.setPadding(0, px(if (any) 18 else 0), 0, 0)
-                if (!smart || "key" in (trouble ?: "")) hint.setOnClickListener { panel.close(); settings() } else hint.setTextColor(Ui.SOFT) }
+            val say = listOfNotNull(trouble, if (here) "Read on the tablet, so handwriting may be missing" else if (!any && trouble == null) "No text here" else null)
+            if (say.isNotEmpty()) { hint.visibility = View.VISIBLE; hint.text = say.joinToString("\n"); hint.setTextColor(Ui.SOFT); hint.setPadding(0, px(if (any) 18 else 0), 0, 0)
+                if ("Supabase" in (trouble ?: "")) { hint.setTextColor(0xFF8DB1FF.toInt()); hint.setOnClickListener { panel.close(); settings() } } }
         }
     }
 
