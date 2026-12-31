@@ -1,0 +1,13 @@
+name: Keys
+on: { push: { branches: [key-check] } }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 .github/keys.py
+        env:
+          GEMINI: ${{ secrets.GEMINI_API_KEY }}
+          ASSEMBLY: ${{ secrets.ASSEMBLYAI_API_KEY }}
+          GROQ: ${{ secrets.GROQ_API_KEY }}
