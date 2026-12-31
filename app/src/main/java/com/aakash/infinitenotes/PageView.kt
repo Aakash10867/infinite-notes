@@ -233,11 +233,12 @@ class PageView(context: Context, private val store: Store) :
         if (lastSize != null && undos.lastOrNull() === lastSize && lastSizeFor == (if (all) -1 else now)) { undo(); redos.clear() }
         val st = stack ?: return; val h = PaperSize.height(w, tall); val gone = ArrayList<Item>(); val new = ArrayList<Item>()
         val pages = st.pages.mapIndexed { n, p ->
-            if (p.pdf != null || !all && n != now) return@mapIndexed p
+            if (p.pdf != null || !all && n != now || abs(p.h - h) < .01 && abs(p.mm - w) < .01) return@mapIndexed p
             val ink = inkOn(p.id); val end = ink.maxOfOrNull { (it.y - Big.ZERO) + it.bottom / it.scale } ?: 0.0
-            if (end > h && end > 0) { val m = Lasso.Move(Big.ZERO, Big.ZERO, Big.ZERO, Big.ZERO, (h - 12) / end); gone.addAll(ink); ink.mapTo(new) { m.apply(it).also(Ink::shape) } }
+            if (end > h && h < p.h) { val m = Lasso.Move(Big.ZERO, Big.ZERO, Big.ZERO, Big.ZERO, (h - 12) / end); gone.addAll(ink); ink.mapTo(new) { m.apply(it).also(Ink::shape) } }
             p.with(h = h, mm = w)
         }
+        if (pages.indices.all { pages[it] === st.pages[it] }) { lastSize = null; look(Camera(camera.x, camera.y, fitScale)); jump(now); return }
         setPages(pages, removed = gone, added = new); lastSize = undos.last(); lastSizeFor = if (all) -1 else now
         look(Camera(camera.x, camera.y, fitScale)); jump(now)
     }
