@@ -77,7 +77,11 @@ class Neat(private val v: PageView) {
         work.execute { runCatching {
             if (way != Way.TEXT) { val from = some.map(f::path); val to = Hand.tidy(from, f.ruled, f.width, way == Way.SHAPE)
                 val new = some.indices.filter { to[it] !== from[it] }.associate { some[it] to f.item(some[it], to[it]).also { i -> Ink.shape(i) } }
-                back { new.values.forEach(v.scene::place); s.now = new; s.busy = false; s.changedAt = SystemClock.uptimeMillis() }
+                val t = to.minOf { it.t } - 8; val e = to.maxOf { it.b } + 8
+                back { new.values.forEach(v.scene::place); s.now = new
+                    // The band holds the writing where it stands now, as long as that takes in nothing else.
+                    if (s.whole && grab == 0) { val a = min(t, s.top); val z = max(e, s.bottom); if (s.at.values.count { it in a..z } == some.size) { s.top = a; s.bottom = z } }
+                    s.busy = false; s.changedAt = SystemClock.uptimeMillis() }
             } else { val b = blocks(some, f)
                 // The tablet's own reading is there at once; the better one with formulas replaces it.
                 if (!Reader.fetched()) Thread { Reader.fetch() }.start() else runCatching { for (k in b) k.text = Reader.hear(Reader.rows(k.ink.map { f.path(it) }).map { r -> r.map { n -> f.path(k.ink[n]) to k.ink[n].pts.t } }).joinToString("\n") }
