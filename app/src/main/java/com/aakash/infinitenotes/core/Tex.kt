@@ -160,9 +160,19 @@ object Tex {
     class Problem(val kind: String, val rows: List<Row>) { val box get() = intArrayOf(rows.minOf { it.box[0] }, rows.minOf { it.box[1] }, rows.maxOf { it.box[2] }, rows.maxOf { it.box[3] }) }
     private val PLACE = Regex("""^\[?\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)[ ,]+(\d+)\s*]?\s*\|\s*(.+)$""")
 
+    private val SIGNS = mapOf('∑' to "\\sum", 'Σ' to "\\Sigma", '∫' to "\\int", '∏' to "\\prod", '∂' to "\\partial", '∇' to "\\nabla", '∞' to "\\infty", '√' to "\\sqrt", '≤' to "\\le", '≥' to "\\ge", '≠' to "\\ne", '≈' to "\\approx", '±' to "\\pm", '×' to "\\times", '·' to "\\cdot", '÷' to "\\div", '→' to "\\to", '∈' to "\\in", 'α' to "\\alpha", 'β' to "\\beta", 'γ' to "\\gamma", 'δ' to "\\delta", 'ε' to "\\epsilon", 'θ' to "\\theta", 'λ' to "\\lambda", 'μ' to "\\mu", 'ν' to "\\nu", 'π' to "\\pi", 'ρ' to "\\rho", 'σ' to "\\sigma", 'τ' to "\\tau", 'φ' to "\\phi", 'ψ' to "\\psi", 'ω' to "\\omega", 'Δ' to "\\Delta", 'Ω' to "\\Omega", 'ℏ' to "\\hbar", '−' to "-")
+    /** Signs written as single characters become their commands. */
+    fun plainly(t: String) = buildString { for (c in t) { val s = SIGNS[c]; if (s == null) append(c) else { append(s); if (s.length > 1) append(' ') } } }.trim()
+
+    /** A row that holds several lines after all, cut at its line breaks. Those of a matrix stay. */
+    private fun cut(r: Row): List<Row> { if (r.words || "\\\\" !in r.text) return listOf(r); val parts = ArrayList<String>(); var deep = 0; var at = 0; var i = 0; val s = r.text
+        while (i < s.length) { if (s.startsWith("\\begin", i)) deep++; if (s.startsWith("\\end", i)) deep--; if (deep == 0 && s.startsWith("\\\\", i)) { parts.add(s.substring(at, i)); i += 2; at = i; continue }; i += if (s[i] == '\\') 2 else 1 }
+        parts.add(s.substring(at)); val l = parts.map { it.trim(' ', '&') }.filter { it.isNotEmpty() }; if (l.size < 2) return listOf(r); val h = (r.box[2] - r.box[0]) / l.size
+        return l.mapIndexed { n, x -> val y = pieces(x).map { it.text }; Row(intArrayOf(r.box[0] + n * h, r.box[1], r.box[0] + (n + 1) * h, r.box[3]), x, r.doubt.filterKeys { it in y }, false) } }
+
     fun problems(t: String): List<Problem> {
         val out = ArrayList<Problem>(); var kind = ""; var rows = ArrayList<Row>()
-        fun end() { if (rows.isNotEmpty()) out.add(Problem(kind, rows)); rows = ArrayList() }
+        fun end() { if (rows.isNotEmpty()) out.add(Problem(kind, rows.flatMap(::cut))); rows = ArrayList() }
         for (l in t.lines().map { it.trim() }) { if (l.startsWith("PROBLEM", true)) { end(); kind = l.drop(7).trim(' ', ':', '|').lowercase(); continue }
             val m = PLACE.find(l); if (m != null) { val b = IntArray(4) { m.groupValues[it + 1].toInt().coerceIn(0, 1000) }; if (b[2] <= b[0] || b[3] <= b[1]) continue; val x = m.groupValues[5].trim(); val words = x.startsWith("\"")
                 rows.add(Row(b, if (words) x.trim('"').trim() else clean(x), emptyMap(), words)); continue }

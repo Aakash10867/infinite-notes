@@ -19,10 +19,13 @@ class Solver(private val c: Context) {
             "expr" in k -> listOf(Job.SOLVE, Job.HINT, Job.EXPLAIN, Job.SIMPLIFY); else -> listOf(Job.SOLVE, Job.HINT, Job.EXPLAIN) }
         return (first + (if (rows > 1) listOf(Job.CHECK) else emptyList()) + listOf(Job.SOLVE, Job.PROVE, Job.DERIVE, Job.SUBJECT, Job.SIMPLIFY)).distinct() }
 
-    fun find(p: Bitmap): List<Tex.Problem> = Tex.problems(Ai.ask(c, FIND, listOf(p)))
+    fun find(p: Bitmap): List<Tex.Problem> = Tex.problems(Ai.talk(c, FIND, listOf(p), care = true).text)
 
     /** A symbol or piece written by hand, to stand at the marked place in a formula. */
-    fun piece(p: Bitmap, around: String): String = Tex.clean(Ai.ask(c, "The picture shows one piece of maths written by hand." + (if (around.isEmpty()) "" else " It will stand in place of [HERE] in this LaTeX formula: $around") + " Write that piece in LaTeX, exactly what is in the picture and nothing around it. Answer with the LaTeX only, no dollar signs, no words.", listOf(p)).lines().first { it.isNotBlank() }.trim('`', ' '))
+    fun piece(p: Bitmap, around: String, not: String): String {
+        val a = Ai.talk(c, "The picture shows one symbol or one small piece of maths that a student wrote by hand. Say what it is, judging by the shape of the strokes." + (if (not.isEmpty()) "" else " It replaces $not, which was wrong, so it is not $not.") + (if (around.isEmpty()) "" else " Only if two readings look equally likely, let the place decide: it will stand at [HERE] in $around") +
+            "\nAnswer with one line: the LaTeX of what is in the picture, for example \\sum or \\int or \\partial or x^{2}, and nothing else. Not the formula around it, no dollar signs, no words.", listOf(p), care = true).text
+        android.util.Log.i("AI", "written piece: ${a.take(80)}"); return Tex.clean(Tex.plainly(a.lines().firstOrNull { it.isNotBlank() }?.trim('`', ' ') ?: "")) }
 
     fun said(rows: List<Tex.Row>) = rows.withIndex().joinToString("\n") { (n, r) -> "L${n + 1}: " + if (r.words) r.text else "\\[${r.text}\\]" }
     private fun head(rows: List<Tex.Row>, picture: Boolean) = "THE PROBLEM\n${said(rows)}\n" + if (picture) "The picture shows where it stands in the notes. Use it for sketches and context; where the lines above differ from it, the lines above are right, because the student corrected them.\n" else ""
@@ -40,7 +43,7 @@ class Solver(private val c: Context) {
             Job.OTHER -> "Do it again with a clearly different method than before."
             Job.CHECK -> error("see marks")
         }
-        val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nWHAT TO DO\n$ask\n" + (if (job == Job.HINT) "" else FORM) + FORMULAS, listOfNotNull(p), hard, brisk = hard && !deep)
+        val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nWHAT TO DO\n$ask\n" + (if (job == Job.HINT) "" else FORM) + FORMULAS, listOfNotNull(p), hard, brisk = hard && !deep, care = true)
         return Reply(tidy(a.text), a.text, a.model)
     }
 
@@ -62,7 +65,7 @@ class Solver(private val c: Context) {
 
     /** Goes through a student's own lines. Null for lines nothing was said about. */
     fun marks(rows: List<Tex.Row>, p: Bitmap?, hard: Boolean): Pair<List<Mark>, Reply> {
-        val a = Ai.talk(c, head(rows, p != null) + "\n" + MARKS + FORMULAS, listOfNotNull(p), hard = hard, brisk = hard, tool = true); val out = ArrayList<Mark>(); val rest = ArrayList<String>()
+        val a = Ai.talk(c, head(rows, p != null) + "\n" + MARKS + FORMULAS, listOfNotNull(p), hard = hard, brisk = hard, tool = true, care = true); val out = ArrayList<Mark>(); val rest = ArrayList<String>()
         for (l in a.text.lines()) { val m = Regex("""^\W*L(\d+)\s*[:|]?\s*(ok|wrong|after)\b\s*\|?\s*(.*)$""", RegexOption.IGNORE_CASE).find(l.trim()); if (m == null) { rest.add(l); continue }; val n = m.groupValues[1].toInt() - 1; if (n !in rows.indices) continue
             val f = m.groupValues[3].split(" | "); out.add(Mark(n, when (m.groupValues[2].lowercase()) { "ok" -> Mark.FINE; "wrong" -> Mark.WRONG; else -> Mark.AFTER }, Maths.tidy(f[0].trim()), f.getOrElse(1) { "" }.trim().removePrefix("\\(").removeSuffix("\\)").trim())) }
         return out to Reply(tidy(rest.joinToString("\n")), a.text, a.model)
@@ -79,6 +82,7 @@ class Solver(private val c: Context) {
             "Put together what belongs together: a system of equations, a worked solution of several lines, or a problem told in words with its question is ONE problem. Things that have nothing to do with each other are separate problems.\n" +
             "For each problem write a line \"PROBLEM\" and its kind: equation (something to be solved), expression (something to be worked out: an integral, a sum, matrices, arithmetic), identity (a statement that both sides are equal, to be shown), formula (a law, definition or model), work (several lines where one follows from the other: the writer's own solution), words (a problem told in words).\n" +
             "Under it, for every written line of the problem, one line: top left bottom right | what is written\nThe four numbers say where that line stands, in thousandths of the picture's height and width. What is written is LaTeX without dollar signs. A line made of ordinary words goes in double quotes, with its formulas between \\( and \\).\n" +
+            "Never put two written lines into one line of your answer, not even with \\\\ between them: each has its own four numbers.\n" +
             "Copy exactly what is there, mistakes too. Never solve, continue or correct anything.\n" +
             "Look twice at symbols that are easily mixed up, such as a sum and an integral sign, x and a times sign, l and 1, nu and v, partial and d. When you are really not sure of one, add under that line: ? the symbol as you wrote it | what else it could be | another possibility\n" +
             "If there is nothing of the kind on the page, answer only NONE. No other words."

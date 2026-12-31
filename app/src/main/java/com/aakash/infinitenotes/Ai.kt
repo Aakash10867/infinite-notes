@@ -79,15 +79,17 @@ object Ai {
     /** An answer, and what the programs printed that the model ran on Google's side to get it; [out] is empty when none ran without an error. */
     class Answer(val text: String, val out: String, val model: String)
     /** Like [ask]; with [tool] the model may write a Python program and really run it. */
-    fun talk(c: Context, prompt: String, pictures: List<Bitmap> = emptyList(), hard: Boolean = false, brisk: Boolean = false, tool: Boolean = false): Answer {
+    fun talk(c: Context, prompt: String, pictures: List<Bitmap> = emptyList(), hard: Boolean = false, brisk: Boolean = false, tool: Boolean = false, care: Boolean = false): Answer {
         val parts = JSONArray()
         for (b in pictures) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 88, it) }.let { Base64.encodeToString(it.toByteArray(), Base64.NO_WRAP) })))
         parts.put(JSONObject().put("text", prompt))
         val plain = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
         if (tool) plain.put("tools", JSONArray().put(JSONObject().put("code_execution", JSONObject())))
-        val easy = plain.toString().toByteArray()
+        fun level(t: String) = JSONObject().put("thinkingConfig", JSONObject().put("thinkingLevel", t))
+        // The small models answer without thinking unless they are told to take [care].
+        val easy = (if (care) JSONObject(plain.toString()).put("generationConfig", level("medium")) else plain).toString().toByteArray()
         // Long pieces of writing must be ready before the server gives up, so there the strong models think less.
-        val quick = if (brisk) plain.put("generationConfig", JSONObject().put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))).toString().toByteArray() else easy
+        val quick = if (brisk) plain.put("generationConfig", level("low")).toString().toByteArray() else plain.toString().toByteArray()
         var offline = false
         val all = try { Ladder.order(models(c), hard) } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { throw Trouble("The server isn't answering") }
         // When every model is only out of breath for this minute, one short wait is enough.

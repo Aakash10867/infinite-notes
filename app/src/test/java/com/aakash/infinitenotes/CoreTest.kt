@@ -362,4 +362,6 @@ class LassoTest {
         org.junit.Assert.assertEquals(listOf("equation", "word"), p.map { it.kind }); org.junit.Assert.assertEquals(listOf("\\sum", "S"), p[0].rows[0].doubt["\\int"]); org.junit.Assert.assertTrue(p[1].rows.single().words); org.junit.Assert.assertEquals(900, p[1].box[3]) }
     @org.junit.Test fun bareFormulasAreMarked() { val m = { t: String -> com.aakash.infinitenotes.core.Tex.mark(t) }; val eq = { a: Any, b: Any -> org.junit.Assert.assertEquals(a, b) }
         eq("Let \\(u = x^{2}\\) and \\(dv = e^{x} dx,\\) so".replace(",\\)", "\\),"), m("Let u = x^{2} and dv = e^{x} dx, so")); eq("The price is 5 and a day later 6", m("The price is 5 and a day later 6")); eq("Known: \\(x^2\\)", m("Known: \\(x^2\\)")); eq("Use \\(\\frac{a b}{c}\\).", m("Use \\frac{a b}{c}.")) }
+    @org.junit.Test fun linesInOneAreCut() { val p = com.aakash.infinitenotes.core.Tex.problems("PROBLEM work\n0 0 300 500 | x^2=4 \\\\ x=2\n300 0 400 500 | \\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}")[0].rows
+        org.junit.Assert.assertEquals(3, p.size); org.junit.Assert.assertEquals("x=2", p[1].text); org.junit.Assert.assertEquals(150, p[1].box[0]); org.junit.Assert.assertEquals("\\sum", com.aakash.infinitenotes.core.Tex.plainly("∑")) }
 }
