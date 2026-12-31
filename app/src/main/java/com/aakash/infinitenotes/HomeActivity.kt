@@ -109,7 +109,7 @@ class HomeActivity : Activity() {
         if (state == null) incoming(intent)
     }
 
-    override fun onResume() { super.onResume(); refresh() }
+    override fun onResume() { super.onResume(); refresh(); Reader.catchUp(applicationContext) }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); incoming(i) }
 
     /** "Open with" or "Share to" from another app. */
@@ -294,7 +294,7 @@ class HomeActivity : Activity() {
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; background = Ui.round(Ui.MENU, px(24).toFloat()) }
         val keys = getSystemService(InputMethodManager::class.java)
         val field = EditText(this).apply {
-            hint = "Search titles"; setHintTextColor(Ui.SOFT); setTextColor(Ui.TEXT); textSize = 16f; background = null; isSingleLine = true; contentDescription = "Search titles"
+            hint = "Search notes, PDFs and pictures"; setHintTextColor(Ui.SOFT); setTextColor(Ui.TEXT); textSize = 16f; background = null; isSingleLine = true; contentDescription = "Search titles"
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(e: Editable) { where = Where.Search(e.toString().trim()); refresh() }
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -401,7 +401,7 @@ class HomeActivity : Activity() {
     private fun now() = SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(Date())
 
     /** The note grows out of whatever was tapped. */
-    private fun open(id: String, from: View) = startActivity(Intent(this, MainActivity::class.java).putExtra("note", id).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+    private fun open(id: String, from: View) = startActivity(Intent(this, MainActivity::class.java).putExtra("note", id).putExtra("find", (where as? Where.Search)?.text).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
         ActivityOptions.makeScaleUpAnimation(from, 0, 0, from.width, from.height).toBundle())
 
     private fun pickPdf() {

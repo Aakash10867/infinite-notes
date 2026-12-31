@@ -140,6 +140,18 @@ object Export {
             shot(PAGE_W.toFloat(), p.h.toFloat(), clean(n.title) + if (n.pages.size > 1) " - page ${at + 1}" else "") { c, s -> sheet(app, c, p, by[p.id] ?: emptyList(), s) } }
     }
 
+    /** A note, or one page of it, as pictures to be read: long pages are cut between lines and empty ones left out. */
+    fun reading(app: Context, note: Note, only: String? = null): List<Bitmap> {
+        val n = ready(if (only == null) note else Note(note.title, note.kind, note.tint, note.pages.filter { it.id == only }, note.items.filter { it.page == only }), true)
+        fun shot(w: Float, h: Float, f: (Canvas, Float) -> Unit): Bitmap {
+            val s = minOf(5000f / max(w, h), kotlin.math.sqrt(4.5e6f / (w * h))); val b = Bitmap.createBitmap((w * s).toInt().coerceAtLeast(1), (h * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            val c = Canvas(b); c.scale(s, s); f(c, s); return b
+        }
+        if (n.kind == INFINITE) return if (n.items.isEmpty()) emptyList() else Whole(n).let { a -> listOf(shot(a.w, a.h) { c, s -> a.draw(c, n.tint, s) }) }
+        val by = n.items.groupBy { it.page }
+        return n.pages.filter { it.pdf != null && !Styles.own(it.pdf) || by[it.id] != null }.map { p -> shot(PAGE_W.toFloat(), p.h.toFloat()) { c, s -> sheet(app, c, p, by[p.id] ?: emptyList(), s) } }
+    }
+
     fun write(app: Context, b: Bitmap, name: String) = File(folder(app), "${clean(name)}.png").also { f -> f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 95, it) } }
 
     // ---------------------------------------------------------------- where it goes

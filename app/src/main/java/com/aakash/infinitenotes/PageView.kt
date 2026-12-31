@@ -176,7 +176,7 @@ class PageView(context: Context, private val store: Store) :
         inkId = null; erasing = false; penTap = -1; fingers = 0; pull = 0f
         dropGuide(); removeCallbacks(stillness); laser.clear(); lasing = false
         pdfs.close(); pdfs = newPdfs()
-        note = id; loaded = false; scene = Scene(); stack = null; view = DOWN; shifts.clear(); rests.clear(); lastSize = null; nextZ = 1.0
+        note = id; loaded = false; glows = emptyList(); found = null; scene = Scene(); stack = null; view = DOWN; shifts.clear(); rests.clear(); lastSize = null; nextZ = 1.0
         paper = Papers.DOTS; tint = -1
         undos.clear(); redos.clear(); trail.clear()
         look(Camera.HOME)
@@ -199,7 +199,7 @@ class PageView(context: Context, private val store: Store) :
             list.forEach { Ink.shape(it) }
             post { list.forEach { scene.add(it); nextZ = max(nextZ, it.z + 1) }; look(camera) }
         },
-        done = { post { if (view == ENDLESS) join(); loaded = true; grow(); onChange() } })
+        done = { post { if (view == ENDLESS) join(); loaded = true; grow(); onChange(); found?.let { found = null; show(it) } } })
 
     private fun look(c: Camera) {
         val was = camera
@@ -824,6 +824,71 @@ class PageView(context: Context, private val store: Store) :
     fun addSheets(sheets: List<Page>) {
         val st = stack ?: return; val at = current + 1
         setPages(st.pages.toMutableList().apply { addAll(at, sheets) }); goTo(whereIs(sheets[0]))
+    }
+
+    // ---------------------------------------------------------------- text that was read or found
+
+    /** Puts text on the page: under [under] on the screen when it fits there, otherwise on new pages after [after]. */
+    fun addText(text: String, under: RectF?, after: Int = current) {
+        finishText(); unpick(); val st = stack
+        if (st == null) {
+            val size = textSize * .75f * dp; val line = size * 1.35f; val w = max(under?.width() ?: 0f, 380 * dp)
+            val rows = Type.lay(text, size, textColor, w, line).lineCount
+            change(emptyList(), listOf(typed(text, worldX(under?.left ?: (width - w) / 2), worldY((under?.bottom ?: (height * .2f)) + 14 * dp), camera.scale, size, w, line, null, rows).also(Ink::shape))); return
+        }
+        val s = fitScale; val size = (textSize * s).toFloat()
+        fun make(t: String, p: Page, x: Double, y: Double, w: Float, line: Float) = typed(t, Big.of(x), Big.of(y), s, size, w, line, p.id, Type.lay(t, size, textColor, w, line).lineCount).also(Ink::shape)
+        if (under != null) {
+            val n = st.at(wx + under.centerX() / camera.scale, wy + (under.bottom - 1) / camera.scale); val p = st.pages[n]
+            val x = (wx + under.left / camera.scale - st.lefts[n]).coerceIn(30.0, PAGE_W - 460); val y = wy + under.bottom / camera.scale - st.tops[n] + 14
+            val i = make(text, p, x, y, (max(under.width() / camera.scale, 420.0).coerceAtMost(PAGE_W - 30 - x) * s).toFloat(), size * 1.35f)
+            val free = inkOn(p.id).none { it.foot > y && it.head < i.foot && (it.x - Big.ZERO) + it.left / it.scale < x + i.right / s && (it.x - Big.ZERO) + it.right / it.scale > x }
+            if (free && (p.grow == GROWS || i.foot < p.h - 20)) { change(emptyList(), listOf(i)); return }
+        }
+        val pages = ArrayList<Page>(); val items = ArrayList<Item>(); var from = 0
+        val first = another(after + 1).let { if (it.grow == GROWS) it else Page(it.id, it.h, it.paper, it.tint, mm = it.mm) }; var p = first
+        val ruled = Papers.ruled(first); val line = if (ruled != null) ceil(textSize * 1.22f / ruled.second) * ruled.second else textSize * 1.35f
+        val left = Papers.margin(first.paper).toDouble(); val top = if (ruled != null) ruled.first + (if (ruled.first < 90) ceil((90 - ruled.first) / ruled.second) * ruled.second else 0f) - 5 - Type.rise(size) / s else 80.0
+        val w = ((PAGE_W - 40 - left) * s).toFloat(); val all = Type.lay(text, size, textColor, w, (line * s).toFloat())
+        val rows = if (first.grow == GROWS) all.lineCount else ((first.h - top - 50) / line).toInt().coerceAtLeast(1)
+        while (from < all.lineCount) {
+            val to = min(all.lineCount, from + rows); val t = text.substring(all.getLineStart(from), all.getLineEnd(to - 1)).trimEnd()
+            if (t.isNotBlank()) { pages.add(p); items.add(make(t, p, left, top.toDouble(), w, (line * s).toFloat())); p = Page(UUID.randomUUID().toString(), first.h, first.paper, first.tint, mm = first.mm) }
+            from = to
+        }
+        if (pages.isEmpty()) return
+        setPages(st.pages.toMutableList().apply { addAll(after + 1, pages) }, added = items); goTo(whereIs(pages[0]))
+    }
+
+    private var glows: List<Store.Hit> = emptyList()
+    private var found: List<Store.Hit>? = null
+    private var glowAt = 0L
+
+    /** Goes to the first place where something was found and marks all of them for a while. */
+    fun show(hits: List<Store.Hit>) {
+        if (!loaded) { found = hits; return }
+        glows = hits; val r = hits.firstNotNullOfOrNull(::glow) ?: return; glowAt = SystemClock.uptimeMillis(); val st = stack
+        val to = if (st == null) hits.firstNotNullOfOrNull { h -> scene.items.find { it.id == h.item } }?.let { scene.fit(listOf(it), width.toDouble(), height.toDouble()) } ?: return
+            else if (st.side) Camera(Big.of(st.stop(st.at(wx + r.centerX() / camera.scale, wy + r.centerY() / camera.scale), width.toDouble(), camera.scale)), camera.y, camera.scale)
+            else camera.pan(0.0, (height * .38 - r.centerY()))
+        flyTo(st?.bound(to, width.toDouble(), usable.toDouble()) ?: to, keep = st == null); dry.invalidate()
+    }
+
+    /** A found place on screen now. */
+    private fun glow(h: Store.Hit): RectF? {
+        val r = h.at
+        if (h.page != null) { val st = stack ?: return null; val n = st.pages.indexOfFirst { it.id == h.page }; if (n < 0) return null
+            val s = camera.scale; val x = (st.lefts[n] - wx) * s; val y = (st.tops[n] - wy) * s; val p = st.pages[n]
+            return RectF((x + r.left * PAGE_W * s).toFloat(), (y + r.top * p.h * s).toFloat(), (x + r.right * PAGE_W * s).toFloat(), (y + r.bottom * p.h * s).toFloat()) }
+        val i = scene.items.find { it.id == h.item } ?: return null; val k = scene.k(i); val ox = scene.ox(i); val oy = scene.oy(i)
+        if (!i.pictured) return RectF((ox + i.left * k).toFloat(), (oy + i.top * k).toFloat(), (ox + i.right * k).toFloat(), (oy + i.bottom * k).toFloat())
+        val c = Photo.of(i).crop; val p = i.pts; val o = RectF(1e9f, 1e9f, -1e9f, -1e9f)
+        for (u in floatArrayOf(r.left, r.right)) for (v in floatArrayOf(r.top, r.bottom)) {
+            val a = (u - c.left) / c.width(); val b = (v - c.top) / c.height()
+            val x = (ox + (p.x[0] + (p.x[1] - p.x[0]) * a + (p.x[3] - p.x[0]) * b) * k).toFloat(); val y = (oy + (p.y[0] + (p.y[1] - p.y[0]) * a + (p.y[3] - p.y[0]) * b) * k).toFloat()
+            o.left = min(o.left, x); o.top = min(o.top, y); o.right = max(o.right, x); o.bottom = max(o.bottom, y)
+        }
+        return o
     }
 
     fun crop(r: RectF) { val i = picked.singleOrNull { it.pictured } ?: return; change(listOf(i), listOf(Photos.trim(i, r).also(Ink::shape))) }
@@ -1523,6 +1588,9 @@ class PageView(context: Context, private val store: Store) :
             if (budget == 0) postInvalidateOnAnimation()
             if (st == null) drawDots(canvas)
             drawChoice(canvas)
+            if (glows.isNotEmpty()) { val t = SystemClock.uptimeMillis() - glowAt
+                if (t > 4500) glows = emptyList() else { fill.color = 0xFFFFC400.toInt(); fill.alpha = (95 * minOf(1f, t / 250f, (4500 - t) / 700f)).toInt().coerceAtLeast(0)
+                    for (h in glows) glow(h)?.let { it.inset(-4 * dp, -2 * dp); if (it.bottom > 0 && it.top < height) canvas.drawRoundRect(it, 4 * dp, 4 * dp, fill) }; fill.alpha = 255; postInvalidateOnAnimation() } }
             drawPad(canvas)
             if (st == null && pad == null) { val t = depth()
                 small.color = 0xFF9A9AA0.toInt()

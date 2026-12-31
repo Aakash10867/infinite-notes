@@ -63,7 +63,7 @@ class Prefs private constructor(c: Context) {
         const val LINE = "-"
         val TOOLS = linkedMapOf("text" to ("Keyboard" to R.drawable.ic_keyboard), "pen" to ("Pen" to R.drawable.ic_pen), "high" to ("Highlighter" to R.drawable.ic_highlighter), "eraser" to ("Eraser" to R.drawable.ic_eraser),
             "lasso" to ("Lasso" to R.drawable.ic_lasso), "colours" to ("Colours" to R.drawable.ic_palette), "undo" to ("Undo" to R.drawable.ic_undo2), "redo" to ("Redo" to R.drawable.ic_redo2), "style" to ("Change style" to R.drawable.ic_style),
-            "laser" to ("Laser pointer" to R.drawable.ic_laser), "lock" to ("Lock canvas" to R.drawable.ic_lock_page), "widths" to ("Pen thickness" to R.drawable.ic_widths), "pad" to ("Easy writing pad" to R.drawable.ic_easy_pad), "shapes" to ("Auto-fix shapes" to R.drawable.ic_shapes))
+            "laser" to ("Laser pointer" to R.drawable.ic_laser), "lock" to ("Lock canvas" to R.drawable.ic_lock_page), "widths" to ("Pen thickness" to R.drawable.ic_widths), "pad" to ("Easy writing pad" to R.drawable.ic_easy_pad), "shapes" to ("Auto-fix shapes" to R.drawable.ic_shapes), "ai" to ("Notes assist" to R.drawable.ic_stars))
         @SuppressLint("StaticFieldLeak") private var one: Prefs? = null
         fun get(c: Context) = one ?: Prefs(c.applicationContext).also { one = it }
     }
@@ -181,11 +181,11 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
         val page = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF111113.toInt()); isClickable = true }
         val head = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(if (what == start) 26 else 12), px(10), px(14), 0) }
         if (what != start) head.addView(act.iconButton(R.drawable.ic_back, "Back in settings", Ui.TEXT) { up() })
-        head.addView(act.label(when (what) { STYLE -> "New notes"; TOOLBAR -> "Toolbar"; else -> "Settings" }, 21f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(act.label(when (what) { STYLE -> "New notes"; TOOLBAR -> "Toolbar"; AI -> "AI"; else -> "Settings" }, 21f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
         if (what == TOOLBAR) head.addView(act.label("Reset", 15f, bold = true).apply { gravity = Gravity.CENTER; contentDescription = "Reset"; background = Ui.ripple(Ui.round(0xFF3A3A3D.toInt(), 18 * dp), 18 * dp); setOnClickListener { set.resetTools(); changed(); show(TOOLBAR, 0) } }, LinearLayout.LayoutParams(px(76), px(36)).apply { marginEnd = px(8) })
         if (what == start) head.addView(act.iconButton(R.drawable.ic_close, "Close settings", Ui.TEXT, 40, 11) { panel.close() })
         page.addView(head, LinearLayout.LayoutParams(-1, px(66)))
-        when (what) { STYLE -> style(page); TOOLBAR -> toolbar(page); else -> home(page) }
+        when (what) { STYLE -> style(page); TOOLBAR -> toolbar(page); AI -> ai(page); else -> home(page) }
         stage.addView(page, FrameLayout.LayoutParams(-1, -1))
         if (way == 0) { old?.let(stage::removeView); return }
         val w = stage.width.toFloat()
@@ -207,9 +207,69 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
 
     private fun home(page: LinearLayout) {
         val l = body(page)
-        card(l, null, link("New notes", R.drawable.ic_paper, STYLE), link("Toolbar", R.drawable.ic_tune, TOOLBAR))
+        card(l, null, link("New notes", R.drawable.ic_paper, STYLE), link("Toolbar", R.drawable.ic_tune, TOOLBAR), link("AI", R.drawable.ic_stars, AI))
         card(l, "Pages", flip("Hide strip between pages", set.hideStrip) { set.hideStrip = it }, flip("Hide scroll bar while editing", set.hideBar) { set.hideBar = it })
         card(l, "Controls", flip("S Pen quick tools", set.quick) { set.quick = it }, flip("Block Back button while editing", set.blockBack) { set.blockBack = it }, flip("Hide navigation bar in full screen", set.hideNav) { set.hideNav = it })
+    }
+
+    // ---- keys, and how much of the free allowance is used today
+
+    private val state = HashMap<Service, Ai.Check>()
+
+    private fun ai(page: LinearLayout) {
+        val l = body(page)
+        fun fill() {
+            l.removeAllViews()
+            card(l, null, *Service.entries.map { s -> service(s) { if (at == AI) fill() } }.toTypedArray())
+            val used = Ai.used(act).filter { it.second > 0 }.sortedByDescending { it.second.toFloat() / Ladder.limits(it.first).second }
+            if (used.isNotEmpty()) card(l, "Used today", *used.map { (m, n) -> meter(m, n, Ladder.limits(m).second) }.toTypedArray())
+        }
+        fill()
+        for (s in Service.entries) if (Keys.has(act, s) && s !in state) test(s, Keys.get(act, s)) { if (at == AI) fill() }
+    }
+
+    private fun test(s: Service, key: String?, then: (Ai.Check) -> Unit) = kotlin.concurrent.thread {
+        val r = if (key == null) Ai.Check.WRONG else Ai.check(act.applicationContext, s, key); act.runOnUiThread { state[s] = r; then(r) } }
+
+    private fun service(s: Service, again: () -> Unit): View {
+        val has = Keys.has(act, s); val r = state[s]
+        val (word, tone) = when { !has -> "Add key" to 0xFF6C9BFF.toInt(); r == Ai.Check.GOOD -> "Ready" to 0xFF5CC46B.toInt(); r == Ai.Check.WRONG -> "Wrong key" to 0xFFFF6B5E.toInt(); r == Ai.Check.OFFLINE -> "Can't check" to Ui.SOFT; else -> "Checking" to Ui.SOFT }
+        return LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "${s.label} key"; setPadding(px(20), 0, px(18), 0); minimumHeight = px(66); background = Ui.ripple(null, 0f); setOnClickListener { askKey(s, again) }
+            addView(LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; addView(act.label(s.label, 16.5f)); addView(act.label(s.job, 13f, Ui.SOFT)) }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (has) addView(View(act).apply { background = Ui.oval(tone) }, LinearLayout.LayoutParams(px(8), px(8)).apply { marginEnd = px(8) })
+            addView(act.label(word, 14.5f, if (has) Ui.TEXT else tone, !has).apply { tag = "state" }) }
+    }
+
+    /** How much of a model's free day is gone. */
+    private fun meter(m: String, n: Int, most: Int) = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(px(20), px(12), px(20), px(14))
+        val part = (n / most.toFloat()).coerceIn(0f, 1f)
+        addView(LinearLayout(act).apply { addView(act.label(m.removePrefix("gemini-").removeSuffix("-preview"), 14.5f), LinearLayout.LayoutParams(0, -2, 1f)); addView(act.label("$n / $most", 13.5f, Ui.SOFT)) })
+        addView(LinearLayout(act).apply { background = Ui.round(0xFF3F3F42.toInt(), 3 * dp); clipToOutline = true
+            addView(View(act).apply { setBackgroundColor(if (part < .8f) 0xFF3E7BFA.toInt() else 0xFFFF8A34.toInt()) }, LinearLayout.LayoutParams(0, -1, part.coerceAtLeast(.012f))); addView(View(act), LinearLayout.LayoutParams(0, -1, 1f - part.coerceIn(0f, .988f))) }, LinearLayout.LayoutParams(-1, px(6)).apply { topMargin = px(8) }) }
+
+    private fun askKey(s: Service, again: () -> Unit) {
+        val has = Keys.has(act, s); val box = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(px(24), px(22), px(24), px(12)) }
+        val keys = act.getSystemService(android.view.inputmethod.InputMethodManager::class.java); lateinit var card: Panel
+        box.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; addView(act.label("${s.label} key", 19f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(act.label("Get a key", 14.5f, 0xFF6C9BFF.toInt(), true).apply { gravity = Gravity.CENTER; setPadding(px(12), 0, px(12), 0); background = Ui.ripple(null, 16 * dp); setOnClickListener { runCatching { act.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(s.site))) } } }, LinearLayout.LayoutParams(-2, px(34))) })
+        val field = EditText(act).apply { hint = if (has) "Paste a new key" else "Paste the key"; setHintTextColor(Ui.SOFT); setTextColor(Ui.TEXT); textSize = 17f; isSingleLine = true; contentDescription = "Key"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO; backgroundTintList = ColorStateList.valueOf(0xFF6C9BFF.toInt()) }
+        box.addView(field, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14) })
+        val note = act.label("", 13.5f, 0xFFFF6B5E.toInt()); box.addView(note, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4) })
+        val foot = LinearLayout(act)
+        fun button(n: String, tone: Int = Ui.TEXT, f: (View) -> Unit) = foot.addView(act.label(n, 16f, tone, true).apply { gravity = Gravity.CENTER; contentDescription = n; background = Ui.ripple(null, 20 * dp); setOnClickListener(f) }, LinearLayout.LayoutParams(0, px(48), 1f))
+        fun leave() { keys.hideSoftInputFromWindow(field.windowToken, 0); card.close() }
+        if (has) button("Remove key", 0xFFFF6B5E.toInt()) { Keys.set(act, s, null); state.remove(s); leave(); again() } else button("Cancel") { leave() }
+        button("Save") { v ->
+            val k = field.text.toString().filterNot { it.isWhitespace() }; if (k.isEmpty()) { leave(); return@button }
+            v.isEnabled = false; note.setTextColor(Ui.SOFT); note.text = "Checking…"
+            test(s, k) { r -> v.isEnabled = true
+                // A key is kept when it works, or when there is no internet to find out.
+                if (r == Ai.Check.WRONG) { state.remove(s); note.setTextColor(0xFFFF6B5E.toInt()); note.text = "${s.label} doesn't accept this key" }
+                else { if (runCatching { Keys.set(act, s, k) }.isSuccess) { leave(); again() } else note.text = "The tablet couldn't store the key" } }
+        }
+        box.addView(foot, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+        card = Panel.middle(host, box, 380, high = true); field.requestFocus(); field.postDelayed({ keys.showSoftInput(field, 0) }, 120)
     }
 
     // ---- what new notes look like
@@ -302,7 +362,7 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
     }
 
     companion object {
-        const val HOME = 0; const val STYLE = 1; const val TOOLBAR = 2
+        const val HOME = 0; const val STYLE = 1; const val TOOLBAR = 2; const val AI = 3
         @SuppressLint("StaticFieldLeak") private var now: SettingsSheet? = null
         /** The Back button goes one page back inside the settings before it closes them. */
         fun back(top: Panel): Boolean { val s = now ?: return false; return s.panel === top && s.up() }

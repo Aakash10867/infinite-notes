@@ -11,6 +11,15 @@ class CoreTest {
         IntArray(xy.size / 2) { it * 5 }, FloatArray(xy.size / 2) { .5f }, FloatArray(xy.size / 2), FloatArray(xy.size / 2))
     private fun item(c: Camera, p: Points, z: Double = 0.0) = Item("$z", c.x, c.y, c.scale, z, PEN, 0, 4f, p)
 
+    @Test fun modelsAreTriedInOrder() {
+        val have = listOf("gemini-3-flash-preview", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite", "gemini-4-helium", "gemini-4-live", "gemma-4-31b-it", "gemini-3.1-flash-image")
+        assertEquals(listOf("gemini-4-helium", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-31b-it"), Ladder.order(have, true))
+        assertEquals("gemini-3.5-flash-lite", Ladder.order(have, false).first())
+        assertEquals(500, Ladder.limits("gemini-3.1-flash-lite").second); assertEquals(20, Ladder.limits("gemini-4-helium").second)
+        // 07:30 UTC on 1 January is still the day before in California.
+        assertEquals("2026-365", Ladder.day(1798788600000L)); assertEquals(60, Ladder.rest(429, "PerMinute")); assertTrue(Ladder.rest(429, "GenerateRequestsPerDay") > 3600)
+    }
+
     @Test fun bigRoundTrips() {
         for (d in listOf(1.0, -3.75, 1e-250, 7e200, 0.1, -1e-300)) {
             assertEquals(d, Big.of(d) - Big.ZERO, 0.0)

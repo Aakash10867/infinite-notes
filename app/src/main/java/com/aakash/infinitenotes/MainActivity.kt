@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -94,10 +95,10 @@ class MainActivity : Activity(), PenDesk {
         setContentView(frame)
         onBack(::goBack)
         page.onChange = ::refresh
-        page.onPick = { b -> if (b == null) choices.hide() else choices.show(b, listOf("Cut" to { _ -> page.copy(); page.deletePicked() }, "Copy" to { _ -> page.copy(); page.unpick() },
-            "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Crop" to { _ -> crop() }, "Lock" to { _ -> lockIt() }, "Change style" to { v -> stylePanel(v, true) }, "More" to ::moreChoices)
-            .filter { when (it.first) { "Paste" -> page.canPaste; "Crop" -> page.picked.singleOrNull()?.pictured == true; "Lock" -> page.picked.all { i -> i.pictured }; "Change style" -> page.picked.any { i -> !i.pictured }; else -> true } }) }
-        page.onArea = { r -> choices.show(r, listOf("Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Tap with the lasso to paste") },
+        page.onPick = { b -> if (b != null && toRead) { toRead = false; readText(page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true), RectF(b)) } else if (b == null) choices.hide() else choices.show(b, listOf("Cut" to { _ -> page.copy(); page.deletePicked() }, "Copy" to { _ -> page.copy(); page.unpick() },
+            "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Crop" to { _ -> crop() }, "Extract text" to { _ -> extract() }, "Lock" to { _ -> lockIt() }, "Change style" to { v -> stylePanel(v, true) }, "More" to ::moreChoices)
+            .filter { when (it.first) { "Paste" -> page.canPaste; "Crop", "Extract text" -> page.picked.singleOrNull()?.pictured == true; "Lock" -> page.picked.all { i -> i.pictured }; "Change style" -> page.picked.any { i -> !i.pictured }; else -> true } }) }
+        page.onArea = { r -> if (toRead) { toRead = false; val b = page.pictureOf(r); page.unpick(); readText(b, r) } else choices.show(r, listOf("Extract text" to { _ -> val b = page.pictureOf(r); page.unpick(); readText(b, r) }, "Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Tap with the lasso to paste") },
             "Share" to { _ -> Export.share(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))) }, "Save as image" to { _ -> Export.gallery(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))); page.unpick() })) }
         page.onPinned = { r, i -> choices.show(r, listOf("Unlock" to { _ -> page.unlock(i) })) }
         page.inform = { say(it) }
@@ -111,7 +112,7 @@ class MainActivity : Activity(), PenDesk {
         }
         page.isFocusableInTouchMode = true; page.defaultFocusHighlightEnabled = false
         page.onPicture = { pages?.redraw() }
-        show(state?.getString("note") ?: intent.getStringExtra("note") ?: "")
+        show(state?.getString("note") ?: intent.getStringExtra("note") ?: "", if (state == null) intent.getStringExtra("find") else null)
     }
 
     /** Tells the page how much of it the keyboard hides. */
@@ -122,8 +123,8 @@ class MainActivity : Activity(), PenDesk {
         if (keys.coerceAtLeast(0) != page.covered) page.covered = keys.coerceAtLeast(0)
     }
 
-    private fun show(note: String) {
-        page.open(note); lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
+    private fun show(note: String, find: String? = null) {
+        page.open(note); if (!find.isNullOrBlank()) store.hits(note, find) { if (page.note == note) page.show(it) };  lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
         sheet?.close()
         store.title(note) { t, f, d -> if (page.note == note) { named(t); fav = f; folder = d } }
         read(false)
@@ -234,9 +235,33 @@ class MainActivity : Activity(), PenDesk {
         frame.addView(Cropper(this, Photo.of(i)) { r -> if (r != null) page.crop(r) else page.unpick() }, FrameLayout.LayoutParams(-1, -1))
     }
 
+    // ---------------------------------------------------------------- reading text
+
+    /** The next thing chosen with the lasso is read at once. */
+    private var toRead = false
+    private fun extract() { val b = RectF(page.bounds()); readText(page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true), b) }
+    private fun sheetFor(under: RectF?): ReadSheet { choices.hide(); val at = page.current; val note = page.note
+        return ReadSheet(this, frame, { settings(SettingsSheet.AI) }) { t -> if (page.note == note) page.addText(t, under, at) } }
+    private fun readText(b: android.graphics.Bitmap, under: RectF?) = sheetFor(under).start(listOf({ listOf(b) }))
+
+    /** Reads this page, or every page of the note, a few at a time. */
+    private fun readPages(all: Boolean) {
+        page.finishText(); page.unpick(); page.save(); val only = page.stack?.let { it.pages[page.current].id }; val s = sheetFor(null)
+        Export.read(store, page.note) { n ->
+            val ids = if (n.kind == INFINITE) listOf(null) else if (!all) listOf(only) else n.pages.map { it.id }
+            s.start(ids.chunked(3).map { part -> { part.flatMap { Export.reading(this, n, it) } } })
+        }
+    }
+
+    private fun assist(v: View) = Panel.menu(frame, v, listOfNotNull(
+        Choice("Text from this page", R.drawable.ic_text_page) { readPages(false) },
+        if ((page.stack?.pages?.size ?: 1) > 1) Choice("Text from all pages", R.drawable.ic_pages) { readPages(true) } else null,
+        Choice("Text from an area", R.drawable.ic_lasso) { kit.lassoBox = true; page.tool = Tool.LASSO; applyTools(); toRead = true; say("Draw around it") },
+        Choice("AI settings", R.drawable.ic_settings) { settings(SettingsSheet.AI) }))
+
     private fun moreChoices(v: View) {
         val picture = { Export.write(this, page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true), "$savedTitle part") }
-        Panel.menu(frame, v, listOf(Choice("Duplicate") { page.duplicatePicked() }, Choice("Lock") { lockIt() }, Choice("Move forwards") { page.raise(true) }, Choice("Move backwards") { page.raise(false) },
+        Panel.menu(frame, v, listOfNotNull(if (page.picked.any { !it.typed }) Choice("Extract text") { extract() } else null, Choice("Duplicate") { page.duplicatePicked() }, Choice("Lock") { lockIt() }, Choice("Move forwards") { page.raise(true) }, Choice("Move backwards") { page.raise(false) },
             Choice("Share as image") { Export.share(this, listOf(picture())) }, Choice("Save as image") { Export.gallery(this, listOf(picture())) }))
     }
 
@@ -261,7 +286,7 @@ class MainActivity : Activity(), PenDesk {
         wheel?.close(); wheel = null
         pages?.let { area.removeView(it); pages = null; pagesButton.isSelected = false }
         if (full) fullScreen(false)
-        i.getStringExtra("note")?.let(::show)
+        i.getStringExtra("note")?.let { show(it, i.getStringExtra("find")) }
     }
 
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("note", page.note) }
@@ -272,7 +297,7 @@ class MainActivity : Activity(), PenDesk {
         @Suppress("DEPRECATION") overridePendingTransition(R.anim.home_in, R.anim.note_out)
     }
 
-    override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.finishText(); page.save() } }
+    override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.finishText(); page.save(); Reader.catchUp(applicationContext) } }
 
     override fun onDestroy() { super.onDestroy(); if (::page.isInitialized) page.pdfs.close() }
 
@@ -542,6 +567,7 @@ class MainActivity : Activity(), PenDesk {
             if (page.padOpen) page.closePad() else { if (page.tool == Tool.LASSO || page.tool == Tool.TEXT || page.tool == Tool.LASER) { page.tool = Tool.PEN; applyTools() }; page.openPad() }
         } as ImageView
         shapes = tool(R.drawable.ic_shapes, "Auto-fix shapes") { kit.fixShapes = !kit.fixShapes; applyTools(); say(if (kit.fixShapes) "Shapes are tidied as you draw" else "Shapes stay as you draw them") } as ImageView
+        val stars = tool(R.drawable.ic_stars, "Notes assist") { assist(it) }
         tail = divider().also { tray.addView(it) }
         back = tool(R.drawable.ic_return, "Go back to where I was") { page.flyReturn() }
         fit = tool(R.drawable.ic_fit, "See the whole page") { page.flyHome() }
@@ -551,7 +577,7 @@ class MainActivity : Activity(), PenDesk {
             isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(px(28)); addView(tray, FrameLayout.LayoutParams(-2, -1))
         }, FrameLayout.LayoutParams(-1, -1))
         toolViews.putAll(listOf("text" to tools[Tool.TEXT]!!, "pen" to tools[Tool.PEN]!!, "high" to tools[Tool.HIGHLIGHTER]!!, "eraser" to tools[Tool.ERASER]!!, "lasso" to tools[Tool.LASSO]!!, "colours" to colours, "undo" to undo, "redo" to redo,
-            "style" to tools[Tool.STYLE]!!, "laser" to tools[Tool.LASER]!!, "lock" to lock, "widths" to widths, "pad" to padButton, "shapes" to shapes))
+            "style" to tools[Tool.STYLE]!!, "laser" to tools[Tool.LASER]!!, "lock" to lock, "widths" to widths, "pad" to padButton, "shapes" to shapes, "ai" to stars))
         arrange(); applyTools()
     }
 
@@ -573,6 +599,7 @@ class MainActivity : Activity(), PenDesk {
     private val inHand get() = if (page.tool == Tool.HIGHLIGHTER) kit.high else kit.pen
 
     private fun applyTools() {
+        if (page.tool != Tool.LASSO) toRead = false
         bar?.invalidate(); wheel?.invalidate()
         val pen = inHand
         page.kind = pen.kind; page.color = pen.ink; page.thickness = pen.dp * dp
