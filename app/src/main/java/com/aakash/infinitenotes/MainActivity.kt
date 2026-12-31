@@ -411,8 +411,8 @@ class MainActivity : Activity(), PenDesk {
         if (page.anyLocked) Choice("Unlock all on this page") { page.unlockAll() } else null,
         Choice("Share") { forms(anchor, { Export.share(this, it) }, { Export.share(this, it) }) },
         Choice("Save as file") { forms(anchor, { Export.saveAs(this, it[0]) }, { Export.gallery(this, it) }) },
-        if (page.canEnd) Choice("End page here") { page.endPage(); snack("Page ended", "Undo") { page.undo() } } else if (page.canContinue) Choice("Make infinite again") { page.makeInfinite() } else null,
         Choice("Print") { export({ listOf(Export.pdf(this, it, print = true)) }) { Export.print(this, it[0]) } },
+        if (page.canEnd) Choice("End page here") { page.endPage(); snack("Page ended", "Undo") { page.undo() } } else if (page.canContinue) Choice("Make infinite again") { page.makeInfinite() } else null,
         Choice("Note style") { openStyle(anchor) }, Choice("Page settings") { pageSettings(anchor) }, Choice("Settings") { settings(SettingsSheet.HOME) },
         Choice(if (fav) "Remove from favourites" else "Add to favourites") { fav = !fav; store.favourite(page.note, fav) },
         Choice("Move to recycle bin") { store.trash(page.note, true); leave() }))
