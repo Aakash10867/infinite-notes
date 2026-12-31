@@ -22,7 +22,7 @@ android {
     }
     buildTypes {
         debug { signingConfig = signingConfigs["fixed"] }
-        release { signingConfig = signingConfigs["fixed"]; isMinifyEnabled = false }
+        release { signingConfig = signingConfigs["fixed"]; isMinifyEnabled = false; ndk { abiFilters += "arm64-v8a" } }
     }
     testBuildType = "debug"
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
