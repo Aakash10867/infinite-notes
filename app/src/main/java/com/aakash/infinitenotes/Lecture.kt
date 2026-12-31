@@ -21,7 +21,8 @@ object Lecture {
     var step = 3 * 60_000L
     /** Tests: a recording that counts as still going on. */
     @Volatile var going: String? = null
-    private const val PART = 20 * 60_000L
+    /** The final notes of a long lecture are written this much at a time. */
+    var part = 20 * 60_000L
     /** Parts of a long lecture that are ready, so that trouble with a later one doesn't undo them. */
     private val ready = HashMap<String, List<Lesson.Line>>()
     private val tries = HashMap<String, Int>()
@@ -65,7 +66,7 @@ object Lecture {
     private fun finish(app: Context, store: Store, s: Sound, says: List<Talk.Say<Int>>) {
         val live = store.lesson(s.id, false)?.lines ?: emptyList(); val shots = store.shots(s.id)
         if (says.sumOf { it.words.size } < 25) { store.saveLesson(s.id, true, Store.Taught(live.filter { !it.gap }, s.length, "")); tell(); return }
-        at = s.id; tell(); val hand = store.handwriting(s.note).take(3000); val parts = Lesson.parts(says, PART) { it.at }; val out = ArrayList<Lesson.Line>()
+        at = s.id; tell(); val hand = store.handwriting(s.note).take(3000); val parts = Lesson.parts(says, part) { it.at }; val out = ArrayList<Lesson.Line>()
         parts.forEachIndexed { k, part ->
             val key = "${s.id} $k ${parts.size}"; val from = if (k == 0) 0L else part.first().at; val to = if (k == parts.size - 1) s.length else parts[k + 1].first().at
             out += ready[key] ?: run {
@@ -76,7 +77,8 @@ object Lecture {
                 if (l.size < 2 && (tries.merge(key, 1, Int::plus) ?: 1) < 3) throw Trouble("The notes couldn't be made. Trying again soon")
                 l.ifEmpty { live.filter { it.at in from..to && !it.gap } }.also { ready[key] = it } }
         }
-        val known = shots.map { it.n }.toSet(); val all = Lesson.settle(out, shots.map { x -> live.find { it.photo == x.n } ?: Lesson.Line(x.at, Lesson.Kind.PHOTO, "", x.n) }, known)
+        // Photos taken in the meantime belong to it as well.
+        val every = store.shots(s.id); val had = store.lesson(s.id, false)?.lines ?: live; val known = every.map { it.n }.toSet(); val all = Lesson.settle(out, every.map { x -> had.find { it.photo == x.n } ?: Lesson.Line(x.at, Lesson.Kind.PHOTO, "", x.n) }, known)
         val short = runCatching { Ai.ask(app, prompt(app, "short.txt") + "\n\nNOTES\n" + Lesson.pack(all)) }.getOrDefault(""); val top = short.split('\n').mapNotNull(Lesson::read).filter { it.kind == Lesson.Kind.POINT }.take(6).map { Lesson.Line(0, it.kind, it.text) }
         val title = Lesson.title(short); if (s.title.isEmpty() && title.isNotEmpty()) store.nameSound(s.id, title)
         store.saveLesson(s.id, true, Store.Taught((if (top.isEmpty()) emptyList() else listOf(Lesson.Line(0, Lesson.Kind.TOPIC, "In short")) + top) + all, s.length, title)); for (k in parts.indices) ready.remove("${s.id} $k ${parts.size}")

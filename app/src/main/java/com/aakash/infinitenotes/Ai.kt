@@ -97,8 +97,9 @@ object Ai {
                     Log.i("AI", "$m $code ${System.currentTimeMillis() - began} ms")
                     if (code == 200) { val said = said(t); if (said != null) return said; rest(c, m, 20); continue }
                     if (code == 400 && "API_KEY" in t || code == 401 || code == 403) throw Trouble("Google doesn't accept the Gemini key in Supabase")
-                    rest(c, m, Ladder.rest(code, t))
-                } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { Log.i("AI", "$m ${e.javaClass.simpleName}"); offline = true; rest(c, m, 20) }
+                    // One that is too slow today would be too slow for the next part as well.
+                    rest(c, m, if (brisk && code in 502..504) 900 else Ladder.rest(code, t))
+                } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { Log.i("AI", "$m ${e.javaClass.simpleName}"); offline = true; rest(c, m, if (brisk && e is java.net.SocketTimeoutException) 900 else 20) }
             }
             if (turn == 0 && all.isNotEmpty()) Thread.sleep(21_000)
         }
