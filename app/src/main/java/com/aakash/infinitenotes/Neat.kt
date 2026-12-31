@@ -119,8 +119,8 @@ class Neat(private val v: PageView) {
             val size = ((if (b.tall / usual in .75f..1.35f) usual else b.tall) / .54f).coerceIn(15f, 90f)
             val step = f.ruled?.second?.takeIf { it > 8 }; val line = if (step != null) kotlin.math.ceil(size * 1.18f / step) * step else size * 1.35f
             var foot = if (step != null) f.ruled!!.first + max(0, Math.round((b.foot - f.ruled.first) / step)) * step - 5 else b.foot
-            val beside = blocks.filter { it !== b && it.l > b.r && it.foot < b.end + b.tall && it.end > b.foot - b.tall }.minOfOrNull { it.l }
-            val wide = if (beside != null) beside - b.l - 12 else if (f.page != null) (PAGE_W - 36 - b.l).toFloat() else max((b.r - b.l) * 1.1f, 260f)
+            val beside: Float? = blocks.filter { it !== b && it.l > b.r && it.foot < b.end + b.tall && it.end > b.foot - b.tall }.minOfOrNull { it.l }
+            val wide: Float = if (beside != null) beside - b.l - 12 else if (f.page != null) PAGE_W.toFloat() - 36 - b.l else max((b.r - b.l) * 1.1f, 260f)
             val px = (size * q / f.f).toFloat(); val rise = Type.rise(px) / q.toFloat() * f.f.toFloat()
             // Text that needs more room than the writing did pushes the next piece down.
             for (o in placed) if (o[0] < b.l + wide && o[2] > b.l && foot - rise < o[3]) foot = if (step != null) foot + kotlin.math.ceil((o[3] - foot + rise) / step) * step else o[3] + rise
@@ -163,7 +163,7 @@ class Neat(private val v: PageView) {
                 edge.color = Color.WHITE; edge.strokeWidth = 2 * dp; val q = if (up) -1 else 1; g.drawLine(x - 5 * dp, y - 2.4f * dp * q, x, y + 2.4f * dp * q, edge); g.drawLine(x, y + 2.4f * dp * q, x + 5 * dp, y - 2.4f * dp * q, edge); edge.color = BLUE; edge.strokeWidth = 1.6f * dp } }
         val n = now; if (n != null && guide && live) { val age = SystemClock.uptimeMillis() - guideAt; if (age < STAY) { val f = here ?: return; val y = screen(n.foot + 1.5f, f)
             edge.color = BLUE; edge.alpha = (150 * min(1f, min(age / 200f, (STAY - age) / 600f)).coerceAtLeast(0f)).toInt(); edge.strokeWidth = 1.4f * dp; edge.pathEffect = dash
-            g.drawLine(screenX(n.l - n.tall, f), y, if (f.page != null) screenX(PAGE_W - 24f, f) else v.width.toFloat(), y, edge); edge.pathEffect = null; edge.alpha = 255; if (age < 200 || age > STAY - 600) v.redraw() else v.postDelayed(again, STAY - 590 - age) } }
+            g.drawLine(screenX(n.l - n.tall, f), y, if (f.page != null) screenX(PAGE_W.toFloat() - 24, f) else v.width.toFloat(), y, edge); edge.pathEffect = null; edge.alpha = 255; if (age < 200 || age > STAY - 600) v.redraw() else v.postDelayed(again, STAY - 590 - age) } }
     }
     private val again = Runnable { v.redraw() }
     private val dash = android.graphics.DashPathEffect(floatArrayOf(7 * dp, 6 * dp), 0f)
