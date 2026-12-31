@@ -131,7 +131,7 @@ class HomeActivity : Activity() {
         val top = Panel.top(root)
         if (top == null && !selecting && rail.open && where !== home) rail.toggle()
         when {
-            top != null -> top.close()
+            top != null -> if (!SettingsSheet.back(top)) top.close()
             selecting -> select(false)
             // An open rail closes by itself on the way home; on a home screen it is a step of its own.
             rail.open && where === home -> rail.toggle()
@@ -284,6 +284,7 @@ class HomeActivity : Activity() {
             row("Sort") { Panel.menu(root, anchor, Sort.entries.map { s -> Choice(s.label, checked = sort == s) { sort = s; prefs.edit().putInt("sort", s.ordinal).apply(); refresh() } }) }
             row("Create folder") { newFolder((w as? Where.In)?.folder?.id) }
             row("Manage folders") { rail.manage() }
+            row("Settings") { SettingsSheet(this, root) {} }
             row("Pin favourites to top", favFirst) { favFirst = !favFirst; prefs.edit().putBoolean("fav", favFirst).apply(); refresh() }
         }
         if (rows.isNotEmpty()) Panel.menu(root, anchor, rows)
@@ -390,7 +391,7 @@ class HomeActivity : Activity() {
         val folder = (where as? Where.In)?.folder?.id
         turn(R.drawable.ic_close)
         Panel.menu(root, add, listOf(
-            Choice("Note", R.drawable.ic_notes) { open(store.create(PAGED, now(), folder, listOf(Page(UUID.randomUUID().toString(), paper = Papers.LINED))), add) },
+            Choice("Note", R.drawable.ic_notes) { open(Prefs.get(this).let { store.create(PAGED, now(), folder, listOf(it.newPage()), view = it.view) }, add) },
             Choice("Infinite page", R.drawable.ic_infinite) { open(store.create(INFINITE, now(), folder, emptyList()), add) },
             Choice("Import PDF", R.drawable.ic_pdf_add) { pickPdf() }), above = true) { turn(R.drawable.ic_compose) }
     }
@@ -426,7 +427,7 @@ class HomeActivity : Activity() {
                     val name = runCatching {
                         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
                     }.getOrNull()
-                    store.create(PAGED, name?.removeSuffix(".pdf") ?: now(), folder, Pdfs.sheets(this, id), imported = true)
+                    store.create(PAGED, name?.removeSuffix(".pdf") ?: now(), folder, Pdfs.sheets(this, id), imported = true, view = Prefs.get(this).view.let { if (it == ENDLESS) DOWN else it })
                 } catch (e: Throwable) { file.delete(); throw e }
             }.getOrNull()
             runOnUiThread {
@@ -568,7 +569,7 @@ class HomeActivity : Activity() {
     /** Icons that widen into names. Tap the menu icon, or drag the rail sideways. */
     private inner class Rail : FrameLayout(this) {
         private val sheet = FrameLayout(context).apply { background = Ui.round(Ui.RAIL, 24 * dp); clipToOutline = true; isClickable = true; elevation = 8 * dp }
-        private val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(6), 0, px(20)) }
+        private val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(6), 0, px(68)) }
         private var at = 0f                 // 0 closed, 1 open
         private var run: android.animation.ValueAnimator? = null
         private val fades = ArrayList<View>(); private val folds = ArrayList<View>(); private val stretch = ArrayList<View>()
@@ -579,6 +580,7 @@ class HomeActivity : Activity() {
 
         init {
             sheet.addView(ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(list, LayoutParams(px(300), -2)) }, LayoutParams(px(300), -1))
+            sheet.addView(iconButton(R.drawable.ic_settings, "Settings", Ui.TEXT) { SettingsSheet(this@HomeActivity, root) {} }.apply { background = Ui.ripple(Ui.oval(Ui.RAIL), 22 * dp) }, LayoutParams(px(44), px(44), Gravity.BOTTOM or Gravity.START).apply { setMargins(px(14), 0, 0, px(12)) })
             addView(sheet, LayoutParams(px(72), -1).apply { setMargins(px(10), px(4), 0, px(10)) })
         }
 

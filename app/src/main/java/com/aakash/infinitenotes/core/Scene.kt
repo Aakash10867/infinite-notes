@@ -17,10 +17,10 @@ class Scene {
     private var camY = 0.0
     private var scale = 1.0
 
-    private var tops: Map<String, Double> = emptyMap()
+    private var at: Map<String, Pair<Double, Double>> = emptyMap()
 
     /** Where each page starts. Moving a page moves its ink, without touching the ink itself. */
-    fun setPages(at: Map<String, Double>) { tops = at; for (i in items) place(i) }
+    fun setPages(at: Map<String, Pair<Double, Double>>) { this.at = at; for (i in items) place(i) }
 
     fun add(i: Item) {
         place(i)
@@ -32,7 +32,7 @@ class Scene {
     fun remove(i: Item) { items.remove(i) }
 
     /** Works out where an item goes; also for ink that is only being previewed. */
-    fun place(i: Item) { i.rx = i.x - refX; i.ry = i.y - refY + (tops[i.page] ?: 0.0) }
+    fun place(i: Item) { val p = at[i.page]; i.rx = i.x - refX + (p?.first ?: 0.0); i.ry = i.y - refY + (p?.second ?: 0.0) }
 
     fun look(c: Camera) {
         scale = c.scale

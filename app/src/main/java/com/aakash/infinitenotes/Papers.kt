@@ -33,6 +33,11 @@ object Papers {
 
     /** The first ruled line and the space between lines, in page units, for papers you can type on the lines of. */
     fun ruled(paper: Int): Pair<Float, Float>? = when (paper) { 1 -> 120f to 40f; 2 -> 100f to 28f; 3, 5 -> 40f to 40f; 4 -> 25f to 25f; 6 -> 170f to 40f; 8 -> 150f to 40f; in 12..20 -> first(paper) to step(paper); else -> Templates.ruled(paper) }
+    /** Papers with nothing but a ruling follow the real size of the page: a larger sheet holds more lines. */
+    private fun plain(paper: Int) = paper in 1..5 || paper == 9 || paper in 12..20
+    fun ruled(p: Page): Pair<Float, Float>? = ruled(p.paper)?.let { (a, b) -> if (plain(p.paper)) { val k = p.fine.toFloat(); a * k to b * k } else a to b }
+    /** The height closest to [p]'s at which the ruling runs on without a break into the next page. */
+    fun seamless(p: Page): Page { if (p.pdf != null || p.paper !in 12..20) return p; val step = ruled(p)!!.second.toDouble(); val h = Math.round(p.h / step) * step; return if (kotlin.math.abs(h - p.h) < .01) p else p.with(h = h) }
     /** Where typing starts on this paper. */
     fun margin(paper: Int) = when (paper) { 1, 2 -> 124f; 6 -> 294f; else -> 48f }
 
@@ -40,8 +45,8 @@ object Papers {
     private fun mix(v: Int) = Color.rgb((Color.red(v) * .42f).toInt(), (Color.green(v) * .42f).toInt(), (Color.blue(v) * .42f).toInt())
 
     /** Fills the page's rectangle, whose corner is at ([x], [y]) and where one page unit is [s] pixels. */
-    fun draw(c: Canvas, p: Page, x: Float, y: Float, s: Float, paint: Paint) {
-        val w = PAGE_W.toFloat(); val h = p.h.toFloat()
+    fun draw(c: Canvas, p: Page, x: Float, y: Float, scale: Float, paint: Paint) {
+        val k = if (plain(p.paper)) p.fine.toFloat() else 1f; val s = scale * k; val w = PAGE_W.toFloat() / k; val h = p.h.toFloat() / k
         paint.style = Paint.Style.FILL; paint.color = p.tint
         c.drawRect(x, y, x + w * s, y + h * s, paint)
         if (p.paper == BLANK) return

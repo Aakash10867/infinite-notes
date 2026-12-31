@@ -107,7 +107,7 @@ class CoreTest {
         s.setPages(b.map())
         assertEquals(e, s.oy(early), 1e-9)
         assertEquals(l + A4_H + 40, s.oy(late), 1e-9)
-        assertEquals(2, b.at(b.tops[2] + 10)); assertEquals(1, b.at(b.tops[2] - 10)); assertEquals(5, b.at(1e9)); assertEquals(0, b.at(-5.0))
+        assertEquals(2, b.at(0.0, b.tops[2] + 10)); assertEquals(1, b.at(0.0, b.tops[2] - 10)); assertEquals(5, b.at(0.0, 1e9)); assertEquals(0, b.at(0.0, -5.0))
     }
 
     @Test fun cameraStaysOnThePaper() {

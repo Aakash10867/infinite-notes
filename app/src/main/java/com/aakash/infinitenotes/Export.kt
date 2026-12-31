@@ -36,7 +36,7 @@ import kotlin.math.max
 @OptIn(ExperimentalInkCustomBrushApi::class)
 @Suppress("RestrictedApi")
 object Export {
-    class Note(val title: String, val kind: Int, val tint: Int, val pages: List<Page>, val items: List<Item>)
+    class Note(val title: String, val kind: Int, val tint: Int, val pages: List<Page>, val items: List<Item>, val view: Int = DOWN)
     private val work = Executors.newSingleThreadExecutor()
     /** Draws ink on any canvas, not only the screen's. Used from one thread at a time. */
     private val renderer by lazy { CanvasStrokeRenderer.create(true, Ink.textures) }
@@ -46,7 +46,7 @@ object Export {
 
     fun read(store: Store, id: String, done: (Note) -> Unit) = store.title(id) { t, _, _ ->
         var head: NoteHead? = null; val items = ArrayList<Item>()
-        store.load(id, { head = it }, { items.addAll(it) }) { val h = head ?: return@load; work.execute { done(Note(t, h.kind, h.tint, h.pages, items)) } }
+        store.load(id, { head = it }, { items.addAll(it) }) { val h = head ?: return@load; work.execute { done(Note(t, h.kind, h.tint, h.pages, items, h.view)) } }
     }
 
     @Synchronized fun ink(c: Canvas, items: List<Item>, s: Float, x: (Item) -> Float, y: (Item) -> Float, k: (Item) -> Float) {
@@ -77,6 +77,12 @@ object Export {
         ink(c, items, s, { (it.x - Big.ZERO).toFloat() }, { (it.y - Big.ZERO).toFloat() }, { (1 / it.scale).toFloat() })
     }
 
+    /** In a note without seams, writing from the page before may run on into this one. */
+    private fun over(c: Canvas, n: Note, at: Int, by: Map<String?, List<Item>>, s: Float) {
+        if (n.view != ENDLESS || at == 0) return; val up = n.pages[at - 1]
+        c.save(); c.translate(0f, -up.h.toFloat()); ink(c, by[up.id]?.filter { (it.y - Big.ZERO) + it.bottom / it.scale > up.h } ?: emptyList(), s, { (it.x - Big.ZERO).toFloat() }, { (it.y - Big.ZERO).toFloat() }, { (1 / it.scale).toFloat() }); c.restore()
+    }
+
     /** Everything on an infinite page, laid out to fit. */
     private class Whole(n: Note) {
         val scene = Scene().apply { n.items.forEach(::add) }
@@ -95,14 +101,14 @@ object Export {
 
     fun pdf(app: Context, n: Note): File {
         val out = File(folder(app), clean(n.title) + ".pdf"); val doc = PdfDocument()
-        fun page(w: Float, h: Float, at: Int, f: (Canvas) -> Unit) {
-            val s = 595f / w
-            val pg = doc.startPage(PdfDocument.PageInfo.Builder(595, (h * s).toInt().coerceIn(1, 14000), at).create())
+        fun page(w: Float, h: Float, at: Int, wide: Int = 595, f: (Canvas) -> Unit) {
+            val s = wide / w
+            val pg = doc.startPage(PdfDocument.PageInfo.Builder(wide, (h * s).toInt().coerceIn(1, 14000), at).create())
             pg.canvas.scale(s, s); f(pg.canvas); doc.finishPage(pg)
         }
         try {
             if (n.kind == INFINITE) Whole(n).let { a -> page(a.w, a.h, 1) { a.draw(it, n.tint, 2.5f) } }
-            else { val by = n.items.groupBy { it.page }; n.pages.forEachIndexed { at, p -> page(PAGE_W.toFloat(), p.h.toFloat(), at + 1) { c -> c.clipRect(0f, 0f, PAGE_W.toFloat(), p.h.toFloat()); sheet(app, c, p, by[p.id] ?: emptyList(), 1.7f) } } }
+            else { val by = n.items.groupBy { it.page }; n.pages.dropLastWhile { n.view == ENDLESS && it.pdf == null && by[it.id] == null && it !== n.pages[0] }.forEachIndexed { at, p -> page(PAGE_W.toFloat(), p.h.toFloat(), at + 1, Math.round(p.mm / 25.4 * 72).toInt().coerceIn(100, 3400)) { c -> c.clipRect(0f, 0f, PAGE_W.toFloat(), p.h.toFloat()); sheet(app, c, p, by[p.id] ?: emptyList(), 1.7f); over(c, n, at, by, 1.7f) } } }
             out.outputStream().use { doc.writeTo(it) }
         } finally { doc.close() }
         return out
@@ -119,7 +125,7 @@ object Export {
         if (n.kind == INFINITE) return Whole(n).let { a -> listOf(shot(a.w, a.h, clean(n.title)) { c, s -> a.draw(c, n.tint, s) }) }
         val by = n.items.groupBy { it.page }
         return n.pages.indices.filter { only == null || it == only }.map { at -> val p = n.pages[at]
-            shot(PAGE_W.toFloat(), p.h.toFloat(), clean(n.title) + if (n.pages.size > 1) " - page ${at + 1}" else "") { c, s -> sheet(app, c, p, by[p.id] ?: emptyList(), s) } }
+            shot(PAGE_W.toFloat(), p.h.toFloat(), clean(n.title) + if (n.pages.size > 1) " - page ${at + 1}" else "") { c, s -> sheet(app, c, p, by[p.id] ?: emptyList(), s); over(c, n, at, by, s) } }
     }
 
     fun write(app: Context, b: Bitmap, name: String) = File(folder(app), "${clean(name)}.png").also { f -> f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 95, it) } }

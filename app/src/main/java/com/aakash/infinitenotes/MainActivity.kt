@@ -167,7 +167,7 @@ class MainActivity : Activity(), PenDesk {
 
     private fun quickTools(x: Float, y: Float) {
         if (wheel != null) { wheel!!.close(); wheel = null; return }
-        if (page.reading || Panel.top(frame) != null || sheet != null) return
+        if (!set.quick || page.reading || Panel.top(frame) != null || sheet != null) return
         if (page.tool != Tool.PEN && page.tool != Tool.HIGHLIGHTER) { page.tool = Tool.PEN; applyTools() }
         val at = IntArray(2); frame.getLocationInWindow(at)
         wheel = Wheel(this, this).also { it.open(frame, x - at[0], y - at[1]) }
@@ -286,7 +286,7 @@ class MainActivity : Activity(), PenDesk {
         val cropper = (0 until frame.childCount).firstNotNullOfOrNull { frame.getChildAt(it) as? Cropper }
         when {
             browser != null -> browser!!.back()
-            top != null -> top.close()
+            top != null -> if (!SettingsSheet.back(top)) top.close()
             dropper != null -> dropper!!.cancel()
             sheet != null -> sheet!!.close()
             wheel != null -> { wheel!!.close(); wheel = null }
@@ -297,6 +297,7 @@ class MainActivity : Activity(), PenDesk {
             pages != null -> pages!!.close()
             page.reading -> read(false)
             full -> fullScreen(false)
+            set.blockBack -> say("Back is off while editing. Use the arrow at the top")
             else -> leave()
         }
     }
@@ -410,7 +411,7 @@ class MainActivity : Activity(), PenDesk {
         Choice("Share") { forms(anchor, { Export.share(this, it) }, { Export.share(this, it) }) },
         Choice("Save as file") { forms(anchor, { Export.saveAs(this, it[0]) }, { Export.gallery(this, it) }) },
         Choice("Print") { export({ listOf(Export.pdf(this, it)) }) { Export.print(this, it[0]) } },
-        Choice("Note style") { openStyle(anchor) }, Choice("Page settings") { pageSettings(anchor) },
+        Choice("Note style") { openStyle(anchor) }, Choice("Page settings") { pageSettings(anchor) }, Choice("Settings") { settings(SettingsSheet.HOME) },
         Choice(if (fav) "Remove from favourites" else "Add to favourites") { fav = !fav; store.favourite(page.note, fav) },
         Choice("Move to recycle bin") { store.trash(page.note, true); leave() }))
 
@@ -438,7 +439,7 @@ class MainActivity : Activity(), PenDesk {
         if (on && page.reading) read(false)
         if (Build.VERSION.SDK_INT >= 30) window.insetsController?.let {
             it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (on) it.hide(WindowInsets.Type.systemBars()) else it.show(WindowInsets.Type.systemBars())
+            if (on) it.hide(if (set.hideNav) WindowInsets.Type.systemBars() else WindowInsets.Type.statusBars()) else it.show(WindowInsets.Type.systemBars())
         }
     }
 
@@ -474,21 +475,41 @@ class MainActivity : Activity(), PenDesk {
         runOnUiThread { if (got != null) style?.arrived() else say("This file can't be used as a page style") }
     }
 
-    /** Samsung's page settings: so far the page colour, for this page or all of them. */
+    /** How this note's pages follow each other, their size and their colour. */
     private fun pageSettings(anchor: View) {
-        lateinit var panel: Panel
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(24), px(18), px(24), px(12)) }
+        lateinit var panel: Panel; var all = true
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(22), px(18), px(22), px(16)) }
         box.addView(panelHead("Page settings") { panel }, LinearLayout.LayoutParams(-1, px(28)))
-        box.addView(label("Background colour", 14f, Ui.SOFT), LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(18); bottomMargin = px(12) })
-        var all = true; val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; box.addView(holder)
-        fun fill() { holder.removeAllViews(); val now = page.stack?.pages?.get(page.current)?.tint ?: page.tint
-            for (r in 0..2) holder.addView(LinearLayout(this).apply { clipToOutline = true; background = Ui.round(0, 10 * dp); for (i in 0..5) { val c = Papers.tints[r * 6 + i]
-                addView(FrameLayout(this@MainActivity).apply { setBackgroundColor(c); contentDescription = "Page colour ${r * 6 + i + 1}"; setOnClickListener { page.setTint(c, all); fill() }
-                    if (c == now) addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.ic_check); imageTintList = ColorStateList.valueOf(if (Papers.dark(c)) Color.WHITE else INK) }, FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER)) }, LinearLayout.LayoutParams(0, px(52), 1f)) } }, LinearLayout.LayoutParams(-1, px(52)).apply { bottomMargin = px(12) }) }
-        fill()
-        if (page.stack != null) box.addView(switchRow("All pages", true) { all = it }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(-1, px(46)))
-        panel = Panel.at(frame, anchor, box, 340, over = true, color = Ui.PANEL)
+        fun part(name: String, make: (() -> Unit) -> View) {
+            box.addView(Look.title(this, name), LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(18); bottomMargin = px(10) })
+            val holder = FrameLayout(this); box.addView(holder); fun fill() { holder.removeAllViews(); holder.addView(make { fill() }) }; fill()
+        }
+        val sheets = page.stack != null; fun now() = page.stack!!.pages[page.current]
+        if (sheets) {
+            part("Scrolling") { again -> Look.directions(this, page.view) { page.setView(it); again() } }
+            box.addView(View(this).apply { setBackgroundColor(0xFF454548.toInt()) }, LinearLayout.LayoutParams(-1, px(1)).apply { topMargin = px(18) })
+            box.addView(switchRow("All pages", true) { all = it }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(-1, px(50)))
+            part("Page size") { again -> val p = now(); if (p.pdf != null && !Styles.own(p.pdf)) label("This page comes from a PDF and keeps its size", 14f, Ui.SOFT) else {
+                val (w, h) = PaperSize.of(p)?.let { (z, side) -> z.shape(side) } ?: (p.mm to p.mm * p.h / PAGE_W); Look.sizes(this, frame, w, h) { a, b -> page.setSize(a, b, all); again() } } }
+        }
+        part("Colour") { again -> Look.tints(this, if (sheets) now().tint else page.tint) { page.setTint(it, all); again() } }
+        panel = Panel.at(frame, anchor, android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(box) }, 380, over = true, color = Ui.PANEL)
     }
+
+    // ---------------------------------------------------------------- settings
+
+    private val set by lazy { Prefs.get(this) }
+    private val toolViews = LinkedHashMap<String, View>()
+    /** Puts the tools on the strip in the chosen order. */
+    private fun arrange() {
+        tray.removeAllViews(); val on = set.tools.takeWhile { it != Prefs.LINE }
+        on.forEachIndexed { n, id -> if (id == "colours" && n > 0) tray.addView(divider()); toolViews[id]?.let { tray.addView(it) } }
+        for (v in listOf(tail, back, fit, custom, exitFull)) tray.addView(v)
+    }
+    private lateinit var custom: View
+    private fun applySettings() { page.hideStrip = set.hideStrip; page.hideBar = set.hideBar; arrange() }
+    private fun settings(at: Int) { page.finishText(); page.unpick(); page.closePad(); SettingsSheet(this, frame, at) { applySettings() } }
+    override fun onResume() { super.onResume(); if (::custom.isInitialized) applySettings() }
 
     /** A short message with one thing to do about it. */
     private fun snack(text: String, action: String, f: () -> Unit) {
@@ -522,11 +543,14 @@ class MainActivity : Activity(), PenDesk {
         tail = divider().also { tray.addView(it) }
         back = tool(R.drawable.ic_return, "Go back to where I was") { page.flyReturn() }
         fit = tool(R.drawable.ic_fit, "See the whole page") { page.flyHome() }
+        custom = tool(R.drawable.ic_tune, "Customise toolbar") { settings(SettingsSheet.TOOLBAR) }.apply { alpha = .7f }
         exitFull = tool(R.drawable.ic_full_exit, "Leave full screen") { fullScreen(false) }.apply { visibility = View.GONE }
         strip.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(px(28)); addView(tray, FrameLayout.LayoutParams(-2, -1))
         }, FrameLayout.LayoutParams(-1, -1))
-        applyTools()
+        toolViews.putAll(listOf("text" to tools[Tool.TEXT]!!, "pen" to tools[Tool.PEN]!!, "high" to tools[Tool.HIGHLIGHTER]!!, "eraser" to tools[Tool.ERASER]!!, "lasso" to tools[Tool.LASSO]!!, "colours" to colours, "undo" to undo, "redo" to redo,
+            "style" to tools[Tool.STYLE]!!, "laser" to tools[Tool.LASER]!!, "lock" to lock, "widths" to widths, "pad" to padButton, "shapes" to shapes))
+        arrange(); applyTools()
     }
 
     private fun tool(res: Int, name: String, click: (View) -> Unit) =
