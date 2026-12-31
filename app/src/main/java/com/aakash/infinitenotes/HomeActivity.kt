@@ -212,7 +212,7 @@ class HomeActivity : Activity() {
     }
 
     private fun show(new: List<Any>) {
-        val old = items
+        val old = items; val top = !grid.canScrollVertically(-1)
         fun id(a: Any) = if (a is FolderInfo) a.id else (a as NoteInfo).id
         items = new
         DiffUtil.calculateDiff(object : DiffUtil.Callback() {
@@ -222,6 +222,8 @@ class HomeActivity : Activity() {
             override fun areContentsTheSame(a: Int, b: Int) = false
             override fun getChangePayload(a: Int, b: Int) = "same"
         }).dispatchUpdatesTo(cards)
+        // At the top it stays at the top, so something new above the rest is not half hidden.
+        if (top && new.size > old.size) { grid.scrollToPosition(0); scrolled = 0; moveHead() }
         empty.text = if (new.isNotEmpty()) "" else when (where) { is Where.Trash -> "Recycle bin is empty"; is Where.Folders -> "No folders"; is Where.Search -> ""; else -> "No notes" }
     }
 
@@ -348,7 +350,7 @@ class HomeActivity : Activity() {
             // Folders, alone or together with notes: what Samsung Notes offers for them.
             val notes = ids - folders.map { it.id }.toSet()
             act(R.drawable.ic_move, "Move") { v -> pickFolder(root, v, store, (where as? Where.In)?.folder?.id, above = true, without = folders.map { it.id }.toSet()) { f -> folders.forEach { store.moveFolder(it.id, f?.id) }; notes.forEach { store.move(it, f?.id) }; done() } }
-            if (notes.isEmpty()) act(R.drawable.ic_palette, "Folder colour") { v -> recolour(v, folders, above = true) { done() } }
+            if (notes.isEmpty()) act(R.drawable.ic_folder_colour, "Folder colour") { v -> recolour(v, folders, above = true) { done() } }
             if (ids.size == 1) act(R.drawable.ic_rename, "Rename") { rename(folders[0]) { done() } }
             act(R.drawable.ic_trash, "Delete") { deleteFolders(folders, notes) { done() } }
             return
@@ -525,7 +527,7 @@ class HomeActivity : Activity() {
 
     private fun folderMenu(v: View, f: FolderInfo) = Panel.menu(root, v, listOf(
         Choice("Move", R.drawable.ic_move) { pickFolder(root, v, store, f.parent, without = setOf(f.id)) { t -> store.moveFolder(f.id, t?.id); refresh() } },
-        Choice("Folder colour", R.drawable.ic_palette) { recolour(v, listOf(f)) { refresh() } },
+        Choice("Folder colour", R.drawable.ic_folder_colour) { recolour(v, listOf(f)) { refresh() } },
         Choice("Rename", R.drawable.ic_rename) { rename(f) { refresh() } },
         Choice("Create subfolder", R.drawable.ic_folder_new) { newFolder(f.id) },
         Choice("Delete", R.drawable.ic_trash) { deleteFolders(listOf(f), emptyList()) { refresh() } }))
