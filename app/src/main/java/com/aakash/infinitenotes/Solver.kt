@@ -59,7 +59,9 @@ class Solver(private val c: Context) {
         // For a statement the program only says whether it holds; whether that fits the reply is settled here.
         val told = Regex("^(Proven|False)", RegexOption.IGNORE_CASE).find(claim)?.value?.lowercase()
         val a = Ai.talk(c, "THE PROBLEM\n${said(rows)}\n\n" + (if (told != null) "The result to test is the statement in the problem itself, exactly as it stands there: VERDICT: TRUE if both sides are always equal under its conditions, VERDICT: FALSE if there is a counterexample." else "SOMEONE'S RESULT\n$claim") + "\n\n" + VERIFY, tool = true)
-        val v = Regex("""VERDICT:\s*(TRUE|FALSE|UNKNOWN)""").findAll(a.out).lastOrNull()?.groupValues?.get(1)
+        val all = Regex("""VERDICT:\s*(TRUE|FALSE|UNKNOWN)""").findAll(a.out).map { it.groupValues[1] }.toSet()
+        // A program that said both yes and no proves nothing.
+        val v = if ("TRUE" in all && "FALSE" in all) "UNKNOWN" else (all - "UNKNOWN").firstOrNull()
         android.util.Log.i("AI", "verified by ${a.model}: $v, printed ${a.out.take(160).replace('\n', '/')}")
         val how = Regex("""TESTED:\s*(.+)""").find(a.text)?.groupValues?.get(1)?.trim()?.take(220) ?: ""
         return Verdict(when (v) { "TRUE" -> if (told == "false") Truth.NO else Truth.YES; "FALSE" -> if (told == "false") Truth.YES else Truth.NO; else -> Truth.OPEN }, how)

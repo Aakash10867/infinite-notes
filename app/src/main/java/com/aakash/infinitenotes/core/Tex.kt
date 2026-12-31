@@ -181,6 +181,10 @@ object Tex {
             if (l.startsWith("?") && rows.isNotEmpty()) { val p = l.drop(1).split('|').map { clean(it) }.filter { it.isNotEmpty() }; val r = rows.last(); val there = pieces(r.text).map { it.text }
                 // Only second thoughts about single symbols count, not new ideas for the whole line.
                 if (p.size > 1 && !r.words && p[0] in there && p.drop(1).all { pieces(it).size == 1 }) rows[rows.size - 1] = Row(r.box, r.text, r.doubt + (p[0] to p.drop(1)), r.words) } }
-        end(); return out
+        end()
+        // Written lines are wide. When they come out tall and thin, across and down were mixed up.
+        val long = out.flatMap { it.rows }.filter { it.text.length >= 8 }; val thin = long.count { (it.box[2] - it.box[0]) * 1.4 > (it.box[3] - it.box[1]) * 1.3 }
+        if (thin * 2 <= long.size || long.isEmpty()) return out
+        return out.map { p -> Problem(p.kind, p.rows.map { r -> Row(intArrayOf(r.box[1], r.box[0], r.box[3], r.box[2]), r.text, r.doubt, r.words) }) }
     }
 }

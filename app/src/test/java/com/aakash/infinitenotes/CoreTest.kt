@@ -364,4 +364,7 @@ class LassoTest {
         eq("Let \\(u = x^{2}\\) and \\(dv = e^{x} dx,\\) so".replace(",\\)", "\\),"), m("Let u = x^{2} and dv = e^{x} dx, so")); eq("The price is 5 and a day later 6", m("The price is 5 and a day later 6")); eq("Known: \\(x^2\\)", m("Known: \\(x^2\\)")); eq("Use \\(\\frac{a b}{c}\\).", m("Use \\frac{a b}{c}.")) }
     @org.junit.Test fun linesInOneAreCut() { val p = com.aakash.infinitenotes.core.Tex.problems("PROBLEM work\n0 0 300 500 | x^2=4 \\\\ x=2\n300 0 400 500 | \\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}")[0].rows
         org.junit.Assert.assertEquals(3, p.size); org.junit.Assert.assertEquals("x=2", p[1].text); org.junit.Assert.assertEquals(150, p[1].box[0]); org.junit.Assert.assertEquals("\\sum", com.aakash.infinitenotes.core.Tex.plainly("∑")) }
+    @org.junit.Test fun swappedPlacesAreTurned() { val T = com.aakash.infinitenotes.core.Tex
+        org.junit.Assert.assertEquals(listOf(100, 50, 140, 700), T.problems("PROBLEM words\n50 100 700 140 | \"A ball is dropped from 20 m\"")[0].box.toList())
+        org.junit.Assert.assertEquals(listOf(100, 50, 140, 700), T.problems("PROBLEM words\n100 50 140 700 | \"A ball is dropped from 20 m\"")[0].box.toList()) }
 }
