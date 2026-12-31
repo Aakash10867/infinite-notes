@@ -140,7 +140,7 @@ class PagesPanel(private val host: FrameLayout, private val page: PageView) : Li
             val p = pages.getOrNull(n) ?: pages.last()
             val s = (r.width() / PAGE_W).toFloat()
             c.save(); c.clipRect(r)
-            Papers.draw(c, if (n < pages.size) p else Page("", p.h, p.paper, p.tint), r.left, r.top, s, paint)
+            Papers.draw(c, if (n < pages.size) p else Page("", p.h, p.paper, p.tint, mm = p.mm), r.left, r.top, s, paint)
             if (n < pages.size) {
                 if (p.pdf != null) page.pdfs.page(p, 400)?.let { c.drawBitmap(it, null, r, paint) }
                 Papers.inkOf(c, ink, r.left, r.top, s, paint)
