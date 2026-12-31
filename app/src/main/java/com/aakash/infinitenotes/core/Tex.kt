@@ -172,10 +172,17 @@ object Tex {
         parts.add(s.substring(at)); val l = parts.map { it.trim(' ', '&') }.filter { it.isNotEmpty() }; if (l.size < 2) return listOf(r); val h = (r.box[2] - r.box[0]) / l.size
         return l.mapIndexed { n, x -> val y = pieces(x).map { it.text }; Row(intArrayOf(r.box[0] + n * h, r.box[1], r.box[0] + (n + 1) * h, r.box[3]), x, r.doubt.filterKeys { it in y }, false) } }
 
+    private val KINDS = listOf("identity", "equation", "expression", "formula", "work", "words", "system")
+    private fun known(l: String) = KINDS.firstOrNull { Regex("\\b$it\\b").containsMatchIn(l.lowercase().substringBefore("(")) } ?: ""
+    /** "Show that" before an equation asks for a proof, whatever it was called; without any name the look of it decides. */
+    private fun guess(k: String, r: List<Row>): String { val said = r.filter { it.words }.joinToString(" ") { it.text }.lowercase(); val f = r.filter { !it.words }
+        return if (k != "work" && f.any { "=" in it.text } && Regex("\\b(show that|prove|verify that|derive)\\b").containsMatchIn(said)) "identity" else k.ifEmpty { if (f.isEmpty()) "words" else if (f.size > 2) "work" else if (f.any { "=" in it.text }) "equation" else "expression" } }
+
     fun problems(t: String): List<Problem> {
         val out = ArrayList<Problem>(); var kind = ""; var rows = ArrayList<Row>()
-        fun end() { if (rows.isNotEmpty()) out.add(Problem(kind, rows.flatMap(::cut))); rows = ArrayList() }
-        for (l in t.lines().map { it.trim() }) { if (l.startsWith("PROBLEM", true)) { end(); kind = l.drop(7).trim(' ', ':', '|').lowercase(); continue }
+        fun end() { if (rows.isNotEmpty()) { val all = rows.flatMap(::cut); out.add(Problem(guess(kind, all), all)); kind = "" }; rows = ArrayList() }
+        for (l in t.lines().map { it.trim() }) { if (l.startsWith("PROBLEM", true)) { end(); kind = known(l) ; continue }
+            if (kind.isEmpty() && rows.isEmpty() && known(l).isNotEmpty() && PLACE.find(l) == null) { kind = known(l); continue }
             val m = PLACE.find(l); if (m != null) { val b = IntArray(4) { m.groupValues[it + 1].toInt().coerceIn(0, 1000) }; if (b[2] <= b[0] || b[3] <= b[1]) continue; val x = m.groupValues[5].trim(); val words = x.startsWith("\"")
                 rows.add(Row(b, if (words) x.trim('"').trim() else clean(x), emptyMap(), words)); continue }
             if (l.startsWith("?") && rows.isNotEmpty()) { val p = l.drop(1).split('|').map { clean(it) }.filter { it.isNotEmpty() }; val r = rows.last(); val there = pieces(r.text).map { it.text }

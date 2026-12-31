@@ -367,4 +367,6 @@ class LassoTest {
     @org.junit.Test fun swappedPlacesAreTurned() { val T = com.aakash.infinitenotes.core.Tex
         org.junit.Assert.assertEquals(listOf(100, 50, 140, 700), T.problems("PROBLEM words\n50 100 700 140 | \"A ball is dropped from 20 m\"")[0].box.toList())
         org.junit.Assert.assertEquals(listOf(100, 50, 140, 700), T.problems("PROBLEM words\n100 50 140 700 | \"A ball is dropped from 20 m\"")[0].box.toList()) }
+    @org.junit.Test fun kindsAreUnderstood() { val k = { t: String -> com.aakash.infinitenotes.core.Tex.problems(t).map { it.kind } }
+        org.junit.Assert.assertEquals(listOf("formula", "identity", "expression"), k("PROBLEM\nformula\n1 1 50 400 | F=ma\nPROBLEM\n60 1 90 400 | \"Show that\"\n100 1 150 400 | a=b\nPROBLEM\n200 1 250 400 | \\int x dx")) }
 }
