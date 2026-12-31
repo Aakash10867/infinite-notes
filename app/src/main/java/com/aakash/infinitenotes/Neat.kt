@@ -80,8 +80,8 @@ class Neat(private val v: PageView) {
                 back { new.values.forEach(v.scene::place); s.now = new; s.busy = false; s.changedAt = SystemClock.uptimeMillis() }
             } else { val b = blocks(some, f)
                 // The tablet's own reading is there at once; the better one with formulas replaces it.
-                runCatching { for (k in b) k.text = Reader.hear(Reader.rows(k.ink.map { f.path(it) }).map { r -> r.map { n -> f.path(k.ink[n]) to k.ink[n].pts.t } }).joinToString("\n") }
-                back { s.blocks = b }
+                if (!Reader.fetched()) Thread { Reader.fetch() }.start() else runCatching { for (k in b) k.text = Reader.hear(Reader.rows(k.ink.map { f.path(it) }).map { r -> r.map { n -> f.path(k.ink[n]) to k.ink[n].pts.t } }).joinToString("\n") }
+                if (b.any { it.text.isNotEmpty() }) back { s.blocks = b }
                 val better = runCatching { Reader.read(c.applicationContext, b.map { picture(it, f) }) }.onFailure { android.util.Log.i("AI", "handwriting: $it") }.getOrNull()
                 back { s.busy = false; if (better != null && better.size == b.size) { b.forEachIndexed { n, k -> if (better[n].isNotBlank()) k.text = better[n] }; android.util.Log.i("AI", "handwriting read online") } else s.trouble = true; s.blocks = b }
             } }.onFailure { android.util.Log.w("AI", "tidying", it); back { s.busy = false; s.trouble = true } } }
@@ -159,7 +159,7 @@ class Neat(private val v: PageView) {
             val l = if (s.whole && f.page != null) max(0f, screenX(0f, f)) else screenX(s.left, f); val r = if (s.whole && f.page != null) min(v.width.toFloat(), screenX(PAGE_W.toFloat(), f)) else screenX(s.right, f)
             fill.color = BLUE; fill.alpha = 20; g.drawRoundRect(l, t, r, b, 6 * dp, 6 * dp, fill); fill.alpha = 255; edge.color = BLUE; edge.strokeWidth = 1.6f * dp
             if (!s.whole) { g.drawRoundRect(l, t, r, b, 6 * dp, 6 * dp, edge); return@let }
-            for ((y, up) in listOf(t to true, b to false)) { g.drawLine(l, y, r, y, edge); val x = (l + r) / 2; fill.color = BLUE; g.drawRoundRect(x - 24 * dp, y - 11 * dp, x + 24 * dp, y + 11 * dp, 11 * dp, 11 * dp, fill)
+            for ((z, up) in listOf(t to true, b to false)) { g.drawLine(l, z, r, z, edge); val y = z + (if (up) -11 else 11) * dp; val x = (l + r) / 2; fill.color = BLUE; g.drawRoundRect(x - 24 * dp, y - 11 * dp, x + 24 * dp, y + 11 * dp, 11 * dp, 11 * dp, fill)
                 edge.color = Color.WHITE; edge.strokeWidth = 2 * dp; val q = if (up) -1 else 1; g.drawLine(x - 5 * dp, y - 2.4f * dp * q, x, y + 2.4f * dp * q, edge); g.drawLine(x, y + 2.4f * dp * q, x + 5 * dp, y - 2.4f * dp * q, edge); edge.color = BLUE; edge.strokeWidth = 1.6f * dp } }
         val n = now; if (n != null && guide && live) { val age = SystemClock.uptimeMillis() - guideAt; if (age < STAY) { val f = here ?: return; val y = screen(n.foot + 1.5f, f)
             edge.color = BLUE; edge.alpha = (150 * min(1f, min(age / 200f, (STAY - age) / 600f)).coerceAtLeast(0f)).toInt(); edge.strokeWidth = 1.4f * dp; edge.pathEffect = dash
@@ -172,7 +172,7 @@ class Neat(private val v: PageView) {
 
     var guide = false; var align = false; var shape = false
     /** S Pen to text: what is written becomes typed text by itself. */
-    var text = false; set(b) { if (field != b) { field = b; calm(); if (b) work.execute { if (!Reader.fetched()) { v.post { v.inform("Getting the handwriting reader, 20 MB, only once") }; Reader.fetch() } } } }
+    var text = false; set(b) { if (field != b) { field = b; calm(); if (b) Thread { if (!Reader.fetched()) { v.post { v.inform("Getting the handwriting reader, 20 MB, only once") }; Reader.fetch() } }.start() } }
     private val live get() = guide || align || shape
     private val fresh = ArrayList<Item>()
     private var now: Hand.Now? = null; private var here: Frame? = null; private var guideAt = 0L; private var step = 0f
@@ -249,7 +249,7 @@ class NeatBar(c: android.content.Context, private val neat: Neat, private val sa
                 addView(android.widget.ImageView(context).apply { setImageResource(w.icon); setColorFilter(if (w == s.way) Color.WHITE else 0xFFB0B0B5.toInt()) }, LayoutParams(px(20), px(20)).apply { marginEnd = px(8) }); addView(context.label(w.label, 14.5f, if (w == s.way) Color.WHITE else 0xFFB0B0B5.toInt(), true)); setOnClickListener { neat.choose(w) } }, LayoutParams(0, -1, 1f)) }
         val t = s.text; val text = s.way == Neat.Way.TEXT
         preview.visibility = if (text) View.VISIBLE else View.GONE; copy.visibility = if (t.isEmpty()) View.INVISIBLE else View.VISIBLE
-        if (text) { words.text = if (t.isNotEmpty()) Maths.rich(t, words.textSize, Ui.TEXT, px(480).toFloat()) else if (s.busy) "Reading…" else "No writing found"; words.alpha = if (t.isEmpty()) .6f else 1f }
+        if (text) { words.text = if (t.isNotEmpty()) Maths.rich(t, words.textSize, Ui.TEXT, px(480).toFloat()) else if (s.busy) "Reading…" else if (s.trouble) "Can't read it without internet yet" else "No writing found"; words.alpha = if (t.isEmpty()) .6f else 1f }
         val ready = if (text) t.isNotEmpty() else !s.busy; done.visibility = if (ready) View.VISIBLE else View.INVISIBLE; spin.visibility = if (s.busy && !(ready && !text)) View.VISIBLE else View.GONE
         // Text that is already there can be kept while the better reading is still on its way.
         if (ready && s.busy) { done.alpha = .55f } else done.alpha = 1f
