@@ -96,8 +96,24 @@ object Reader {
 
     // ---- handwriting, from the pen's own path
 
-    private val language by lazy { DigitalInkRecognitionModel.builder(DigitalInkRecognitionModelIdentifier.fromLanguageTag("en-US")!!).build() }
-    private val hand by lazy { DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(language).setMaxResultCount(4).build()) }
+    /** Languages handwriting can be read in, by their tags. */
+    val TONGUES = linkedMapOf("en-US" to "English", "hi" to "Hindi", "bn" to "Bengali", "mr" to "Marathi", "ta" to "Tamil", "te" to "Telugu", "gu" to "Gujarati", "pa" to "Punjabi", "fr" to "French", "de" to "German", "es" to "Spanish")
+    @Volatile var tongue = "en-US"
+    private val models = HashMap<String, DigitalInkRecognitionModel>(); private val hands = HashMap<String, com.google.mlkit.vision.digitalink.DigitalInkRecognizer>()
+    private val language: DigitalInkRecognitionModel get() = synchronized(models) { models.getOrPut(tongue) { DigitalInkRecognitionModel.builder(DigitalInkRecognitionModelIdentifier.fromLanguageTag(tongue)!!).build() } }
+    private val hand get() = synchronized(models) { hands.getOrPut(tongue) { DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(language).setMaxResultCount(4).build()) } }
+    fun fetched() = have()
+    fun fetch() = ready()
+
+    fun rows(p: List<com.aakash.infinitenotes.core.Hand.Path>): List<List<Int>> = Rows.of(p.map { it.mark })
+    /** Reads lines of writing on the tablet, each given as its strokes with their times. */
+    fun hear(lines: List<List<Pair<com.aakash.infinitenotes.core.Hand.Path, IntArray>>>, before: String = ""): List<String> {
+        if (!ready()) return emptyList(); var past = before
+        return lines.mapNotNull { row -> val l = row.minOf { it.first.l }; val t = row.minOf { it.first.t }; val made = Ink.builder(); var clock = 0L
+            for ((p, at) in row) { val k = Ink.Stroke.builder(); for (q in p.x.indices) k.addPoint(Ink.Point.create(p.x[q] - l, p.y[q] - t, clock + at[q])); clock += (at.lastOrNull() ?: 0) + 180; made.addStroke(k.build()) }
+            val about = RecognitionContext.builder().setPreContext(past.takeLast(20)).setWritingArea(WritingArea((row.maxOf { it.first.r } - l).coerceAtLeast(1f), (row.maxOf { it.first.b } - t).coerceAtLeast(1f))).build()
+            Tasks.await(hand.recognize(made.build(), about)).candidates.firstOrNull()?.text?.also { past = it } }
+    }
 
     /** Without that reader print goes first, so that it doesn't wait for the download. */
     private fun have() = runCatching { Tasks.await(RemoteModelManager.getInstance().isModelDownloaded(language)) }.getOrDefault(false)

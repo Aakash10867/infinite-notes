@@ -58,6 +58,9 @@ class MainActivity : Activity(), PenDesk {
     private lateinit var choices: SelectBar
     private lateinit var padHead: LinearLayout
     private lateinit var padButton: ImageView
+    private lateinit var clean: ImageView
+    private lateinit var helping: ImageView
+    private lateinit var toText: ImageView
     private var shot: java.io.File? = null
     private lateinit var lock: ImageView
     private lateinit var shapes: ImageView
@@ -96,6 +99,8 @@ class MainActivity : Activity(), PenDesk {
         area.addView(padHead, FrameLayout.LayoutParams(-1, px(44)))
         area.addView(choices, FrameLayout.LayoutParams(-2, px(42)))
         area.addView(pill, FrameLayout.LayoutParams(px(95), px(44), Gravity.TOP or Gravity.END).apply { setMargins(0, px(10), px(12), 0) })
+        val neat = NeatBar(this, page.neat) { t -> if (t.isNotEmpty()) say(t) else snack("Done", "Undo") { page.undo() } }
+        area.addView(neat, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(22) }); page.neat.onSweep = { neat.refresh(); if (::strip.isInitialized && ::toText.isInitialized) applyTools() }
         sounds = SoundDesk(this, frame, area, page, store).also { root.addView(it.bar, LinearLayout.LayoutParams(-1, 0)) }
         root.addView(area, LinearLayout.LayoutParams(-1, 0, 1f))
         frame.addView(root)
@@ -103,8 +108,8 @@ class MainActivity : Activity(), PenDesk {
         onBack(::goBack)
         page.onChange = ::refresh
         page.onPick = { b -> if (b != null && toRead) { val shot = page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true); val at = RectF(b); page.post { putBack(); readText(shot, at) } } else if (b == null) choices.hide() else choices.show(b, listOf("Cut" to { _ -> page.copy(); page.deletePicked() }, "Copy" to { _ -> page.copy(); page.unpick() },
-            "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Assist" to ::assistPicked, "Crop" to { _ -> crop() }, "Extract text" to { _ -> extract() }, "Lock" to { _ -> lockIt() }, "Change style" to { v -> stylePanel(v, true) }, "More" to ::moreChoices)
-            .filter { when (it.first) { "Paste" -> page.canPaste; "Crop", "Extract text" -> page.picked.singleOrNull()?.pictured == true; "Lock" -> page.picked.all { i -> i.pictured }; "Change style" -> page.picked.any { i -> !i.pictured }; else -> true } }) }
+            "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Assist" to ::assistPicked, "Crop" to { _ -> crop() }, "Extract text" to { _ -> extract() }, "Lock" to { _ -> lockIt() }, "Change style" to { v -> stylePanel(v, true) }, "Convert to text" to { _ -> tidy(page.picked.toList(), Neat.Way.TEXT) }, "More" to ::moreChoices)
+            .filter { when (it.first) { "Paste" -> page.canPaste; "Crop", "Extract text" -> page.picked.singleOrNull()?.pictured == true; "Lock" -> page.picked.all { i -> i.pictured }; "Convert to text" -> page.picked.any(::byHand); "Change style" -> page.picked.any { i -> !i.pictured }; else -> true } }) }
         page.onArea = { r -> if (toRead) { val b = page.pictureOf(r); val at = RectF(r); page.post { page.unpick(); putBack(); readText(b, at) } } else choices.show(r, listOf("Extract text" to { _ -> val b = page.pictureOf(r); page.unpick(); readText(b, r) }, "Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Tap with the lasso to paste") },
             "Share" to { _ -> Export.share(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))) }, "Save as image" to { _ -> Export.gallery(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))); page.unpick() })) }
         page.onPinned = { r, i -> choices.show(r, listOf("Unlock" to { _ -> page.unlock(i) })) }
@@ -329,9 +334,11 @@ class MainActivity : Activity(), PenDesk {
     /** Opens another note at one of its pages. */
     fun visit(note: String, n: Int) { page.finishText(); page.save(); show(note); var tries = 0; fun go() { if (page.note != note || tries++ > 60) return; if (!page.loaded) { page.postDelayed(::go, 80); return }; if (n > 0 && n < (page.stack?.pages?.size ?: 0)) page.goTo(n) }; page.postDelayed(::go, 120) }
 
+    private fun byHand(i: com.aakash.infinitenotes.core.Item) = i.inked && (i.kind and 15).let { it != com.aakash.infinitenotes.core.HIGHLIGHTER && it != com.aakash.infinitenotes.core.ROUND_HIGHLIGHTER } && i.kind and 64 == 0
+
     private fun moreChoices(v: View) {
         val picture = { Export.write(this, page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true), "$savedTitle part") }
-        Panel.menu(frame, v, listOfNotNull(if (page.picked.any { !it.typed }) Choice("Extract text") { extract() } else null, Choice("Duplicate") { page.duplicatePicked() }, Choice("Lock") { lockIt() }, Choice("Move forwards") { page.raise(true) }, Choice("Move backwards") { page.raise(false) },
+        Panel.menu(frame, v, listOfNotNull(if (page.picked.any { !it.typed }) Choice("Extract text") { extract() } else null, if (page.picked.any(::byHand)) Choice("Align handwriting") { tidy(page.picked.toList(), Neat.Way.ALIGN) } else null, Choice("Duplicate") { page.duplicatePicked() }, Choice("Lock") { lockIt() }, Choice("Move forwards") { page.raise(true) }, Choice("Move backwards") { page.raise(false) },
             Choice("Share as image") { Export.share(this, listOf(picture())) }, Choice("Save as image") { Export.gallery(this, listOf(picture())) }))
     }
 
@@ -392,6 +399,7 @@ class MainActivity : Activity(), PenDesk {
             sounds.back() -> Unit
             wheel != null -> { wheel!!.close(); wheel = null }
             cropper != null -> cropper!!.close(null)
+            page.neat.sweep != null -> page.neat.close()
             page.typing -> page.finishText()
             page.picked.isNotEmpty() || choices.visibility == View.VISIBLE -> { page.unpick(); choices.hide() }
             page.padOpen -> page.closePad()
@@ -651,6 +659,9 @@ class MainActivity : Activity(), PenDesk {
         tools[Tool.LASER] = ToolIcon(this, Tool.LASER).also { v -> v.contentDescription = "Laser pointer"; v.setOnClickListener { take(Tool.LASER, v) }; tray.addView(v, LinearLayout.LayoutParams(px(43), px(43))) }
         lock = tool(R.drawable.ic_unlock_page, "Lock canvas") { page.locked = !page.locked; applyTools(); say(if (page.locked) "Canvas locked" else "Canvas unlocked") } as ImageView
         widths = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }.also { tray.addView(it) }
+        clean = tool(R.drawable.ic_clean, "Clean up handwriting") { if (page.neat.sweep != null) page.neat.close() else tidy(null, Neat.Way.ALIGN) } as ImageView
+        helping = tool(R.drawable.ic_help_write, "Handwriting help") { helpPanel(it) } as ImageView
+        toText = tool(R.drawable.ic_to_text, "S Pen to text") { kit.toText = !kit.toText; if (kit.toText) page.tool = Tool.PEN; applyTools(); say(if (kit.toText) "Writing turns into text" else "Writing stays as it is") } as ImageView
         padButton = tool(R.drawable.ic_easy_pad, "Easy writing pad") {
             if (page.padOpen) page.closePad() else { if (page.tool == Tool.LASSO || page.tool == Tool.TEXT || page.tool == Tool.LASER) { page.tool = Tool.PEN; applyTools() }; page.openPad() }
         } as ImageView
@@ -665,7 +676,7 @@ class MainActivity : Activity(), PenDesk {
             isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(px(28)); addView(tray, FrameLayout.LayoutParams(-2, -1))
         }, FrameLayout.LayoutParams(-1, -1))
         toolViews.putAll(listOf("text" to tools[Tool.TEXT]!!, "pen" to tools[Tool.PEN]!!, "high" to tools[Tool.HIGHLIGHTER]!!, "eraser" to tools[Tool.ERASER]!!, "lasso" to tools[Tool.LASSO]!!, "colours" to colours, "undo" to undo, "redo" to redo,
-            "style" to tools[Tool.STYLE]!!, "laser" to tools[Tool.LASER]!!, "lock" to lock, "widths" to widths, "pad" to padButton, "shapes" to shapes, "ai" to stars))
+            "style" to tools[Tool.STYLE]!!, "laser" to tools[Tool.LASER]!!, "lock" to lock, "widths" to widths, "clean" to clean, "help" to helping, "totext" to toText, "pad" to padButton, "shapes" to shapes, "ai" to stars))
         arrange(); applyTools()
     }
 
@@ -700,6 +711,8 @@ class MainActivity : Activity(), PenDesk {
         for ((t, v) in tools) { v.tip = kit.pen.tip; v.show(t == page.tool, when (t) { Tool.PEN -> kit.pen.color; Tool.HIGHLIGHTER -> kit.high.color; Tool.LASER -> kit.laserColor; Tool.STYLE -> kit.styleColor; else -> Color.WHITE }) }
         fun lit(v: ImageView, on: Boolean) { v.background = if (on) Ui.ripple(Ui.oval(0xFF505052.toInt()), px(17).toFloat()).let { android.graphics.drawable.InsetDrawable(it, px(5)) } else Ui.ripple(null, px(21).toFloat()); v.setPadding(px(11), px(11), px(11), px(11)) }
         lock.setImageResource(if (page.locked) R.drawable.ic_lock_page else R.drawable.ic_unlock_page); lit(lock, page.locked); lit(shapes, kit.fixShapes); lit(padButton, page.padOpen)
+        lit(clean, page.neat.sweep != null); lit(helping, kit.help); lit(toText, kit.toText)
+        page.neat.let { it.guide = kit.helpGuide; it.align = kit.helpAlign; it.shape = kit.helpShape; it.text = kit.toText }; Reader.tongue = kit.tongue
 
         val writing = page.tool == Tool.PEN || page.tool == Tool.HIGHLIGHTER
         colours.removeAllViews()
@@ -889,6 +902,25 @@ class MainActivity : Activity(), PenDesk {
         gravity = Gravity.CENTER_VERTICAL; contentDescription = name; background = Ui.ripple(null, 14 * dp)
         addView(Radio(this@MainActivity, on), LinearLayout.LayoutParams(px(22), px(22)).apply { marginStart = px(5); marginEnd = px(20) })
         addView(label(shown, 15.5f)); setOnClickListener { f() }
+    }
+
+    /** Straightens handwriting or turns it into text: the whole page, or what was selected. */
+    private fun tidy(some: List<com.aakash.infinitenotes.core.Item>?, way: Neat.Way) {
+        choices.hide(); page.closePad(); page.finishText(); page.unpick(); helper?.close(); if (!page.neat.open(way, some)) say("No handwriting here")
+        applyTools()
+    }
+
+    private fun helpPanel(anchor: View) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(14), 0, px(10)) }; lateinit var panel: Panel
+        box.addView(FrameLayout(this).apply { addView(label("Handwriting help", 17f, bold = true), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL)); addView(closeButton { panel }, FrameLayout.LayoutParams(px(26), px(26), Gravity.CENTER_VERTICAL or Gravity.END)) }, LinearLayout.LayoutParams(-1, px(42)).apply { marginStart = px(24); marginEnd = px(24) })
+        box.addView(switchRow("Smart guideline", kit.helpGuide) { kit.helpGuide = it }, LinearLayout.LayoutParams(-1, px(50)))
+        box.addView(switchRow("Align letters", kit.helpAlign) { kit.helpAlign = it }, LinearLayout.LayoutParams(-1, px(50)))
+        box.addView(switchRow("Fix letter shapes", kit.helpShape) { kit.helpShape = it }, LinearLayout.LayoutParams(-1, px(50)))
+        box.addView(View(this).apply { setBackgroundColor(0xFF4A4A4D.toInt()) }, LinearLayout.LayoutParams(-1, px(1)).apply { marginStart = px(24); marginEnd = px(24) })
+        val now = label(Reader.TONGUES[kit.tongue] ?: "", 15f, 0xFF8DB1FF.toInt(), true)
+        box.addView(LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Writing language"; setPadding(px(24), 0, px(24), 0); background = Ui.ripple(null, 14 * dp); addView(label("Language", 15.5f), LinearLayout.LayoutParams(0, -2, 1f)); addView(now)
+            setOnClickListener { v -> Panel.menu(frame, v, Reader.TONGUES.map { (t, n) -> Choice(n, checked = t == kit.tongue) { kit.tongue = t; now.text = n; applyTools(); Thread { if (!Reader.fetched()) { runOnUiThread { say("Getting $n, 20 MB, only once") }; Reader.fetch() } }.start() } }) } }, LinearLayout.LayoutParams(-1, px(52)))
+        panel = Panel.at(frame, anchor, box, 300)
     }
 
     private fun eraserPanel(anchor: View) {

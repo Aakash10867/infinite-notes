@@ -65,11 +65,21 @@ class Tools(c: Context) {
     var eraseHighlighterOnly = prefs.getBoolean("honly", false)
     var fixShapes = prefs.getBoolean("fix", false)
 
+    /** Help while writing: a line to write along, words set on it, letters evened out. */
+    var helpGuide = prefs.getBoolean("helpGuide", false)
+    var helpAlign = prefs.getBoolean("helpAlign", false)
+    var helpShape = prefs.getBoolean("helpShape", false)
+    val help get() = helpGuide || helpAlign || helpShape
+    /** S Pen to text. */
+    var toText = prefs.getBoolean("toText", false)
+    var tongue = prefs.getString("tongue", null) ?: "en-US"
+
     fun used(color: Int) { recent.remove(color); recent.add(0, color); while (recent.size > 8) recent.removeAt(8) }
 
     fun save() = prefs.edit().putString("pens", pens.joinToString(";") { it.text() }).putString("highs", highs.joinToString(";") { it.text() })
         .putString("favourites", favourites.joinToString(";") { it.text() }).putInt("penAt", penAt).putInt("highAt", highAt)
         .putString("slots", slots.joinToString(",")).putString("penSizes", penSizes.joinToString(",")).putString("highSizes", highSizes.joinToString(","))
+        .putBoolean("helpGuide", helpGuide).putBoolean("helpAlign", helpAlign).putBoolean("helpShape", helpShape).putBoolean("toText", toText).putString("tongue", tongue)
         .putString("recent", recent.joinToString(",")).putInt("laserStyle", laserStyle).putBoolean("laserRainbow", laserRainbow).putInt("laserColor", laserColor)
         .putInt("ew", eraserSize).putBoolean("whole", eraseWhole).putBoolean("honly", eraseHighlighterOnly).putBoolean("fix", fixShapes).putInt("slotAt", slotAt).putInt("styleColor", styleColor).putInt("styleSize", styleSize)
         .putInt("textColor", textColor).putInt("textSize", textSize).putBoolean("lassoBox", lassoBox).putBoolean("lassoPartly", lassoPartly).apply()

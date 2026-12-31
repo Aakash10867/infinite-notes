@@ -67,6 +67,8 @@ class PageView(context: Context, private val store: Store) :
     /** Reading: the pen moves the page instead of writing. */
     var reading = false
     var onChange: () -> Unit = {}
+    /** What tidies handwriting and turns it into text. */
+    val neat by lazy { Neat(this) }
 
     var scene = Scene()
         private set
@@ -170,7 +172,7 @@ class PageView(context: Context, private val store: Store) :
      */
     fun open(id: String) {
         if (id == note) return
-        finishText(); unpick(); closePad(); opening?.end()
+        finishText(); unpick(); closePad(); opening?.end(); neat.close(); neat.calm(); glides.clear()
         stopMotion(); removeCallbacks(sharpen); removeCallbacks(advance); removeCallbacks(held)
         wet.cancelUnfinishedStrokes(); pending.clear()
         inkId = null; erasing = false; penTap = -1; fingers = 0; pull = 0f
@@ -401,6 +403,20 @@ class PageView(context: Context, private val store: Store) :
         look(camera); grow()
     }
 
+    /** Replaces things as one step. What only moved glides to its new place. */
+    fun trade(old: List<Item>, new: List<Item>, glide: Boolean = true) { glides.clear(); if (glide && old.size == new.size) for (n in old.indices) glides[new[n]] = floatArrayOf(old[n].pts.x.average().toFloat() - new[n].pts.x.average().toFloat(), old[n].pts.y.average().toFloat() - new[n].pts.y.average().toFloat())
+        glideAt = SystemClock.uptimeMillis(); val e = Edit(old, new); swap(e.removed, e.added, null); remember(e); dry.invalidate() }
+    private val glides = HashMap<Item, FloatArray>(); private var glideAt = 0L
+    fun redraw() = dry.invalidate()
+    /** Page units become the size text is laid out at. */
+    val unit get() = if (paged) fitScale else camera.scale
+    fun topOf(page: String?) = cornerOf(page).second
+    fun leftOf(page: String?) = cornerOf(page).first
+    /** Text whose first line stands at this height on the screen. */
+    fun typedAt(t: String, x: Float, foot: Float): Item { val size = if (paged) textSize.toFloat() * camera.scale.toFloat() else textSize * .75f * dp; val line = size * 1.35f
+        val s = spot(x, if (paged && stack!!.pages[stack!!.at(wx + x / camera.scale, wy + foot / camera.scale)].let { it.pdf == null && Papers.ruled(it) != null }) foot - (Papers.ruled(stack!!.pages[stack!!.at(wx + x / camera.scale, wy + foot / camera.scale)])!!.second * .5f * camera.scale).toFloat() else foot - Type.rise(size) + line * .6f)
+        return typed(t, s.x, s.y, s.scale, s.size, s.wide, s.line, s.page?.id, Type.tall(t, s.size, s.wide, s.line)) }
+
     private fun remember(e: Edit) {
         undos.addLast(e)
         if (undos.size > 300) undos.removeFirst()
@@ -408,8 +424,8 @@ class PageView(context: Context, private val store: Store) :
         onChange()
     }
 
-    fun undo() { finishText(); unpick(); val e = undos.removeLastOrNull() ?: return; redos.addLast(e); swap(e.added, e.removed, e.before) }
-    fun redo() { finishText(); unpick(); val e = redos.removeLastOrNull() ?: return; undos.addLast(e); swap(e.removed, e.added, e.after) }
+    fun undo() { finishText(); unpick(); neat.close(); neat.calm(); glides.clear(); val e = undos.removeLastOrNull() ?: return; redos.addLast(e); swap(e.added, e.removed, e.before) }
+    fun redo() { finishText(); unpick(); neat.close(); neat.calm(); glides.clear(); val e = redos.removeLastOrNull() ?: return; undos.addLast(e); swap(e.removed, e.added, e.after) }
 
     // ---------------------------------------------------------------- touch routing
 
@@ -421,6 +437,7 @@ class PageView(context: Context, private val store: Store) :
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (neat.sweep != null && neat.touch(ev)) return true
         val type = ev.getToolType(ev.actionIndex)
         val stylus = !reading && (type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER)
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -467,6 +484,7 @@ class PageView(context: Context, private val store: Store) :
         val i = ev.actionIndex
         val id = ev.getPointerId(i)
         val rested = ev.eventTime - penUpAt; penUpAt = ev.eventTime
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) neat.penDown() else if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) post { neat.penUp() }
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 stopMotion()
@@ -563,7 +581,7 @@ class PageView(context: Context, private val store: Store) :
             if (p.pad && item.pts.x.max() > width * MARK) { removeCallbacks(advance); postDelayed(advance, 450) }
             val covered = if (fitText && p.kind.high && !p.pad) cover(p, item.pts) else null
             if (covered != null) { commit(covered); continue }
-            commit(item)
+            commit(item); if (inkId == null) { neat.wrote(item); neat.penUp() } else neat.wrote(item)
             if (fixShapes && !p.kind.high) Shapes.find(item.pts.x, item.pts.y, item.pts.size, false, dp)?.let {
                 // A step of its own, so Undo gives the rough drawing back.
                 val e = Edit(listOf(item), listOf(item(p, p.kind or EXACT, outline(it, press)).also(Ink::shape)))
@@ -1337,7 +1355,7 @@ class PageView(context: Context, private val store: Store) :
         return Spot(Big.of(left.toDouble()), Big.of(top.toDouble()), s, (textSize * s).toFloat(), ((PAGE_W - 40 - left) * s).toFloat(), (line * s).toFloat(), p)
     }
 
-    private fun typed(text: String, x: Big, y: Big, scale: Double, size: Float, w: Float, line: Float, page: String?, high: Float = line, z: Double = nextZ++) =
+    fun typed(text: String, x: Big, y: Big, scale: Double, size: Float, w: Float, line: Float, page: String?, high: Float = line, z: Double = nextZ++) =
         Item(UUID.randomUUID().toString(), x, y, scale, z, TEXT, textColor, size, Points(floatArrayOf(0f, w, 0f), floatArrayOf(0f, high, line), IntArray(3), FloatArray(3), FloatArray(3), FloatArray(3)), page, text, System.currentTimeMillis())
 
     private fun begin(i: Item) {
@@ -1719,7 +1737,7 @@ class PageView(context: Context, private val store: Store) :
             if (st == null) { canvas.drawColor(tint); drawGrid(canvas); drawInk(canvas, null) } else drawSheets(canvas, st)
             if (budget == 0) postInvalidateOnAnimation()
             if (st == null) drawDots(canvas)
-            drawChoice(canvas)
+            drawChoice(canvas); neat.draw(canvas)
             if (glows.isNotEmpty()) { val t = SystemClock.uptimeMillis() - glowAt
                 if (glowOn < 0 && t > 4500) glows = emptyList() else { fill.color = 0xFFFFC400.toInt(); val show = if (glowOn < 0) minOf(1f, t / 250f, (4500 - t) / 700f).coerceAtLeast(0f) else 1f
                     for ((n, h) in glows.withIndex()) glow(h)?.let { fill.color = if (n == glowOn) 0xFFFF8A00.toInt() else 0xFFFFC400.toInt(); fill.alpha = ((if (n == glowOn) 120 else 95) * show).toInt(); it.inset(-4 * dp, -2 * dp); if (it.bottom > 0 && it.top < height) canvas.drawRoundRect(it, 4 * dp, 4 * dp, fill) }; fill.alpha = 255; if (glowOn < 0) postInvalidateOnAnimation() } }
@@ -1821,7 +1839,10 @@ class PageView(context: Context, private val store: Store) :
                 val k = scene.k(i); if (max(i.right - i.left, i.bottom - i.top) * k >= .7) Photos.draw(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), k.toFloat())
             }
             // Highlighter goes under the pen, so writing stays dark.
-            for (high in booleanArrayOf(true, false)) for (i in scene.items) {
+            val turned = neat.sweep?.now; val since = if (turned != null) neat.sweep!!.changedAt else glideAt
+            val rest = Ui.EASE.getInterpolation(((SystemClock.uptimeMillis() - since) / 320f).coerceIn(0f, 1f)).let { 1 - it }
+            if (rest > 0) postInvalidateOnAnimation() else if (glides.isNotEmpty()) glides.clear()
+            for (high in booleanArrayOf(true, false)) for (first in scene.items) { val i = turned?.get(first) ?: first
                 if (i.pictured || i.kind.high != high || i.page != page || i === hidden || i in picked || !now(i) || !seen(i)) continue
                 val k = scene.k(i)
                 if (max(i.right - i.left, i.bottom - i.top) * k < 0.7) continue
@@ -1834,6 +1855,7 @@ class PageView(context: Context, private val store: Store) :
                 val stroke = i.mesh as? Stroke ?: continue
                 matrix.setScale(k.toFloat(), k.toFloat())
                 matrix.postTranslate(scene.ox(i).toFloat(), scene.oy(i).toFloat())
+                if (rest > 0) { if (i !== first) matrix.preTranslate((first.left - i.left) * rest, (first.top - i.top) * rest) else glides[i]?.let { matrix.preTranslate(it[0] * rest, it[1] * rest) } }
                 if (thick > 0.4) canvas.saveLayerAlpha(null, ((1.2 - thick) / 0.8 * 255).toInt())
                 canvas.save()
                 canvas.concat(matrix)

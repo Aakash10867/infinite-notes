@@ -59,8 +59,9 @@ class Prefs private constructor(c: Context) {
     /** The tools in their order; those after [LINE] are off the toolbar. */
     var tools: List<String>
         get() { val l = (p.getString("tools", null) ?: return TOOLS.keys.toList() + LINE).split(",").filter { it == LINE || it in TOOLS }.distinct(); val new = TOOLS.keys.filter { it !in l }
-            // Tools that came with a newer version join the end of the toolbar.
-            return l.toMutableList().apply { addAll(indexOf(LINE).coerceAtLeast(0), new) } }
+            // Tools that came with a newer version stand next to their usual neighbour.
+            val all = TOOLS.keys.toList()
+            return l.toMutableList().apply { for (t in new) { var k = all.indexOf(t) - 1; while (k >= 0 && (indexOf(all[k]).let { it < 0 || it > indexOf(LINE) && LINE in this })) k--; add(if (k >= 0) indexOf(all[k]) + 1 else indexOf(LINE).coerceAtLeast(0), t) } } }
         set(v) = put { putString("tools", v.joinToString(",")) }
     fun resetTools() = put { remove("tools") }
 
@@ -68,7 +69,7 @@ class Prefs private constructor(c: Context) {
         const val LINE = "-"
         val TOOLS = linkedMapOf("text" to ("Keyboard" to R.drawable.ic_keyboard), "pen" to ("Pen" to R.drawable.ic_pen), "high" to ("Highlighter" to R.drawable.ic_highlighter), "eraser" to ("Eraser" to R.drawable.ic_eraser),
             "lasso" to ("Lasso" to R.drawable.ic_lasso), "colours" to ("Colours" to R.drawable.ic_palette), "undo" to ("Undo" to R.drawable.ic_undo2), "redo" to ("Redo" to R.drawable.ic_redo2), "style" to ("Change style" to R.drawable.ic_style),
-            "laser" to ("Laser pointer" to R.drawable.ic_laser), "lock" to ("Lock canvas" to R.drawable.ic_lock_page), "widths" to ("Pen thickness" to R.drawable.ic_widths), "pad" to ("Easy writing pad" to R.drawable.ic_easy_pad), "shapes" to ("Auto-fix shapes" to R.drawable.ic_shapes), "ai" to ("Notes assist" to R.drawable.ic_stars))
+            "laser" to ("Laser pointer" to R.drawable.ic_laser), "lock" to ("Lock canvas" to R.drawable.ic_lock_page), "widths" to ("Pen thickness" to R.drawable.ic_widths), "clean" to ("Clean up handwriting" to R.drawable.ic_clean), "help" to ("Handwriting help" to R.drawable.ic_help_write), "totext" to ("S Pen to text" to R.drawable.ic_to_text), "pad" to ("Easy writing pad" to R.drawable.ic_easy_pad), "shapes" to ("Auto-fix shapes" to R.drawable.ic_shapes), "ai" to ("Notes assist" to R.drawable.ic_stars))
         @SuppressLint("StaticFieldLeak") private var one: Prefs? = null
         fun get(c: Context) = one ?: Prefs(c.applicationContext).also { one = it }
     }
