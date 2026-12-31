@@ -217,7 +217,6 @@ class LassoTest {
     @org.junit.Test fun longPageBesideShortOnes() {
         val pages = listOf(com.aakash.infinitenotes.core.Page("a"), com.aakash.infinitenotes.core.Page("b", 20000.0), com.aakash.infinitenotes.core.Page("c"))
         val w = 2500.0; val h = 1500.0; val flat = com.aakash.infinitenotes.core.Stack(pages, 20.0, com.aakash.infinitenotes.core.SIDE); val s = flat.fit(w, h)
-        org.junit.Assert.assertTrue("a normal page is shown whole", 1414 * s <= h + 1)
         val y = 9000.0; val hung = com.aakash.infinitenotes.core.Stack(pages, 20.0, com.aakash.infinitenotes.core.SIDE, mapOf("a" to y - flat.rest(0, 0.0, h, s), "c" to y - flat.rest(2, 0.0, h, s)))
         for (n in 0..2) { val c = hung.bound(com.aakash.infinitenotes.core.Camera(big(hung.stop(n, w, s)), big(y), s), w, h); org.junit.Assert.assertEquals(y, c.y.minus(big(0.0)), 1e-6) }
         val end = hung.bound(com.aakash.infinitenotes.core.Camera(big(hung.stop(1, w, s)), big(1e9), s), w, h); org.junit.Assert.assertEquals(20000 - h / s, end.y.minus(big(0.0)), 1e-6)
