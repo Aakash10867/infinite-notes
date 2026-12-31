@@ -165,6 +165,8 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
     private var at = start
     private var template = false
     private var tab = 0
+    /** Which keys were found to work. */
+    private val state = HashMap<Service, Ai.Check>()
 
     init {
         val h = min(780f, (host.height - host.paddingTop - host.paddingBottom) / dp - 40)
@@ -213,8 +215,6 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
     }
 
     // ---- keys, and how much of the free allowance is used today
-
-    private val state = HashMap<Service, Ai.Check>()
 
     private fun ai(page: LinearLayout) {
         val l = body(page)

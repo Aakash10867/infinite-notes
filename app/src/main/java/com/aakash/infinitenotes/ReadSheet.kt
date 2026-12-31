@@ -41,7 +41,7 @@ class ReadSheet(private val act: Activity, private val host: FrameLayout, privat
         box.addView(head, LinearLayout.LayoutParams(-1, px(62)))
         val inner = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(px(26), px(4), px(26), px(18)); addView(words); addView(wait, LinearLayout.LayoutParams(-1, px(150))); addView(hint) }
         box.addView(ScrollView(act).apply { isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(px(20)); addView(inner) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        for ((n, icon) in listOf("Copy" to R.drawable.ic_pages, "Add to note" to R.drawable.ic_plus, "Share" to R.drawable.ic_share)) foot.addView(LinearLayout(act).apply {
+        for ((n, icon) in listOf("Copy" to R.drawable.ic_copy, "Add to note" to R.drawable.ic_plus, "Share" to R.drawable.ic_share)) foot.addView(LinearLayout(act).apply {
             gravity = Gravity.CENTER; contentDescription = "$n text"; background = Ui.ripple(null, 22 * dp); isEnabled = false; springy(.95f)
             addView(android.widget.ImageView(act).apply { setImageResource(icon); imageTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT) }, LinearLayout.LayoutParams(px(19), px(19)).apply { marginEnd = px(9) }); addView(act.label(n, 15.5f, bold = true))
             setOnClickListener { act(n) } }, LinearLayout.LayoutParams(0, px(48), 1f))
