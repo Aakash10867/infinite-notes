@@ -598,7 +598,7 @@ class MainActivity : Activity(), PenDesk {
     private lateinit var custom: View
     private fun applySettings() { page.hideStrip = set.hideStrip; page.hideBar = set.hideBar; arrange() }
     private fun settings(at: Int) { page.finishText(); page.unpick(); page.closePad(); SettingsSheet(this, frame, at) { applySettings() } }
-    override fun onResume() { super.onResume(); if (::custom.isInitialized) applySettings(); Speech.catchUp(applicationContext) }
+    override fun onResume() { super.onResume(); if (::custom.isInitialized) applySettings(); if (::sounds.isInitialized) sounds.come(); Speech.catchUp(applicationContext) }
 
     /** A short message with one thing to do about it. */
     fun snack(text: String, action: String, f: () -> Unit) {

@@ -124,7 +124,7 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
 
     private var beat = 0
     private val tick = object : Runnable { override fun run() {
-        bar.removeCallbacks(this); if (!shown) return
+        bar.removeCallbacks(this); if (!shown || away) return
         if (Tape.id != null) { time.text = Talk.clock(Tape.ms); dot.alpha = if (Tape.paused) .35f else if (++beat / 8 % 2 == 0) 1f else .35f; line.invalidate(); bar.postDelayed(this, 70); return }
         val p = player; val s = now; val at = position()
         time.text = if (s == null) "0:00" else "${Talk.clock(at)} / ${Talk.clock(s.length)}"; line.at = at
@@ -161,7 +161,10 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
     fun reveal(sound: String, at: Long) { val s = all.find { it.id == sound } ?: return; if (now?.id != s.id) { halt(); now = s; loadSpeech() }; if (!shown) show(true); if (panel == null) openPanel(); bar.postDelayed({ seek(at) }, 350) }
 
     fun back(): Boolean { val p = panel ?: return false; p.close(); return true }
-    fun leave() { player?.let { if (it.isPlaying) playOrPause() } }
+    /** The bar stands still while another screen is in front. */
+    private var away = false
+    fun leave() { player?.let { if (it.isPlaying) playOrPause() }; away = true; bar.removeCallbacks(tick) }
+    fun come() { away = false; refresh() }
     fun close() { halt(); Tape.watch.remove(taped); Speech.watch.remove(heard) }
 
     // ---------------------------------------------------------------- making
