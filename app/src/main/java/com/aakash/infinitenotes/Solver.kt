@@ -37,18 +37,18 @@ class Solver(private val c: Context) {
             Job.PROVE -> "Prove the statement. Start from one side and reach the other, or from known facts, whichever is clearest, and leave no step out. Name every theorem or identity you use and any condition that is needed. If the statement is false as it stands, do not force it: make the first line \"! False: \" with a counterexample worked out in numbers, then say what the correct statement probably is."
             Job.DERIVE -> if (rows.count { !it.words } > 1) "Derive the last line from the first one. Keep every line that is given and fill in all the steps between them that were skipped." else "Derive this result from first principles. Say at the start what you begin from, such as the basic law or definition, and any assumption."
             Job.HINT -> "The student wants to solve it alone. Give only the next small hint, one or two sentences, without the answer and without doing the step. Do not repeat hints that were already given; go one step further. Write it as one line starting with \"= \"."
-            Job.EXPLAIN -> "Explain it to a student: what it says, what every symbol means with its unit if it has one, why it is true or where it comes from in one or two sentences, and when it can be used. Do not solve it."
+            Job.EXPLAIN -> "Explain it to a student. Do not solve it. First line: \"! Meaning: \" and what it says, in one or two sentences. Then one line for every symbol, in this form: \"- \\(F\\): the force between them, in newtons\". Then one or two lines starting with \"= \": why it is true or where it comes from. Last, only if it matters, a line starting with \"> \": when it can be used and when not."
             Job.SUBJECT -> "Solve for \\($extra\\): make it stand alone on one side, step by step. Give all branches and the conditions, such as what must not be zero."
             Job.SIMPLIFY -> "Bring it to its simplest useful form, step by step. Do not solve for anything."
             Job.OTHER -> "Do it again with a clearly different method than before."
             Job.CHECK -> error("see marks")
         }
-        val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nWHAT TO DO\n$ask\n" + (if (job == Job.HINT) "" else FORM) + FORMULAS, listOfNotNull(p), hard, brisk = hard && !deep, care = true)
+        val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nWHAT TO DO\n$ask\n" + (if (job == Job.HINT || job == Job.EXPLAIN) "" else FORM) + FORMULAS, listOfNotNull(p), hard, brisk = hard && !deep, care = true, most = if (deep) 145_000 else 50_000)
         return Reply(tidy(a.text), a.text, a.model)
     }
 
     fun ask(q: String, rows: List<Tex.Row>, p: Bitmap?, past: List<Pair<String, String>>): Reply {
-        val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nThe student now says: $q\n\nAnswer that, as short as it can be while being complete. Every line starts with one of: \"= \" a sentence, \"- \" a point or the reason for a step, \"$ \" a formula alone on its line.\n" + FORMULAS, listOfNotNull(p), hard = true, brisk = true)
+        val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nThe student now says: $q\n\nAnswer that, as short as it can be while being complete. Every line starts with one of: \"= \" a sentence, \"- \" a point or the reason for a step, \"$ \" a formula alone on its line.\n" + FORMULAS, listOfNotNull(p), hard = true, brisk = true, most = 45_000)
         return Reply(tidy(a.text), a.text, a.model)
     }
     private fun story(past: List<Pair<String, String>>) = if (past.isEmpty()) "" else "\nSO FAR\n" + past.takeLast(6).joinToString("\n") { (q, a) -> "Student: $q\nYou: ${a.take(2500)}" } + "\n"
@@ -56,11 +56,13 @@ class Solver(private val c: Context) {
     /** Lets a program test a result, apart from whoever found it. */
     fun verify(rows: List<Tex.Row>, reply: Reply): Verdict {
         val claim = reply.lines.firstOrNull { it.kind == Lesson.Kind.TERM }?.text ?: return Verdict(Truth.OPEN, "")
-        val a = Ai.talk(c, "THE PROBLEM\n${said(rows)}\n\nSOMEONE'S RESULT\n$claim\n\n" + VERIFY, tool = true)
+        // For a statement the program only says whether it holds; whether that fits the reply is settled here.
+        val told = Regex("^(Proven|False)", RegexOption.IGNORE_CASE).find(claim)?.value?.lowercase()
+        val a = Ai.talk(c, "THE PROBLEM\n${said(rows)}\n\n" + (if (told != null) "The result to test is the statement in the problem itself, exactly as it stands there: VERDICT: TRUE if both sides are always equal under its conditions, VERDICT: FALSE if there is a counterexample." else "SOMEONE'S RESULT\n$claim") + "\n\n" + VERIFY, tool = true)
         val v = Regex("""VERDICT:\s*(TRUE|FALSE|UNKNOWN)""").findAll(a.out).lastOrNull()?.groupValues?.get(1)
         android.util.Log.i("AI", "verified by ${a.model}: $v, printed ${a.out.take(160).replace('\n', '/')}")
         val how = Regex("""TESTED:\s*(.+)""").find(a.text)?.groupValues?.get(1)?.trim()?.take(220) ?: ""
-        return Verdict(when (v) { "TRUE" -> Truth.YES; "FALSE" -> Truth.NO; else -> Truth.OPEN }, how)
+        return Verdict(when (v) { "TRUE" -> if (told == "false") Truth.NO else Truth.YES; "FALSE" -> if (told == "false") Truth.YES else Truth.NO; else -> Truth.OPEN }, how)
     }
 
     /** Goes through a student's own lines. Null for lines nothing was said about. */
@@ -77,7 +79,7 @@ class Solver(private val c: Context) {
 
     companion object {
         private const val FORMULAS = "Formulas are LaTeX with common commands only. Inside a sentence every formula, even a single letter, stands between \\( and \\), as in: Let \\(u = x^{2}\\), so \\(du = 2x\\,dx\\). On a \"$ \" line without any marks around them. No other markdown, no greeting."
-        private const val FORM = "\nHOW TO WRITE\nThe first line gives the result: \"! Answer: \" and the result in one formula or sentence (\"! Proven: \" and the statement for a proof, \"! Result: \" for a derivation, \"! Meaning: \" for an explanation).\nThen the way there, one line per step. Every line starts with one of: \"- \" the reason for the next step, in a few plain words; \"$ \" a formula alone on its line; \"## \" a heading, only when there are clearly separate parts; \"> \" a condition or a common mistake to watch out for, only if it matters.\nBefore a formula line say in a short \"- \" line what is done. Steps small enough to follow without paper.\n"
+        private const val FORM = "\nHOW TO WRITE\nThe first line gives the result: \"! Answer: \" and the result in one formula or sentence (\"! Proven: \" and the statement for a proof, \"! Result: \" for a derivation).\nThen the way there, one line per step. Every line starts with one of: \"- \" the reason for the next step, in a few plain words; \"$ \" a formula alone on its line; \"## \" a heading, only when there are clearly separate parts; \"> \" a condition or a common mistake to watch out for, only if it matters.\nBefore a formula line say in a short \"- \" line what is done. Steps small enough to follow without paper.\n"
         private const val FIND = "The picture shows a page of notes, written by hand or printed. Find the mathematics, physics and calculations on it and copy them out.\n" +
             "Put together what belongs together: a system of equations, a worked solution of several lines, or a problem told in words with its question is ONE problem. Things that have nothing to do with each other are separate problems.\n" +
             "For each problem write a line \"PROBLEM\" and its kind: equation (something to be solved), expression (something to be worked out: an integral, a sum, matrices, arithmetic), identity (a statement that both sides are equal, to be shown), formula (a law, definition or model), work (several lines where one follows from the other: the writer's own solution), words (a problem told in words).\n" +

@@ -79,7 +79,7 @@ object Ai {
     /** An answer, and what the programs printed that the model ran on Google's side to get it; [out] is empty when none ran without an error. */
     class Answer(val text: String, val out: String, val model: String)
     /** Like [ask]; with [tool] the model may write a Python program and really run it. */
-    fun talk(c: Context, prompt: String, pictures: List<Bitmap> = emptyList(), hard: Boolean = false, brisk: Boolean = false, tool: Boolean = false, care: Boolean = false): Answer {
+    fun talk(c: Context, prompt: String, pictures: List<Bitmap> = emptyList(), hard: Boolean = false, brisk: Boolean = false, tool: Boolean = false, care: Boolean = false, most: Int = 145_000): Answer {
         val parts = JSONArray()
         for (b in pictures) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 88, it) }.let { Base64.encodeToString(it.toByteArray(), Base64.NO_WRAP) })))
         parts.put(JSONObject().put("text", prompt))
@@ -98,7 +98,7 @@ object Ai {
                 if (!room(c, m)) continue
                 val began = System.currentTimeMillis(); count(c, m)
                 try {
-                    val h = open(c, "gemini/models/$m:generateContent", if ("lite" in m) 60_000 else 145_000); val body = if (m.startsWith("gemini-") && "lite" !in m) quick else easy
+                    val h = open(c, "gemini/models/$m:generateContent", if ("lite" in m) 60_000 else most); val body = if (m.startsWith("gemini-") && "lite" !in m) quick else easy
                     h.requestMethod = "POST"; h.doOutput = true; h.setRequestProperty("Content-Type", "application/json"); h.setFixedLengthStreamingMode(body.size)
                     h.outputStream.use { it.write(body) }
                     val t = h.text(); val code = h.responseCode; refused(h)
