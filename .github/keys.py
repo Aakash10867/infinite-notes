@@ -17,7 +17,7 @@ if s==200:
 else: print(d)
 s,d,_=call("https://api.assemblyai.com/v2/transcript?limit=1",{"Authorization":A}); print("assemblyai",s, "" if s==200 else d)
 s,d,_=call("https://api.groq.com/openai/v1/models",{"Authorization":"Bearer "+Q}); print("groq",s,[m["id"] for m in d["data"]] if s==200 else d)
-subprocess.run("pip install -q pillow; sudo apt-get -qq update; sudo apt-get -qq install -y fonts-dancing-script fonts-dejavu >/dev/null 2>&1",shell=True)
+subprocess.run("pip install -q --break-system-packages pillow; sudo apt-get -qq update; sudo apt-get -qq install -y fonts-dancing-script fonts-dejavu >/dev/null 2>&1",shell=True)
 from PIL import Image,ImageDraw,ImageFont
 hand=subprocess.getoutput("fc-list | grep -i dancing | head -1 | cut -d: -f1"); print("hand font",hand)
 im=Image.new("RGB",(1000,480),"white"); g=ImageDraw.Draw(im); f=lambda p,z: ImageFont.truetype(p,z)
