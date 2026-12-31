@@ -21,7 +21,7 @@ subprocess.run("python3 -m pip install -q --break-system-packages pillow; sudo a
 import sys,site,importlib; sys.path.append(site.getusersitepackages()); importlib.invalidate_caches()
 from PIL import Image,ImageDraw,ImageFont
 hand=subprocess.getoutput("fc-list | grep -i dancing | head -1 | cut -d: -f1"); print("hand font",hand)
-im=Image.new("RGB",(1000,480),"white"); g=ImageDraw.Draw(im); f=lambda p,z: ImageFont.truetype(p,z)
+im=Image.new("RGB",(1000,480),"white"); g=ImageDraw.Draw(im); f=lambda p,z: ImageFont.load_default(z)
 D="/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 g.text((60,40),"Lecture 4: Portfolio risk",font=f(D,32),fill="black"); g.text((60,110),"\u03c3\u00b2 = w\u2081\u00b2a\u00b2 + w\u2082\u00b2b\u00b2 + 2w\u2081w\u2082cov",font=f(D,28),fill="black")
 g.text((60,200),"Ask the professor about covariance",font=f(hand,48),fill="navy"); g.text((60,290),"Quiz on Friday, chapters 3 and 4",font=f(hand,48),fill="navy"); im.save("/tmp/a.png")
