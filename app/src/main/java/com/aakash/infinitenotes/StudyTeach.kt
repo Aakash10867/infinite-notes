@@ -21,6 +21,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import com.aakash.infinitenotes.core.Adts
 import com.aakash.infinitenotes.core.Bond
 import com.aakash.infinitenotes.core.Branch
 import com.aakash.infinitenotes.core.Lesson
@@ -56,11 +57,13 @@ class MapView(private val act: MainActivity, private val root: Branch, private v
         if (b.open) { val far = (b.shown.maxOfOrNull { it.x + it.w } ?: 0f) * k + ox; if (far > width) ValueAnimator.ofFloat(ox, max(ox - (far - width + 24 * dp), 24 * dp - b.x * k)).apply { duration = 320; interpolator = Ui.EASE; addUpdateListener { ox = it.animatedValue as Float; invalidate() } }.start() } }
     fun choose(b: Branch?) { pick = b; invalidate(); chosen(b) }
     /** Opens the way to a topic and goes there. */
-    fun show(b: Branch) { root.open = true; fun path(x: Branch): Boolean = x === b || x.kids.any { path(it) }.also { if (it) x.open = true }; path(root); lay(); t = 1f; choose(b); val x1 = width / 2f - (b.x + b.w / 2) * k; val y1 = height * .4f - b.y * k; val x0 = ox; val y0 = oy; ValueAnimator.ofFloat(0f, 1f).apply { duration = 380; interpolator = Ui.EASE; addUpdateListener { val u = it.animatedValue as Float; ox = x0 + (x1 - x0) * u; oy = y0 + (y1 - y0) * u; invalidate() } }.start() }
+    fun show(b: Branch) { root.open = true; fun path(x: Branch): Boolean = x === b || x.kids.any { path(it) }.also { if (it) x.open = true }
+        path(root); lay(); t = 1f; choose(b); val x1 = width / 2f - (b.x + b.w / 2) * k; val y1 = height * .4f - b.y * k; val x0 = ox; val y0 = oy; ValueAnimator.ofFloat(0f, 1f).apply { duration = 380; interpolator = Ui.EASE; addUpdateListener { val u = it.animatedValue as Float; ox = x0 + (x1 - x0) * u; oy = y0 + (y1 - y0) * u; invalidate() } }.start() }
     override fun onSizeChanged(w: Int, h: Int, a: Int, b: Int) { if (!set && w > 0) { set = true; val all = root.all(); val tall = all.maxOf { it.y + it.h / 2 } - all.minOf { it.y - it.h / 2 }; k = min(1f, (h - 40 * dp) / tall).coerceAtLeast(.5f); oy = h / 2f - (all.maxOf { it.y + it.h / 2 } + all.minOf { it.y - it.h / 2 }) / 2 * k } }
     private fun paint(c: Canvas) { fun lines(b: Branch) { val a = place(b); for (x in b.shown) { val q = place(x); p.style = Paint.Style.STROKE; p.strokeWidth = (if (b.level == 0) 2.6f else 1.8f) * dp; p.color = if (b.level == 0) 0xFF4C6FC9.toInt() else 0xFF5A5A62.toInt(); p.alpha = (255 * (if (x.id in was && t < 1) 1f else t)).toInt(); val s = a[0] + b.w; val m = (s + q[0]) / 2; c.drawPath(Path().apply { moveTo(s, a[1]); cubicTo(m, a[1], m, q[1], q[0], q[1]) }, p); p.alpha = 255; lines(x) } }; lines(root)
         // Connections between topics, to the nearest branch that is open.
-        fun seen(b: Branch): Branch { fun find(x: Branch): Branch? = if (x === b) x else if (!x.kids.any { k -> k.every().any { it === b } }) null else if (!x.open) x else x.kids.firstNotNullOfOrNull { find(it) }; return find(root) ?: root }
+        fun seen(b: Branch): Branch { fun find(x: Branch): Branch? = if (x === b) x else if (!x.kids.any { k -> k.every().any { it === b } }) null else if (!x.open) x else x.kids.firstNotNullOfOrNull { find(it) }
+            return find(root) ?: root }
         for ((f, g) in bonds) { val a = seen(f); val b = seen(g); if (a === b) continue; val u = place(a); val v = place(b); p.style = Paint.Style.STROKE; p.strokeWidth = 2 * dp; p.color = AMBER; p.pathEffect = DashPathEffect(floatArrayOf(7 * dp, 5 * dp), 0f); val x0 = u[0] + a.w; val x1 = v[0] + b.w; val out = max(x0, x1) + 60 * dp; c.drawPath(Path().apply { moveTo(x0, u[1]); cubicTo(out, u[1], out, v[1], x1, v[1]) }, p); p.pathEffect = null; p.style = Paint.Style.FILL; c.drawCircle(x1, v[1], 4 * dp, p) }
         for (b in root.all()) { val q = place(b); val r = RectF(q[0], q[1] - b.h / 2, q[0] + b.w, q[1] + b.h / 2); val g = tone(b); p.style = Paint.Style.FILL; p.color = colors[b.level.coerceAtMost(3)]; c.drawRoundRect(r, 14 * dp, 14 * dp, p)
             if (g != null) { p.color = g.shade(); c.save(); c.clipRect(r.left, r.top, r.left + 6 * dp, r.bottom); c.drawRoundRect(r, 14 * dp, 14 * dp, p); c.restore() }
