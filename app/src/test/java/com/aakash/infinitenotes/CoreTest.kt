@@ -406,6 +406,7 @@ class LassoTest {
         val s = B.sorted("SESSION ? | Digital lending | pages 3-9 | unsure\nGUEST 10 | pages 20\nGUEST ? | A banker's view | L4\nSESSION 5 | L2, L3"); eq(listOf(-1, 10, -1, 5), s.map { it.n }); eq(listOf(false, true, true, false), s.map { it.guest }); eq(true, s[0].doubt); eq("Digital lending", s[0].title); eq("", s[1].title); eq(setOf(4), s[2].talks); eq(setOf(2, 3), s[3].talks)
         for ((n, t) in listOf(7 to "AoFS L7", 12 to "Session-12 slides", 3 to "lec_03", 4 to "FinTech Lecture 4 final", null to "PPT_final_v2", null to "Sessions 3-4", null to "DOC-20270101-WA0003", null to "Chapter 5", null to "HSL 20", 5 to "S5", null to "slides2")) eq("$t ${n}", "$t ${B.numbered(t)}") }
     @org.junit.Test fun theOutlineGivesAPlan() { val eq = { a: Any?, b: Any? -> org.junit.Assert.assertEquals(a, b) }
+        B.plan("TEST | Quiz | 20% |  |  | MCQ, after session 4\nTEST | Viva | 10% |  | 20 minutes | after the 6th session").tests.let { eq(listOf(1 to 4, 1 to 6), it.map { x -> x.from to x.to }); eq("20%", it[0].weight) }
         val p = B.plan("SESSION 1 | Introduction\nGUEST 10 | Guest session\nTEST Quiz 1 | 15% | sessions 1-10 | MCQ | 30 minutes\nTEST | End term | 40% | all sessions | 120 min | closed book"); eq(listOf(1, 10), p.sessions.map { it.n }); eq(true, p.sessions[1].guest)
         eq(2, p.tests.size); eq("End term", p.tests[1].name); eq(120, p.tests[1].minutes); eq(mapOf(1001 to 5), B.matched("1001 = 5\n1002 = ?")) }
     private val Z = com.aakash.infinitenotes.core.Quiz
@@ -418,6 +419,7 @@ class LassoTest {
         val m = Z.mark("SCORE: 3/5\nGOT: names the run\nMISSING: says why bonds fall\nMISSING: example\nWRONG: none\nTIP: give one number", 5)!!; eq(.6, m.score); eq(2, m.miss.size); eq(0, m.wrong.size); eq("give one number", m.tip)
         eq(null, Z.level(emptyList())); eq(com.aakash.infinitenotes.core.Quiz.Tone.FAIR, Z.tone(Z.level(listOf(1.0)))); eq(com.aakash.infinitenotes.core.Quiz.Tone.GOOD, Z.tone(Z.level(listOf(0.0, 1.0, 1.0, 1.0)))); eq(com.aakash.infinitenotes.core.Quiz.Tone.WEAK, Z.tone(Z.level(listOf(1.0, 0.0, 0.0)))); eq("Fees and who earns", Z.topic("Fees", listOf("Rails", "Fees and who earns"))) }
 
+    @Test fun answersOfTheCheckAreFound() = assertEquals(mapOf(1 to "B", 2 to "15000", 3 to "BAD two", 4 to "C"), Quiz.checked("1: B\n**2:** 15000\n3. BAD two\n4 - C"))
     @Test fun sourcesSurviveMovedPages() {
         val l = com.aakash.infinitenotes.core.Book.rows("# Fees {p12}\n- A shop pays {p12, L1 1:05}\n- Own {+}"); val t = com.aakash.infinitenotes.core.Book.pack(l) + com.aakash.infinitenotes.core.Book.where(l) { if (it.page > 0) "aa" else "bb" }
         val s = com.aakash.infinitenotes.core.Book.sourced("$t\n- Later {p3}") { "now${it.page}" }

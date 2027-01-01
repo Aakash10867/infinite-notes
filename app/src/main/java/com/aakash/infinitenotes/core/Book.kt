@@ -70,8 +70,10 @@ object Book {
     fun plan(t: String): Plan { val s = ArrayList<Planned>(); val x = ArrayList<Test>()
         for (row in t.split('\n')) { val f = row.replace("**", "").trim().split('|').map { it.trim() }; val n = Regex("\\d+").find(f[0])?.value?.toIntOrNull()
             if (f[0].startsWith("SESSION", true) || f[0].startsWith("GUEST", true)) { if (n != null && n in 1..200 && f.size > 1 && f[1].isNotEmpty()) s.add(Planned(n, f[1], f[0].startsWith("GUEST", true))) }
-            else if (f[0].startsWith("TEST", true) && f.size > 1) { val r = Regex("sessions?\\s*(\\d+)(?:\\s*(?:-|–|to)\\s*(\\d+))?", RegexOption.IGNORE_CASE).find(f.drop(2).joinToString(" | ")); val a = r?.groupValues?.get(1)?.toInt() ?: 0
-                x.add(Test(f[1], f.getOrElse(2) { "" }.takeIf { Regex("\\d").containsMatchIn(it) } ?: "", a, r?.groupValues?.get(2)?.toIntOrNull() ?: a, f.firstNotNullOfOrNull { Regex("(\\d+)\\s*min", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.toInt() } ?: 0, f.getOrElse(5) { "" })) } }
+            else if (f[0].startsWith("TEST", true) && f.size > 1) { val r = f.drop(2).firstNotNullOfOrNull { Regex("^sessions?\\s*(\\d+)(?:\\s*(?:-|–|to)\\s*(\\d+))?", RegexOption.IGNORE_CASE).find(it) }; val a = r?.groupValues?.get(1)?.toInt() ?: 0
+                // A test "after session 4" covers what was before it.
+                val after = if (r == null) f.drop(2).firstNotNullOfOrNull { Regex("(?i)after (?:the )?(?:session (\\d+)|(\\d+)(?:st|nd|rd|th)? session)").find(it) }?.let { m -> m.groupValues[1].ifEmpty { m.groupValues[2] }.toInt() } else null
+                x.add(Test(f[1], f.getOrElse(2) { "" }.takeIf { Regex("\\d").containsMatchIn(it) } ?: "", if (after != null) 1 else a, after ?: r?.groupValues?.get(2)?.toIntOrNull() ?: a, f.firstNotNullOfOrNull { Regex("(\\d+)\\s*min", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.toInt() } ?: 0, f.getOrElse(5) { "" })) } }
         return Plan(s.distinctBy { it.n }.sortedBy { it.n }, x) }
 
     /** Lines "1002 = 5": sessions without a number that turned out to be planned ones. */

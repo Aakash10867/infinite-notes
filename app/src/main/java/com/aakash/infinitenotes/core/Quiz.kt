@@ -39,7 +39,7 @@ object Quiz {
     fun same(said: String, right: String): Boolean { val a = number(said) ?: return false; val b = number(right) ?: return false; val d = right.substringAfter('.', "").takeWhile { it.isDigit() }.length; return abs(a - b) <= maxOf(abs(b) * .01, .5 * 10.0.pow(-d.toDouble()), 1e-9) || abs(a * 100 - b) <= abs(b) * .01 && "%" in right && "%" !in said }
 
     /** What a second reader answered: "3: B" or "3: 1250", or "3: BAD the notes don't say". */
-    fun checked(t: String): Map<Int, String> = Regex("(?m)^\\W*(\\d+)\\s*[:.)]\\s*(.+)$").findAll(t).associate { it.groupValues[1].toInt() to it.groupValues[2].replace("**", "").trim() }
+    fun checked(t: String): Map<Int, String> = Regex("(?m)^\\W*(\\d+)\\**\\s*[:.)=–-]+\\**\\s*(.+)$").findAll(t).associate { it.groupValues[1].toInt() to it.groupValues[2].replace("**", "").trim() }
     /** Whether the second reader came to the same answer without knowing it. */
     fun agrees(a: Ask, said: String?): Boolean { if (said == null || said.startsWith("BAD", true)) return false; return when (a.kind) { Kind.MCQ -> Regex("^\\(?([A-D])\\b").find(said.uppercase())?.groupValues?.get(1)?.let { it[0] - 'A' == a.choices().second } == true; Kind.SUM -> same(said.substringAfterLast('='), a.right); Kind.WRITE -> true } }
 

@@ -53,19 +53,22 @@ object Quizzer {
         val old = told.filter { a -> share.keys.any { it.ses.n == a.ses && it.name == a.topic } }.takeLast(40); if (old.isNotEmpty()) b.append("\n\nASKED BEFORE, don't repeat or reword\n").append(old.joinToString("\n") { "- " + it.q.take(160) })
         b.append("\n\nTHE NOTES\n").append(notes)
         val back = names.entries.associate { it.value to it.key }; val topics = share.keys
-        val l = Quiz.read(Ai.talk(app, b.toString(), hard = true, brisk = true, most = if (told.size == first) 35_000 else 60_000).text) { UUID.randomUUID().toString() }.filter { if (want.kind == null) it.kind != Quiz.Kind.WRITE else it.kind == want.kind }.filter { a -> told.none { it.q.equals(a.q, true) } }.map { a ->
+        val l = Quiz.read(Ai.talk(app, b.toString(), hard = true, brisk = true, most = if (told.size == first) 20_000 else 45_000).text) { UUID.randomUUID().toString() }.filter { if (want.kind == null) it.kind != Quiz.Kind.WRITE else it.kind == want.kind }.filter { a -> told.none { it.q.equals(a.q, true) } }.map { a ->
             val near = topics.filter { it.ses.n == a.ses }.ifEmpty { topics.toList() }; val t = Quiz.topic(a.topic, near.map { it.name }).let { n -> near.find { it.name == n } } ?: near.first()
             a.at(t.ses.n, t.name, a.from.mapNotNull { back["p${it.page}"] }.distinct().take(3)) }
         if (l.isEmpty() || stop()) return emptyList()
         // Somebody else answers them without seeing the key. What he gets differently is thrown away.
         val test = l.mapIndexed { n, a -> "${n + 1}. ${a.q}" + if (a.kind == Quiz.Kind.MCQ) a.choices().first.mapIndexed { k, c -> "\n${'A' + k}) $c" }.joinToString("") else if (a.kind == Quiz.Kind.SUM) "\n(a number)" else "\n(written)" }.joinToString("\n\n")
-        val said = Quiz.checked(Ai.talk(app, prompt(app, "check.txt") + "\n\nTHE QUESTIONS\n$test\n\nTHE NOTES\n$notes", care = true, tool = l.any { it.kind == Quiz.Kind.SUM || Regex("\\d.*\\d").containsMatchIn(it.right) }).text)
+        fun ask(tool: Boolean) = Ai.talk(app, prompt(app, "check.txt") + "\n\nTHE QUESTIONS\n$test\n\nTHE NOTES\n$notes", care = true, tool = tool).text
+        var said = Quiz.checked(ask(l.any { it.kind == Quiz.Kind.SUM || Regex("\\d.*\\d").containsMatchIn(it.right) }))
+        // With a program to run it sometimes forgets to write its answers down.
+        if (said.size * 2 < l.size) said = Quiz.checked(ask(false))
         val good = l.filterIndexed { n, a -> Quiz.agrees(a, said[n + 1]).also { if (!it) Log.i("AI", "quiz drops: ${a.q.take(90)} | ${a.kind} ${a.right.take(40)} | ${said[n + 1]?.take(80)}") } }
         for (a in good) store.putAsk(note, a); return good }
 
     /** Marks a written answer, typed or as a picture of handwriting. */
     fun mark(app: Context, a: Quiz.Ask, typed: String, pic: Bitmap?): Quiz.Mark { val p = prompt(app, "mark.txt") + "\n\nQUESTION (${a.marks} marks)\n${a.q}\n\nPOINTS\n" + a.points.joinToString("\n") { "- $it" } + "\n\nMODEL ANSWER\n${a.right}\n\nHIS ANSWER\n" + (if (pic != null) "See the picture." else typed.take(8000))
-        return Quiz.mark(Ai.talk(app, p, listOfNotNull(pic), hard = true, brisk = true, most = 40_000).text, a.marks) ?: throw Trouble("The answer couldn't be marked. Try again") }
+        return Quiz.mark(Ai.talk(app, p, listOfNotNull(pic), hard = true, brisk = true, most = 35_000).text, a.marks) ?: throw Trouble("The answer couldn't be marked. Try again") }
 
     /** A question explained from the ground up, for somebody who still doesn't see it. */
     fun explain(app: Context, a: Quiz.Ask, his: String): String = Ai.talk(app, "A student got stuck on this question. Explain it to him simply, in at most 120 words: first the idea behind it with a small everyday example, then why the right answer follows" + (if (his.isNotEmpty()) ", and what was wrong about his own" else "") + ". Plain sentences, no headings, no lists, no markdown; formulas in LaTeX between \\( and \\). No greeting.\n\nQUESTION\n${a.q}\n\nRIGHT\n${a.right}\n\nWHY\n${a.why}" + if (his.isNotEmpty()) "\n\nHIS ANSWER\n$his" else "", care = true).text.replace("**", "").trim()

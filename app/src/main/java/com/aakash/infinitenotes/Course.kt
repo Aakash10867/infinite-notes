@@ -131,7 +131,7 @@ object Course {
     private fun title(store: Store, note: String, n: Int, t: String, rank: Double = n.toDouble(), mark: Int = 0) { val had = store.sessionsNow(note).find { it.n == n }; if (had == null) store.putSes(note, Store.Ses(n, t.ifEmpty { UNNAMED }, "", "", 0, emptyList(), emptySet(), emptyMap(), emptySet(), rank, mark)) }
     private const val UNNAMED = "New session"
     /** What stands under a session's title: its number only when it has one. */
-    fun under(n: Int, guest: Boolean) = if (n >= Book.LOOSE) (if (guest) "Guest lecture" else "Session without a number") else if (guest) "Session $n, guest" else "Session $n"
+    fun under(n: Int, guest: Boolean) = if (n >= Book.LOOSE) (if (guest) "Guest lecture" else "No number yet") else if (guest) "Session $n, guest" else "Session $n"
     /** The same where there is little room. */
     fun badge(s: Store.Ses) = if (s.doubt) "?" else if (!s.loose) "${s.n}" else if (s.guest) "G" else "–"
 
@@ -254,7 +254,7 @@ if (sessions.isNotEmpty()) b.append("\n\nSESSIONS SO FAR\n").append(sessions.joi
         val by = sheets.associateBy { it.number }
         val tags = rows.map { r -> r.from.take(2).mapNotNull { f -> if (f.own) "AI" to "" else if (f.page > 0) by[f.page]?.let { (if (it.pdf != null) "Slide ${it.pdfPage + 1}" else "My notes") to "p:${it.id}" } else sounds.getOrNull(f.talk - 1)?.let { "▶ ${Talk.clock(f.at)}" to "s:${it.id}:${f.at}" } } }
         val decks = w.sheets.count { it.first.pdf != null }; val own = w.sheets.size - decks
-        val under = (if (add) "Added later" else under(s.n, s.guest)) + listOfNotNull(if (decks > 0) "$decks slide${if (decks == 1) "" else "s"}" else null, if (own > 0) "$own of your pages" else null, if (w.talks.isNotEmpty()) "lecture" else null).joinToString("") { "  ·  $it" }
+        val under = (if (add) "Added later" else under(s.n, s.guest)) + listOfNotNull(if (decks > 0) "$decks slide${if (decks == 1) "" else "s"}" else null, if (own > 0) "$own of your pages" else null, if (w.talks.isNotEmpty()) "lecture of " + java.text.SimpleDateFormat("d MMM", java.util.Locale.ENGLISH).format(w.talks[0].second.began) else null).joinToString("") { "  ·  $it" }
         calm(store, c); val b = compose(sheet(app, store, c), s.title, under, rows, shots, tags)
         // The place: behind what is there of this session, or of the last one before it.
         val live = store.alive(c.ai, store.allPages(c.ai)); val other = store.sessionsNow(c.note); val mine = store.alive(c.ai, s.pages); val before = other.filter { it.n == 0 || it.rank < s.rank && it.n != s.n }.sortedByDescending { if (it.n == 0) -1.0 else it.rank }.firstNotNullOfOrNull { store.alive(c.ai, it.pages).lastOrNull() }
