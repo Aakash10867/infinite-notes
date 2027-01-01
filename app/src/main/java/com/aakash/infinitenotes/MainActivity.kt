@@ -323,7 +323,7 @@ class MainActivity : Activity(), PenDesk {
 
     lateinit var dock: SideDock; private set
     /** Before something that needs the whole page: every window becomes small. */
-    fun closeAssist() { dock.open?.let { dock.tuck(it) } }
+    fun closeAssist() { if (::dock.isInitialized) dock.open?.let { dock.tuck(it) } }
     /** Shows the maths on this page; on the page it is open for, it makes the window small or large again. */
     private fun findMaths() {
         val m = page.maths; val s = solver
@@ -728,7 +728,7 @@ class MainActivity : Activity(), PenDesk {
         for ((t, v) in tools) { v.tip = kit.pen.tip; v.show(t == page.tool, when (t) { Tool.PEN -> kit.pen.color; Tool.HIGHLIGHTER -> kit.high.color; Tool.LASER -> kit.laserColor; Tool.STYLE -> kit.styleColor; else -> Color.WHITE }) }
         fun lit(v: ImageView, on: Boolean) { v.background = if (on) Ui.ripple(Ui.oval(0xFF505052.toInt()), px(17).toFloat()).let { android.graphics.drawable.InsetDrawable(it, px(5)) } else Ui.ripple(null, px(21).toFloat()); v.setPadding(px(11), px(11), px(11), px(11)) }
         lock.setImageResource(if (page.locked) R.drawable.ic_lock_page else R.drawable.ic_unlock_page); lit(lock, page.locked); lit(shapes, kit.fixShapes); lit(padButton, page.padOpen)
-        lit(clean, page.neat.sweep != null); lit(helping, kit.help); lit(toText, kit.toText); lit(summer, page.maths.state != MathsFind.State.OFF || dock.open.let { it != null && it === solver })
+        lit(clean, page.neat.sweep != null); lit(helping, kit.help); lit(toText, kit.toText); lit(summer, page.maths.state != MathsFind.State.OFF || solver.let { it != null && ::dock.isInitialized && dock.open === it })
         page.neat.let { it.guide = kit.helpGuide; it.align = kit.helpAlign; it.shape = kit.helpShape; it.text = kit.toText }; Reader.tongue = kit.tongue
 
         val writing = page.tool == Tool.PEN || page.tool == Tool.HIGHLIGHTER
