@@ -105,11 +105,11 @@ class StudyView(private val act: MainActivity, private val store: Store, private
         val open get() = when (ask.kind) { Quiz.Kind.MCQ -> pick < 0; Quiz.Kind.SUM -> typed.isBlank(); Quiz.Kind.WRITE -> typed.isBlank() && ink.isEmpty() } }
     private class Run(val note: String, val title: String, val test: Boolean, val count: Int, val seconds: Int, val cost: Double) { val turns = ArrayList<Turn>(); var at = 0; var making = false; var trouble: String? = null; var stop = false; var began = 0L; var used = 0L; var done = false; var review = false
         val left get() = seconds - ((used + if (began > 0) System.currentTimeMillis() - began else 0) / 1000).toInt() }
-    private companion object { /** A quiz that was left in the middle can be taken up again. */ var left: Run? = null }
+    private companion object { /** A quiz that was left in the middle can be taken up again. */ var paused: Run? = null }
 
     init { setBackgroundColor(GROUND); isClickable = true; elevation = 11 * dp; outlineProvider = null; contentDescription = "Study side"; load { home() } }
     fun end() { gone = true; removeCallbacks(tick); pause(); keys() }
-    private fun pause() { val r = run ?: return; if (r.began > 0) { r.used += System.currentTimeMillis() - r.began; r.began = 0 }; if (screen == 2 && !r.done && r.turns.isNotEmpty()) left = r else if (r.turns.isEmpty()) r.stop = true; run = null }
+    private fun pause() { val r = run ?: return; if (r.began > 0) { r.used += System.currentTimeMillis() - r.began; r.began = 0 }; if (screen == 2 && !r.done && r.turns.isNotEmpty()) paused = r else if (r.turns.isEmpty()) r.stop = true; run = null }
     private fun keys() = act.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
     /** Back goes one step: out of a question to the map, and from there out of the study side. */
     fun back(): Boolean { Panel.top(this)?.let { it.close(); return true }; return when { screen == 0 -> false; screen == 2 && run?.review == true -> { run!!.review = false; result(); true } else -> { pause(); keys(); load { home() }; true } } }
@@ -138,7 +138,7 @@ class StudyView(private val act: MainActivity, private val store: Store, private
         tile("Written", R.drawable.ic_write, 0xFF1F9E8F.toInt()) { setup(Set("Written", all.toMutableSet(), count = 2, kind = Quiz.Kind.WRITE)) }
         tile("Mistakes", R.drawable.ic_retry, 0xFFC7662B.toInt(), wrong.size) { if (wrong.isEmpty()) act.say("No mistakes to repeat") else again(wrong.take(20)) }
         v.addView(tiles, lineH)
-        left?.takeIf { it.note == note }?.let { r -> v.addView(space(12)); v.addView(button("Go on  ·  ${r.title}  ${r.at + 1}/${r.count}", icon = R.drawable.ic_after) { left = null; run = r; if (!r.test || !r.making) r.began = System.currentTimeMillis(); ask() }, lineH) }
+        paused?.takeIf { it.note == note }?.let { r -> v.addView(space(12)); v.addView(button("Go on  ·  ${r.title}  ${r.at + 1}/${r.count}", icon = R.drawable.ic_after) { paused = null; run = r; if (!r.test || !r.making) r.began = System.currentTimeMillis(); ask() }, lineH) }
         // What the outline says about tests: a tap sets one up like it.
         if (plan.tests.isNotEmpty()) { v.addView(space(14)); val w = Wrap(act, px(10)); for (t in plan.tests.take(8)) w.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Practise for ${t.name}"; background = Ui.ripple(Ui.round(CARD, 16 * dp), 16 * dp); setPadding(px(14), px(10), px(16), px(10)); layoutParams = ViewGroup.LayoutParams(-2, -2)
             if (t.weight.isNotEmpty()) addView(act.label(t.weight, 13f, 0xFFB9A8FF.toInt(), true).apply { setPadding(0, 0, px(10), 0) }); addView(act.label(t.name, 14.5f).apply { maxLines = 1; maxWidth = px(260); ellipsize = TextUtils.TruncateAt.END }); if (t.from > 0) addView(act.label("  ${t.from}–${t.to}", 13f, Ui.SOFT))

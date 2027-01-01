@@ -702,8 +702,8 @@ class MainActivity : Activity(), PenDesk {
     /** As a note of its own, like in Samsung Notes, or behind the pages of a subject that is there already. */
     private fun addToNote(v: View) { page.finishText(); page.save(); val id = page.note
         store.targets { l -> if (page.note != id) return@targets
-            Panel.menu(frame, v, listOf(Choice("New note", R.drawable.ic_plus) { store.adopt(id); reading(false); read(false); snack("Added to your notes", "OK") {} }) + l.map { (n, t) -> Choice(t.ifEmpty { "Untitled" }.take(44), R.drawable.ic_notes) { addTo(n, id) } }, above = v === addTo) } }
-    private fun addTo(target: String, draft: String) { kotlin.concurrent.thread { val n = store.part(draft, store.allPages(draft).toSet()); runOnUiThread { if (page.note != draft) return@runOnUiThread; page.save(); show(target); var tries = 0
+            Panel.menu(frame, v, listOf(Choice("New note", R.drawable.ic_plus) { store.adopt(id); reading(false); read(false); snack("Added to your notes", "OK") {} }) + l.map { (n, t) -> Choice(t.ifEmpty { "Untitled" }.take(44), R.drawable.ic_notes) { putInto(n, id) } }, above = v === addTo) } }
+    private fun putInto(target: String, draft: String) { kotlin.concurrent.thread { val n = store.part(draft, store.allPages(draft).toSet()); runOnUiThread { if (page.note != draft) return@runOnUiThread; page.save(); show(target); var tries = 0
         fun go() { if (page.note != target || tries++ > 100) return; if (!page.loaded) { page.postDelayed(::go, 80); return }
             // New names, so that throwing the draft away leaves these alone.
             val names = n.pages.associate { it.id to java.util.UUID.randomUUID().toString() }; page.take(n.pages.map { Page(names.getValue(it.id), it.h, it.paper, it.tint, it.pdf, it.pdfPage, it.mm, it.grow) }, n.items.map { it.with(page = names[it.page]) }); page.save(); store.dropDrafts(); snack("${n.pages.size} ${if (n.pages.size == 1) "page" else "pages"} added", "Undo") { page.undo() } }
