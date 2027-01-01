@@ -71,7 +71,32 @@ object Book {
     /** "3 | The rule of three" when a page's own text begins a chapter, "" otherwise. */
     fun begins(text: String): String { val l = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.take(4); val n = l.indexOfFirst { Regex("(?i)^chapter\\s+\\w+\\b.{0,80}$").matches(it) && figure(it) > 0 }; if (n < 0) return ""
         val rest = l[n].replace(Regex("(?i)^chapter\\s+\\w+[\\s.:–-]*"), ""); return "${figure(l[n])} | ${rest.ifEmpty { l.getOrNull(n + 1)?.take(70) ?: "" }}" }
-    /** "CHAPTER 3 | The rule of three | page 23" and "OTHER | pages 1-4". The second is what belongs to no chapter. */
+    /** A printed line: its text, and where it begins and how tall it is, as parts of its page. */
+    class Print(val text: String, val top: Float, val h: Float)
+    /**
+     * The numbered chapters whose headings are printed on [pages], given with their number. A heading may run over several large lines,
+     * stand alone at the foot of a page with its name on the next one, or only be called "Chapter Six (THEORY)".
+     */
+    fun headings(pages: List<Pair<Int, List<Print>>>): List<Chapter> { val out = ArrayList<Chapter>(); val start = Regex("(?i)^(?:chapter|ch\\.)\\s+(\\w+)\\b\\s*(\\([^)]*\\))?\\s*[:.–—-]*\\s*(.*)$")
+        pages.forEachIndexed { at, (n, l) -> val usual = l.map { it.h }.sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] }; val hits = l.indices.filter { k -> start.find(l[k].text.trim())?.let { figure(it.groupValues[1]) in 1..99 } == true }
+            // A page with many of them is the table of contents.
+            if (hits.size > 2) return@forEachIndexed
+            for (k in hits) { val m = start.find(l[k].text.trim())!!; val large = l[k].h > usual * 1.22f; val rest = m.groupValues[3].trim(); if (!large && rest.isNotEmpty() && (rest[0].isLowerCase() || rest.length > 70 || l.size > 6 && k > 2)) continue
+                val name = ArrayList<String>(); if (rest.isNotEmpty()) name.add(rest); var q = k + 1; if (large) while (q < l.size && name.size < 5 && l[q].h > l[k].h * .72f && l[q].h > usual * 1.12f) name.add(l[q++].text.trim())
+                // Nothing follows on this page: the chapter and its name are on the next one.
+                val next = pages.getOrNull(at + 1); val alone = l.size - k <= 1 && next != null
+                if (name.isEmpty()) { val o = if (alone) next!!.second else l.drop(k + 1); val mid = (if (alone) next!!.second else l).map { it.h }.sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] }; val big = o.take(3).firstOrNull { it.h > mid * 1.22f }; if (big != null) { val f = o.indexOf(big); var z = f; while (z < o.size && name.size < 4 && o[z].h > big.h * .8f) name.add(o[z++].text.trim()) } }
+                val t = name.joinToString(" ").replace(Regex("(?<=\\p{L})- (?=\\p{L})"), "-").ifEmpty { m.groupValues[2].trim('(', ')', ' ').lowercase().replaceFirstChar { it.uppercase() } }
+                out.add(Chapter(figure(m.groupValues[1]), t, if (alone && k > 0) next!!.first else n)) } }
+        // Numbers only go up: the longest row that does is kept.
+        if (out.isEmpty()) return out; val best = IntArray(out.size) { 1 }; val from = IntArray(out.size) { -1 }
+        for (i in out.indices) for (j in 0 until i) if (out[j].n < out[i].n && out[j].from < out[i].from && best[j] + 1 > best[i]) { best[i] = best[j] + 1; from[i] = j }
+        var i = best.indices.maxByOrNull { best[it] }!!; val row = ArrayList<Chapter>(); while (i >= 0) { row.add(0, out[i]); i = from[i] }; return row }
+    /** Chapters found by asking, set right by the printed headings in [sure]. Without those, numbers that go down are no chapters. */
+    fun straight(found: List<Chapter>, sure: List<Chapter>): List<Chapter> { if (sure.size > 1) return (sure + found.filter { f -> f.n == 0 && (f.from < sure[0].from || f.from > sure.last().from + 1) }).sortedBy { it.from }
+        val out = ArrayList<Chapter>(); for ((k, c) in found.withIndex()) if (c.n == 0 || found.drop(k + 1).none { it.n in 1 until c.n } && out.none { it.n >= c.n }) out.add(c); return out }
+
+    /** "CHAPTER <number> | <name> | page 23" and "OTHER | pages 1-4". The second is what belongs to no chapter. */
     fun chapters(t: String): Pair<List<Chapter>, Set<Int>> { val out = ArrayList<Chapter>(); val rest = HashSet<Int>()
         for (row in t.split('\n')) { val f = row.replace("**", "").trim().trimStart('-', '*', ' ').split('|').map { it.trim() }; if (f.size < 2) continue; if (f[0].startsWith("OTHER", true)) { rest += numbers(f.drop(1).joinToString(", ")); continue }
             if (!f[0].startsWith("CHAPTER", true) || f.size < 3) continue; val at = numbers(f.last()).minOrNull() ?: continue; out.add(Chapter(figure(f[0]), f.subList(1, f.size - 1).joinToString(" | ").replace(Regex("(?i)^chapter\\s+\\w+\\s*[:.–-]\\s*"), ""), at)) }

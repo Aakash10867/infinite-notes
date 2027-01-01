@@ -20,6 +20,12 @@ const val ROUND_HIGHLIGHTER = 6
 const val TEXT = 7
 /** A picture. Its points are its corners, clockwise from the top left; its text says which file, and which part of it. */
 const val IMAGE = 8
+/** A strip of tape that covers what is under it. Its text names its pattern; empty for a plain colour. */
+const val TAPE = 9
+/** A sticky note. On the page it is a small icon, whose corners are its points; its text holds all that is on it, see [Memo]. */
+const val STICKY = 10
+/** A table: its text is a [Grid], its width the size of its letters, its points its corners. */
+const val TABLE = 11
 
 const val TAPERED = 0
 const val SOLID = 1
@@ -50,9 +56,17 @@ class Item(
 ) {
     val typed get() = kind.tip == TEXT
     val pictured get() = kind.tip == IMAGE
+    val taped get() = kind.tip == TAPE
+    val sticky get() = kind.tip == STICKY
+    val table get() = kind.tip == TABLE
+    /** Fills its box, and always stands upright. */
+    val block get() = typed || sticky || table
+    /** Drawn below all writing, and above it. */
+    val under get() = pictured || table
+    val over get() = taped || sticky
     /** Written or drawn, as opposed to typed text and pictures. */
     val inked get() = kind.tip < TEXT
-    private val edge = if (kind.tip >= TEXT) 0f else width
+    private val edge = if (kind.tip == TAPE) width / 2 else if (kind.tip >= TEXT) 0f else width
     val left = (pts.x.minOrNull() ?: 0f) - edge
     val top = (pts.y.minOrNull() ?: 0f) - edge
     val right = (pts.x.maxOrNull() ?: 0f) + edge

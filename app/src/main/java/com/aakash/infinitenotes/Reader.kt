@@ -48,6 +48,10 @@ object Reader {
         var dark = 0; for (y in h / 30 until h - h / 30) for (x in w / 25 until w - w / 25) if (!text[y * w + x] && kotlin.math.abs(gray(p[y * w + x]) - ground) > 45) dark++
         return if (dark > w * h * .012) null else t }
 
+    /** Every word in a picture with its place, as parts of the picture, and the number of its line. */
+    fun words(b: Bitmap): List<Triple<String, RectF, Int>> { val w = b.width.toFloat(); val h = b.height.toFloat(); var n = 0
+        return Tasks.await(eyes.process(InputImage.fromBitmap(b, 0))).textBlocks.flatMap { k -> k.lines.flatMap { l -> n++; val t = l.boundingBox; l.elements.mapNotNull { e -> e.boundingBox?.let { r -> Triple(e.text, RectF(r.left / w, (t?.top ?: r.top) / h, r.right / w, (t?.bottom ?: r.bottom) / h), n) } } } } }
+
     private const val ASK = "Copy out everything written in %s, handwriting and print alike, exactly as it stands and in its own language. " +
         "Keep the reading order, line breaks between separate lines, lists and headings. Join lines that only wrapped at the edge. " +
         "Write every formula in LaTeX: inside a sentence between \\( and \\), alone on its line between \\[ and \\]. Never use dollar signs around formulas. Fractions are \\frac, and only common LaTeX math commands are allowed. " +

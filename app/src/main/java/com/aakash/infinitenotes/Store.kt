@@ -41,7 +41,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
  * Saves each change the moment it happens, off the main thread and in order.
  * Nothing is really removed, only marked as deleted: undo stays cheap and sync can pass deletions on.
  */
-class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 17) {
+class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 18) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     init { Photos.app = context }
@@ -53,7 +53,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY, note TEXT, x TEXT, y TEXT, scale REAL, z REAL," +
             " kind INTEGER, color INTEGER, width REAL, pts BLOB, deleted INTEGER, updated INTEGER)")
         db.execSQL("CREATE INDEX item_note ON item(note, deleted, z)")
-        onUpgrade(db, 1, 17)
+        onUpgrade(db, 1, 18)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -123,6 +123,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             db.execSQL("CREATE TABLE ask(id TEXT PRIMARY KEY, note TEXT, ses INTEGER, topic TEXT, text TEXT, made INTEGER, off INTEGER NOT NULL DEFAULT 0)"); db.execSQL("CREATE INDEX ask_note ON ask(note)")
             db.execSQL("CREATE TABLE reply(ask TEXT, at INTEGER, score REAL)"); db.execSQL("CREATE INDEX reply_ask ON reply(ask)")
         }
+        if (old < 18) db.execSQL("CREATE TABLE tag(note TEXT, tag TEXT COLLATE NOCASE, made INTEGER, PRIMARY KEY(note,tag))")
         if (old < 17) {
             // What he answered. Flashcards with their dates. Signs: what cards and covered words say about a topic. Weak spots that were found (state 1: repaired). Words to cover on AI notes.
             db.execSQL("ALTER TABLE reply ADD COLUMN his TEXT")
@@ -161,11 +162,13 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
                 val words = Words.of(where.text).ifEmpty { listOf(where.text.lowercase()) }
                 fun all(column: String) = words.joinToString(" AND ", "(", ")") { "instr($column,?)>0" }
                 val ink = if (where.text.isBlank()) emptyList() else (inked(db, "ink:%") + inked(db, "say:%")).filter { Words.all(it.second, words) }.map { it.first.split(':')[1] }.distinct().take(400)
-                args = Array(words.size * 4) { words[it % words.size] } + ink
-                "deleted=0 AND (${all("lower(title)")} OR locked=0 AND (id IN (SELECT note FROM item WHERE deleted=0 AND (kind&15)=$TEXT AND ${all("lower(text)")})" +
+                // "#exam" looks only for the tag.
+                if (where.text.startsWith("#")) { args = arrayOf(where.text.drop(1).trim() + "%"); "deleted=0 AND id IN (SELECT note FROM tag WHERE tag LIKE ?)" } else {
+                args = Array(words.size * 5) { words[it % words.size] } + ink
+                "deleted=0 AND (${all("lower(title)")} OR id IN (SELECT note FROM tag WHERE ${all("lower(tag)")}) OR locked=0 AND (id IN (SELECT note FROM item WHERE deleted=0 AND (kind&15) IN ($TEXT,$TABLE) AND ${all("lower(text)")})" +
                     " OR id IN (SELECT note FROM page WHERE deleted=0 AND pdf IS NOT NULL AND pdf||'#'||pdfpage IN (SELECT src FROM seen WHERE ${all("text")}))" +
                     " OR id IN (SELECT note FROM item WHERE deleted=0 AND (kind&15)=$IMAGE AND $shot IN (SELECT src FROM seen WHERE ${all("seen.text")}))" +
-                    " OR id IN (${ink.joinToString(",") { "?" }})))"
+                    " OR id IN (${ink.joinToString(",") { "?" }})))" }
             }
         }
         val order = (if (favFirst) "fav DESC," else "") + if (where is Where.Imported) "imported DESC" else sort.sql
@@ -174,6 +177,10 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         folders to db.rawQuery("SELECT id,title,folder,kind,updated,created,fav,cover,locked FROM note WHERE $mine ORDER BY $order", args)
             .all { NoteInfo(it.getString(0), it.getString(1), it.getString(2), it.getInt(3), it.getLong(4), it.getLong(5), it.getInt(6) == 1, it.getString(7), it.getInt(8) == 1) }
     }) { (f, n) -> done(f, n) }
+
+    /** Tags of a note, and all there are, the most used first. */
+    fun tags(note: String, done: (List<String>, List<String>) -> Unit) = ask({ db -> db.rawQuery("SELECT tag FROM tag WHERE note=? ORDER BY made", arrayOf(note)).all { it.getString(0) } to db.rawQuery("SELECT tag FROM tag WHERE note IN (SELECT id FROM note WHERE deleted=0) GROUP BY tag ORDER BY COUNT(*) DESC, MAX(made) DESC", null).all { it.getString(0) } }) { (a, b) -> done(a, b) }
+    fun setTags(note: String, l: List<String>) = io.execute { val db = writableDatabase; db.beginTransaction(); try { db.execSQL("DELETE FROM tag WHERE note=?", arrayOf(note)); l.forEachIndexed { n, t -> db.execSQL("INSERT OR IGNORE INTO tag VALUES(?,?,?)", arrayOf<Any>(note, t, System.currentTimeMillis() + n)) }; db.setTransactionSuccessful() } finally { db.endTransaction() } }
 
     // ---------------------------------------------------------------- what scans and pictures say
 

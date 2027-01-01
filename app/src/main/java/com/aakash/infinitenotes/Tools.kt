@@ -60,6 +60,12 @@ class Tools(c: Context) {
     var lassoBox = prefs.getBoolean("lassoBox", false)
     var lassoPartly = prefs.getBoolean("lassoPartly", true)
 
+    var tapeColor = prefs.getInt("tapeColor", 0xFFFF7D8A.toInt())
+    var tapePattern = prefs.getInt("tapePattern", 6)
+    var tapeSize = prefs.getInt("tapeSize", 50)
+    var tapeStraight = prefs.getBoolean("tapeStraight", false)
+    var tapeFit = prefs.getBoolean("tapeFit", false)
+    var eraseTapeOnly = prefs.getBoolean("tonly", false)
     var eraserSize = prefs.getInt("ew", 1)
     var eraseWhole = prefs.getBoolean("whole", false)
     var eraseHighlighterOnly = prefs.getBoolean("honly", false)
@@ -81,6 +87,6 @@ class Tools(c: Context) {
         .putString("slots", slots.joinToString(",")).putString("penSizes", penSizes.joinToString(",")).putString("highSizes", highSizes.joinToString(","))
         .putBoolean("helpGuide", helpGuide).putBoolean("helpAlign", helpAlign).putBoolean("helpShape", helpShape).putBoolean("toText", toText).putString("tongue", tongue)
         .putString("recent", recent.joinToString(",")).putInt("laserStyle", laserStyle).putBoolean("laserRainbow", laserRainbow).putInt("laserColor", laserColor)
-        .putInt("ew", eraserSize).putBoolean("whole", eraseWhole).putBoolean("honly", eraseHighlighterOnly).putBoolean("fix", fixShapes).putInt("slotAt", slotAt).putInt("styleColor", styleColor).putInt("styleSize", styleSize)
+        .putInt("ew", eraserSize).putBoolean("whole", eraseWhole).putBoolean("honly", eraseHighlighterOnly).putBoolean("tonly", eraseTapeOnly).putInt("tapeColor", tapeColor).putInt("tapePattern", tapePattern).putInt("tapeSize", tapeSize).putBoolean("tapeStraight", tapeStraight).putBoolean("tapeFit", tapeFit).putBoolean("fix", fixShapes).putInt("slotAt", slotAt).putInt("styleColor", styleColor).putInt("styleSize", styleSize)
         .putInt("textColor", textColor).putInt("textSize", textSize).putBoolean("lassoBox", lassoBox).putBoolean("lassoPartly", lassoPartly).apply()
 }

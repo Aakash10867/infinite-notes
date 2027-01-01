@@ -117,6 +117,7 @@ object Papers {
     /** A plain version of a stroke. Unlike the real ink it can be drawn on any thread. */
     fun sketch(c: Canvas, i: Item, ox: Float, oy: Float, k: Float, paint: Paint) {
         if (i.typed) { Type.draw(c, i, ox, oy, k); return }
+        if (i.table || i.over) { Extras.draw(c, i, ox, oy, k); return }
         if (i.pictured) { Photos.draw(c, i, ox, oy, k); return }
         paint.style = Paint.Style.STROKE; paint.strokeJoin = Paint.Join.ROUND
         paint.strokeCap = if (i.kind.tip == HIGHLIGHTER) Paint.Cap.BUTT else Paint.Cap.ROUND
@@ -133,8 +134,9 @@ object Papers {
     /** Ink of one page, drawn small. */
     fun inkOf(c: Canvas, items: List<Item>, x: Float, y: Float, s: Float, paint: Paint) {
         fun put(i: Item) = sketch(c, i, x + ((i.x - Big.ZERO) * s).toFloat(), y + ((i.y - Big.ZERO) * s).toFloat(), (s / i.scale).toFloat(), paint)
-        for (i in items) if (i.pictured) put(i)
-        for (high in booleanArrayOf(true, false)) for (i in items) if (i.kind.high == high && !i.pictured) put(i)
+        for (i in items) if (i.under) put(i)
+        for (high in booleanArrayOf(true, false)) for (i in items) if (i.kind.high == high && !i.under && !i.over) put(i)
+        for (i in items) if (i.over) put(i)
         paint.style = Paint.Style.FILL
     }
 }

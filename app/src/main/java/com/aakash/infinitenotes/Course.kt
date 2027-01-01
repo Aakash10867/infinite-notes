@@ -75,7 +75,7 @@ object Course {
     @Synchronized fun catchUp(app: Context) { if (busy) { more = true; return }; busy = true; val c = app.applicationContext
         work.execute { var again: Boolean
             do { var failed = false
-                try { val store = Store.get(c); while (true) { val next = next(store) ?: break; trouble = null; main.post { CourseService.start(c) }; val fresh = run(c, store, next); store.ranCourse(next.note); now = null; tell(); if (fresh) CourseService.ready(c, next, store) } }
+                try { val store = Store.get(c); while (true) { val next = next(c, store) ?: break; trouble = null; main.post { CourseService.start(c) }; val fresh = run(c, store, next); store.ranCourse(next.note); now = null; tell(); if (fresh) CourseService.ready(c, next, store) } }
                 catch (e: Halt) { }
                 catch (e: Exception) { Log.e("AI", "course", e); trouble = (e as? Trouble)?.message ?: "Something went wrong. Trying again later"; failed = true }
                 last = if (failed) now ?: last else null; now = null; halted = false; again = synchronized(this) { (more && !failed).also { more = false; busy = it } }; if (failed) { this.again = System.currentTimeMillis() + 20 * 60_000L; later(c) }
@@ -90,9 +90,9 @@ object Course {
     private var planned = 0L
 
     /** The next note with something to do. One that is being written on waits until it is left alone. */
-    private fun next(store: Store): Store.Course? = store.courses().firstOrNull { c -> if (c.run) return@firstOrNull true
+    private fun next(app: Context, store: Store): Store.Course? = store.courses().firstOrNull { c -> if (c.run) return@firstOrNull true
         val still = System.currentTimeMillis() - store.changed(c.note); if (still < quiet || still < quiet * 10 && desk?.writingIn(c.note) == true) return@firstOrNull false
-        stale(store, c).also { if (it) store.wantNow(c.note, true, true, Page("")) } }
+        (stale(store, c) || crooked(app, store, c.note)).also { if (it) store.wantNow(c.note, true, true, Page("")) } }
 
     private fun talkMade(l: Store.Taught) = Book.sum(listOf(Lesson.pack(l.lines))).hashCode().toLong()
     /** Whether anything in the note is not in its AI notes yet. */
@@ -121,7 +121,7 @@ object Course {
     // ---- the work
 
     private fun run(app: Context, store: Store, c: Store.Course): Boolean {
-        val began = System.currentTimeMillis(); val note = c.note; read(app, store, note); proof(store, note); plan(app, store, c); sort(app, store, note); val fresh = write(app, store, c)
+        val began = System.currentTimeMillis(); val note = c.note; read(app, store, note); proof(store, note); mend(app, store, c); plan(app, store, c); sort(app, store, note); val fresh = write(app, store, c)
         Log.i("AI", "course done in ${(System.currentTimeMillis() - began) / 1000} s, new: $fresh"); return fresh }
 
     private fun picture(app: Context, store: Store, note: String, s: Store.Sheet, most: Int): Bitmap? = Export.reading(app, store.part(note, setOf(s.id)), s.id).firstOrNull()?.let { small(it, most) }
@@ -218,12 +218,30 @@ if (sessions.isNotEmpty()) b.append("\n\nSESSIONS SO FAR\n").append(sessions.joi
         Log.i("AI", "course sorted: " + store.leaves(note).values.groupBy { it.ses }.toSortedMap(compareBy { it ?: -1 }).map { (k, v) -> "$k:${v.size}" })
     }
 
+    /** The chapter headings printed on the pages of a PDF, as the tablet reads them. */
+    private fun printed(store: Store, l: List<Store.Sheet>) = Book.headings(l.map { s -> s.number to (store.print("${s.pdf}#${s.pdfPage}") ?: emptyList()).map { Book.Print(it.text, it.at.top, it.at.height()) } })
+    private fun marks(app: Context) = app.getSharedPreferences("mended", Context.MODE_PRIVATE)
+    /** Books that were put into chapters before 2.7, when a chapter could be made up. */
+    private fun crooked(app: Context, store: Store, note: String) = !marks(app).getBoolean(note, false) && store.sessionsNow(note).any { it.chapter }
+    /** Sets the chapters of such a book right, once. Only those whose pages change are written again. */
+    private fun mend(app: Context, store: Store, c: Store.Course) { val note = c.note; if (!crooked(app, store, note)) return; val sheets = store.sheets(note)
+        for ((_, l) in sheets.filter { it.pdf != null }.groupBy { it.pdf }) { val have = store.leaves(note); val all = store.sessionsNow(note).filter { it.n > 0 }; if (l.none { s -> all.any { it.chapter && it.n == have[s.id]?.ses } }) continue
+            for (s in l) if (store.print("${s.pdf}#${s.pdfPage}") == null) { Reader.printNow(app, note); break }
+            val sure = printed(store, l); if (sure.size < 3 || all.any { it.chapter && it.n < Book.LOOSE && it.fixed }) continue; val numbers = l.associateBy { it.number }; val loose = all.filter { it.loose }.map { it.n }
+            val base = all.filter { it.chapter }.minOf { it.rank }; val step = .01; val early = all.filter { s -> s.loose && s.chapter }.sortedBy { it.rank }
+            early.forEachIndexed { k, s -> val first = l.firstOrNull { have[it.id]?.ses == s.n }?.number ?: 0; val k0 = sure.count { it.from <= first }; store.putSes(note, store.sessionsNow(note).first { it.n == s.n }.with(rank = base + k0 * step + k * step * .01)) }
+            sure.forEachIndexed { k, h -> val at = base + (k + 1) * step - step * .5; val cur = store.sessionsNow(note).find { it.n == h.n }; if (cur == null) title(store, note, h.n, h.title, at, 8) else { if (cur.title != h.title) store.retitle(note, h.n, h.title); store.putSes(note, store.sessionsNow(note).first { it.n == h.n }.with(rank = at)) } }
+            for ((n, s) in numbers) { val h = sure.lastOrNull { it.from <= n } ?: continue; val now = have[s.id]?.ses ?: continue; if (now == 0 && Book.leaf(have.getValue(s.id).text).kind == "empty" || now in loose && n > sure.last().from) continue; if (now != h.n) store.sortLeaf(s.id, h.n) }
+            inOrder(store, c); Log.i("AI", "book mended: ${sure.joinToString { "${it.n} ${it.title} from ${it.from}" }.take(1500)}") }
+        marks(app).edit().putBoolean(note, true).apply() }
+
     /** A whole book is no single session: each of its chapters is one. True when a book was put in its place. */
     private fun books(app: Context, store: Store, note: String, sheets: List<Store.Sheet>, have: Map<String, Store.Leaf>, leaf: Map<String, Book.Leaf>, quiet: Boolean): Boolean { var any = false
         for ((_, l) in sheets.filter { it.pdf != null }.groupBy { it.pdf }) { val fresh = l.filter { have[it.id]?.ses == null }; val full = fresh.filter { leaf.getValue(it.id).kind != "empty" }; if (full.size < 50 || full.size < l.size * .6) continue; if (full.count { leaf.getValue(it.id).kind == "reading" } < full.size * .6 && full.count { leaf.getValue(it.id).chapter.isNotEmpty() } < 3) continue
-            val b = StringBuilder(prompt(app, "chapters.txt")).append("\n\nTHE PAGES of \"${l[0].file ?: "the book"}\"\n"); for (s in l) { val x = leaf.getValue(s.id); b.append("${s.number} | ${if (x.chapter.isEmpty()) "" else "begins chapter ${x.chapter}"} | ${x.kind} | ${x.title} | ${x.text.replace('\n', ' ').take(90)}\n") }
-            val (found, rest) = try { Book.chapters(ask(app, store, note, b.toString(), care = true)) } catch (e: Blocked) { emptyList<Book.Chapter>() to emptySet<Int>() }; val numbers = l.map { it.number }.toSet(); var ch = found.filter { it.from in numbers }
-            if (ch.size < 2) ch = l.mapNotNull { s -> leaf.getValue(s.id).chapter.takeIf { it.isNotEmpty() }?.let { c -> Book.Chapter(Book.figure(c.substringBefore('|')), c.substringAfter('|').trim(), s.number) } }
+            val sure = printed(store, l); val head = sure.associateBy { it.from }; marks(app).edit().putBoolean(note, true).apply()
+            val b = StringBuilder(prompt(app, "chapters.txt")).append("\n\nTHE PAGES of \"${l[0].file ?: "the book"}\"\n"); for (s in l) { val x = leaf.getValue(s.id); b.append("${s.number} | ${head[s.number]?.let { "SURE: begins chapter ${it.n} | ${it.title}" } ?: if (x.chapter.isEmpty() || sure.size > 1 && Book.figure(x.chapter.substringBefore('|')) > 0) "" else "begins chapter ${x.chapter}"} | ${x.kind} | ${x.title} | ${x.text.replace('\n', ' ').take(90)}\n") }
+            val (found, rest) = try { Book.chapters(ask(app, store, note, b.toString(), care = true)) } catch (e: Blocked) { emptyList<Book.Chapter>() to emptySet<Int>() }; val numbers = l.map { it.number }.toSet(); var ch = Book.straight(found.filter { it.from in numbers }, sure)
+            if (ch.size < 2) ch = Book.straight(l.mapNotNull { s -> leaf.getValue(s.id).chapter.takeIf { it.isNotEmpty() }?.let { c -> Book.Chapter(Book.figure(c.substringBefore('|')), c.substringAfter('|').trim(), s.number) } }, sure)
             // No chapters anywhere: pieces that can be studied in one go.
             if (ch.size < 2) ch = full.chunked(20).map { c -> Book.Chapter(0, leaf.getValue(c[0].id).title.ifEmpty { "Pages ${c.first().pdfPage + 1} to ${c.last().pdfPage + 1}" }, c[0].number) }
             val keys = store.sessionsNow(note); var loose = max(Book.LOOSE, keys.maxOfOrNull { it.n } ?: 0); val own = keys.none { it.n in 1 until Book.LOOSE } && quiet && sheets.none { leaf.getValue(it.id).kind == "outline" } && ch.filter { it.n > 0 }.let { q -> q.map { it.n }.distinct().size == q.size }; val base = keys.maxOfOrNull { it.rank } ?: 0.0
@@ -323,7 +341,7 @@ if (sessions.isNotEmpty()) b.append("\n\nSESSIONS SO FAR\n").append(sessions.joi
     private fun front(app: Context, store: Store, c: Store.Course) { val all = store.sessionsNow(c.note); val cur = all.find { it.n == 0 } ?: return; val list = all.filter { it.n > 0 && store.alive(c.ai, it.pages).isNotEmpty() }; if (list.isEmpty()) return
         val had = store.alive(c.ai, cur.pages); if (had.isNotEmpty() && store.touched(c.ai, cur)) return
         val about = Book.rows(cur.text).map { Book.Row(if (it.line.kind == Lesson.Kind.TOPIC) Lesson.Line(0, Lesson.Kind.PART, it.line.text) else it.line, emptyList()) }; val order = store.allPages(c.ai).filter { it !in had }
-        fun make(shift: Int): Compose { val rows = about + Book.Row(Lesson.Line(0, Lesson.Kind.PART, "Sessions"), emptyList()) + list.map { Book.Row(Lesson.Line(0, Lesson.Kind.TEXT, (if (it.loose) (if (it.guest) "Guest:  " else "–  ") else "${it.n}.  ") + it.title), emptyList()) }
+        fun make(shift: Int): Compose { val rows = about + Book.Row(Lesson.Line(0, Lesson.Kind.PART, if (list.all { it.chapter }) "Chapters" else "Sessions"), emptyList()) + list.map { Book.Row(Lesson.Line(0, Lesson.Kind.TEXT, (if (it.loose) (if (it.guest) "Guest:  " else "–  ") else "${it.n}.  ") + it.title), emptyList()) }
             val tags = about.map { emptyList<Pair<String, String>>() } + listOf(emptyList()) + list.map { s -> val p = s.pages.first { it in order }; listOf("Page ${order.indexOf(p) + 1 + shift}" to "a:$p") }; return compose(sheet(app, store, c), store.titleNow(c.note), "AI notes", rows, emptyMap(), tags) }
         var b = make(1); if (b.pages.size != 1) b = make(b.pages.size)
         val text = b.items.joinToString("|") { it.text ?: "" }; val old = if (had.isEmpty()) "" else store.part(c.ai, had.toSet()).items.joinToString("|") { it.text ?: "" }; if (text == old) return

@@ -131,17 +131,23 @@ class MainActivity : Activity(), PenDesk {
         setContentView(frame)
         onBack(::goBack)
         page.onChange = ::refresh
-        page.onPick = { b -> if (b != null && toRead) { val shot = page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true); val at = RectF(b); page.post { putBack(); readText(shot, at) } } else if (b == null) choices.hide() else choices.show(b, listOf("Cut" to { _ -> page.copy(); page.deletePicked() }, "Copy" to { _ -> page.copy(); page.unpick() },
+        page.onPick = { b -> if (b == null && lent != null && page.picked.isEmpty()) giveBack(); if (b != null && toRead) { val shot = page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true); val at = RectF(b); page.post { putBack(); readText(shot, at) } } else if (b == null) choices.hide() else choices.show(b, listOf("Cut" to { _ -> page.copy(); page.deletePicked() }, "Copy" to { _ -> page.copy(); page.unpick() },
             "Paste" to { _ -> page.paste() }, "Delete" to { _ -> page.deletePicked() }, "Assist" to ::assistPicked, "Crop" to { _ -> crop() }, "Extract text" to { _ -> extract() }, "Lock" to { _ -> lockIt() }, "Change style" to { v -> stylePanel(v, true) }, "Convert to text" to { _ -> tidy(page.picked.toList(), Neat.Way.TEXT) }, "More" to ::moreChoices)
-            .filter { when (it.first) { "Paste" -> page.canPaste; "Crop", "Extract text" -> page.picked.singleOrNull()?.pictured == true; "Lock" -> page.picked.all { i -> i.pictured }; "Convert to text" -> page.picked.any(::byHand); "Change style" -> page.picked.any { i -> !i.pictured }; else -> true } }) }
-        page.onArea = { r -> if (toRead) { val b = page.pictureOf(r); val at = RectF(r); page.post { page.unpick(); putBack(); readText(b, at) } } else choices.show(r, listOf("Extract text" to { _ -> val b = page.pictureOf(r); page.unpick(); readText(b, r) }, "Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Tap with the lasso to paste") },
+            .filter { when (it.first) { "Paste" -> page.canPaste; "Assist" -> page.picked.any { i -> !i.over }; "Crop", "Extract text" -> page.picked.singleOrNull()?.pictured == true; "Lock" -> page.picked.all { i -> i.pictured }; "Convert to text" -> page.picked.any(::byHand); "Change style" -> page.picked.any { i -> !i.pictured && !i.sticky && !i.table }; else -> true } }) }
+        page.onArea = { r -> if (toRead) { val b = page.pictureOf(r); val at = RectF(r); page.post { page.unpick(); putBack(); readText(b, at) } } else choices.show(r, listOf("Extract text" to { _ -> val b = page.pictureOf(r); page.unpick(); readText(b, r) }, "Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Press and hold to paste") },
             "Share" to { _ -> Export.share(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))) }, "Save as image" to { _ -> Export.gallery(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))); page.unpick() })) }
         page.onPinned = { r, i -> choices.show(r, listOf("Unlock" to { _ -> page.unlock(i) })) }
         page.inform = { say(it) }
         page.onInserted = { snack("Page added", "Undo") { page.undo() } }
-        page.onHold = { page.tool = Tool.LASSO; applyTools() }
+        page.onHold = { lend() }
         page.onPad = { y -> padHead.visibility = if (y == null) View.GONE else View.VISIBLE; if (y != null) padHead.translationY = y; bar?.visibility = if (y != null || page.reading) View.GONE else View.VISIBLE; applyTools() }
-        page.onBlank = { x, y -> if (page.canPaste) choices.show(android.graphics.RectF(x, y + px(40), x, y + px(40)), listOf("Paste" to { _ -> choices.hide(); page.tool = Tool.LASSO; applyTools(); page.paste(x, y) })) else choices.hide() }
+        // Resting on empty paper offers what can go there, as in Samsung Notes.
+        page.onBlank = { x, y -> lent = null; choices.show(RectF(x, y + px(40), x, y + px(40)), listOfNotNull(if (page.canPaste) "Paste" to { _: View -> choices.hide(); lend(); page.paste(x, y) } else null, "Add text box" to { _: View -> choices.hide(); page.tool = Tool.TEXT; applyTools(); page.write(x, y) },
+            if (page.anyInk) "Convert to text" to { _: View -> tidy(null, Neat.Way.TEXT) } else null, "Sticky note" to { _: View -> choices.hide(); page.memos.add(x, y) })) }
+        inserts = Inserts(this, frame, area, page, kit, ::applyTools, ::pickColour)
+        page.words.onText = { b -> if (b == null) choices.hide() else choices.show(b, listOfNotNull("Copy" to { _: View -> copyWords() }, if (page.reading) null else "Highlight" to { _: View -> val h = kit.high; choices.hide(); page.markWords(h.kind, h.ink) }, if (page.words.typed != null && !page.reading) "Edit" to { _: View -> val i = page.words.typed; choices.hide(); if (i != null) { page.words.close(); page.tool = Tool.TEXT; applyTools(); page.edit(i) } } else null,
+            "Select all" to { _: View -> page.words.all() }, "Look up" to { _: View -> page.words.found?.text?.let { t -> runCatching { startActivity(Intent(Intent.ACTION_WEB_SEARCH).putExtra("query", t.take(300))) }.onFailure { web("https://www.google.com/search?q=" + android.net.Uri.encode(t.take(300))) } } }, "Share" to { _: View -> page.words.found?.text?.let { t -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null)) } })) }
+        page.onWeb = { web(it) }; page.memos.onMenu = { inserts.sticky(it) }; page.tables.onMenu = { what, r -> inserts.tableMenu(what, r) }
         page.onTyping = { v ->
             val keys = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
             if (v != null) v.postDelayed({ keys.showSoftInput(v, 0) }, 60) else { page.covered = 0; keys.hideSoftInputFromWindow(page.windowToken, 0); page.requestFocus() }
@@ -151,6 +157,14 @@ class MainActivity : Activity(), PenDesk {
         page.onLink = { sides.follow(it) }; Course.desk = this
         show(state?.getString("note") ?: intent.getStringExtra("note") ?: "", if (state == null) intent.getStringExtra("find") else null, intent.getBooleanExtra("reader", false))
     }
+
+    private lateinit var inserts: Inserts
+    /** The tool that was in hand before a long press selected something. It comes back once nothing is selected. */
+    private var lent: Tool? = null
+    private fun lend() { if (page.tool != Tool.LASSO) { val was = page.tool; page.tool = Tool.LASSO; lent = was; applyTools() } }
+    private fun giveBack() { page.post { val t = lent; if (t != null && page.picked.isEmpty() && page.tool == Tool.LASSO && choices.visibility != View.VISIBLE) { lent = null; page.tool = t; applyTools() } } }
+    private fun copyWords() { val t = page.words.found?.text ?: return; getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Notes", t)); page.words.close(); if (Build.VERSION.SDK_INT < 33) say("Copied") }
+    private fun web(u: String) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))) }.onFailure { say("No app can open this link") } }
 
     /** Tells the page how much of it the keyboard hides. */
     private fun measureKeys() {
@@ -374,7 +388,7 @@ class MainActivity : Activity(), PenDesk {
 
     private fun moreChoices(v: View) {
         val picture = { Export.write(this, page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true), "$savedTitle part") }
-        Panel.menu(frame, v, listOfNotNull(if (page.picked.any { !it.typed }) Choice("Extract text") { extract() } else null, if (page.picked.any(::byHand)) Choice("Align handwriting") { tidy(page.picked.toList(), Neat.Way.ALIGN) } else null, Choice("Duplicate") { page.duplicatePicked() }, Choice("Lock") { lockIt() }, Choice("Move forwards") { page.raise(true) }, Choice("Move backwards") { page.raise(false) },
+        Panel.menu(frame, v, listOfNotNull(if (page.picked.any { !it.typed && !it.over }) Choice("Extract text") { extract() } else null, if (page.picked.any(::byHand)) Choice("Align handwriting") { tidy(page.picked.toList(), Neat.Way.ALIGN) } else null, Choice("Duplicate") { page.duplicatePicked() }, Choice("Lock") { lockIt() }, Choice("Move forwards") { page.raise(true) }, Choice("Move backwards") { page.raise(false) },
             Choice("Share as image") { Export.share(this, listOf(picture())) }, Choice("Save as image") { Export.gallery(this, listOf(picture())) }))
     }
 
@@ -435,6 +449,9 @@ class MainActivity : Activity(), PenDesk {
             sides.desk != null -> if (!sides.desk!!.back()) sides.shut()
             finder != null -> closeFinder()
             page.maths.state != MathsFind.State.OFF -> page.maths.close()
+            page.words.active -> page.words.close()
+            page.memos.open != null -> page.memos.close()
+            page.tables.on != null -> page.tables.close()
             dock.back() -> Unit
             wheel != null -> { wheel!!.close(); wheel = null }
             cropper != null -> cropper!!.close(null)
@@ -492,6 +509,8 @@ class MainActivity : Activity(), PenDesk {
             ask(photos(20), 12) },
         Choice("Camera", R.drawable.ic_camera) { camera(13) },
         Choice("Document scan", R.drawable.ic_scan) { scan() },
+        Choice("Sticky note", R.drawable.ic_sticky) { page.memos.add(page.width * .55f, page.height * .2f) },
+        Choice("Table", R.drawable.ic_table) { inserts.newTable() },
         Choice("Voice recording", R.drawable.ic_mic) { sounds.record() },
         Choice("Audio file", R.drawable.ic_audio) { ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*", "application/ogg")).addCategory(Intent.CATEGORY_OPENABLE), 15) }))
 
@@ -585,6 +604,7 @@ class MainActivity : Activity(), PenDesk {
         Choice("Page view") { pageView(anchor) }, Choice("Note style") { openStyle(anchor) }, Choice("Page settings") { pageSettings(anchor) }, fingers(), Choice("Settings") { settings(SettingsSheet.HOME) },
         Choice(if (fav) "Remove from favourites" else "Add to favourites") { fav = !fav; store.favourite(sides.subject, fav) },
         Choice(if (sealed) "Unlock note" else "Lock note") { val on = !sealed; Lock.set(this, store, listOf(sides.subject), on) { sealed = on; Lock.passed = page.note } },
+        Choice("Add tags") { inserts.tags(store, sides.subject) },
         Choice("Move to recycle bin") { store.trash(sides.subject, true); leave() }))
 
     /** Hides the tools; the pen then scrolls like a finger. */
@@ -767,6 +787,7 @@ class MainActivity : Activity(), PenDesk {
         colours = LinearLayout(this).also { tray.addView(it) }
         undo = tool(R.drawable.ic_undo2, "Undo") { page.undo() }
         redo = tool(R.drawable.ic_redo2, "Redo") { page.redo() }
+        tools[Tool.TAPE] = ToolIcon(this, Tool.TAPE).also { v -> v.contentDescription = "Tape"; v.setOnClickListener { take(Tool.TAPE, v) }; tray.addView(v, LinearLayout.LayoutParams(px(43), px(43))) }
         tools[Tool.STYLE] = ToolIcon(this, Tool.STYLE).also { v -> v.contentDescription = "Change style"; v.setOnClickListener { take(Tool.STYLE, v) }; tray.addView(v, LinearLayout.LayoutParams(px(43), px(43))) }
         tools[Tool.LASER] = ToolIcon(this, Tool.LASER).also { v -> v.contentDescription = "Laser pointer"; v.setOnClickListener { take(Tool.LASER, v) }; tray.addView(v, LinearLayout.LayoutParams(px(43), px(43))) }
         lock = tool(R.drawable.ic_unlock_page, "Lock canvas") { page.locked = !page.locked; applyTools(); say(if (page.locked) "Canvas locked" else "Canvas unlocked") } as ImageView
@@ -788,7 +809,7 @@ class MainActivity : Activity(), PenDesk {
         strip.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(px(28)); addView(tray, FrameLayout.LayoutParams(-2, -1))
         }, FrameLayout.LayoutParams(-1, -1))
-        toolViews.putAll(listOf("text" to tools[Tool.TEXT]!!, "pen" to tools[Tool.PEN]!!, "high" to tools[Tool.HIGHLIGHTER]!!, "eraser" to tools[Tool.ERASER]!!, "lasso" to tools[Tool.LASSO]!!, "colours" to colours, "undo" to undo, "redo" to redo,
+        toolViews.putAll(listOf("text" to tools[Tool.TEXT]!!, "pen" to tools[Tool.PEN]!!, "high" to tools[Tool.HIGHLIGHTER]!!, "eraser" to tools[Tool.ERASER]!!, "lasso" to tools[Tool.LASSO]!!, "colours" to colours, "undo" to undo, "redo" to redo, "tape" to tools[Tool.TAPE]!!,
             "style" to tools[Tool.STYLE]!!, "laser" to tools[Tool.LASER]!!, "lock" to lock, "widths" to widths, "clean" to clean, "help" to helping, "totext" to toText, "pad" to padButton, "shapes" to shapes, "maths" to summer, "ai" to stars))
         arrange(); applyTools()
     }
@@ -798,10 +819,10 @@ class MainActivity : Activity(), PenDesk {
 
     /** First tap takes the tool, second tap opens its panel. */
     private fun take(t: Tool, v: View) {
-        choices.hide()
+        choices.hide(); lent = null
         if (page.tool != t) { page.tool = t; applyTools(); if (t == Tool.STYLE) stylePanel(v, false) } else when (t) {
             Tool.TEXT -> Unit; Tool.LASSO -> lassoPanel(v); Tool.STYLE -> stylePanel(v, false)
-            Tool.ERASER -> eraserPanel(v); Tool.LASER -> laserPanel(v); else -> penPanel(v)
+            Tool.ERASER -> eraserPanel(v); Tool.LASER -> laserPanel(v); Tool.TAPE -> inserts.tape(v); else -> penPanel(v)
         }
     }
 
@@ -817,7 +838,8 @@ class MainActivity : Activity(), PenDesk {
         page.kind = pen.kind; page.color = pen.ink; page.thickness = pen.dp * dp
         page.straight = pen.straight; page.fitText = pen.fit; page.fixShapes = kit.fixShapes
         page.eraserRadius = eraserSizes[kit.eraserSize] * dp
-        page.eraseWhole = kit.eraseWhole; page.eraseHighlighterOnly = kit.eraseHighlighterOnly
+        page.eraseWhole = kit.eraseWhole; page.eraseHighlighterOnly = kit.eraseHighlighterOnly; page.eraseTapeOnly = kit.eraseTapeOnly
+        page.tapeColor = kit.tapeColor; page.tapePattern = kit.tapePattern; page.tapeWidth = 2f + kit.tapeSize * .36f; page.tapeStraight = kit.tapeStraight; page.tapeFit = kit.tapeFit
         page.lassoBox = kit.lassoBox; page.lassoPartly = kit.lassoPartly; page.styleColor = kit.styleColor; page.styleSize = kit.styleSize
         page.textColor = kit.textColor; page.textSize = kit.textSize
         page.laser.style = kit.laserStyle; page.laser.rainbow = kit.laserRainbow; page.laser.color = kit.laserColor
@@ -1053,6 +1075,8 @@ class MainActivity : Activity(), PenDesk {
         box.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; addView(label("Erase highlighter only", 15f), LinearLayout.LayoutParams(0, -2, 1f)); addView(toggle); setOnClickListener { toggle.flip() }
         }, LinearLayout.LayoutParams(-1, px(50)))
+        val tapes = Toggle(this, kit.eraseTapeOnly) { kit.eraseTapeOnly = it; applyTools() }
+        box.addView(LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Erase tape only"; addView(label("Erase tape only", 15f), LinearLayout.LayoutParams(0, -2, 1f)); addView(tapes); setOnClickListener { tapes.flip() } }, LinearLayout.LayoutParams(-1, px(50)))
         box.addView(View(this).apply { setBackgroundColor(0xFF4A4A4D.toInt()) }, LinearLayout.LayoutParams(-1, px(1)))
         box.addView(label("Erase all handwriting", 17f, bold = true).apply { gravity = Gravity.CENTER; background = Ui.ripple(null, 20 * dp); setOnClickListener { page.eraseAll(); panel.close() } }, LinearLayout.LayoutParams(-1, px(58)))
         panel = Panel.at(frame, anchor, box, 300)
@@ -1090,8 +1114,8 @@ class MainActivity : Activity(), PenDesk {
         override fun onDraw(c: Canvas) {
             val m = width / 2f
             if (on) { p.style = Paint.Style.FILL; p.color = 0xFF505052.toInt(); c.drawCircle(m, height / 2f, 16.5f * dp, p) }
-            if (t == Tool.TEXT || t == Tool.LASSO) {
-                val d = context.getDrawable(if (t == Tool.TEXT) R.drawable.ic_keyboard else R.drawable.ic_lasso)!!.mutate(); d.setTint(0xFFEDEDED.toInt()); val r = (10.5f * dp).toInt()
+            if (t == Tool.TEXT || t == Tool.LASSO || t == Tool.TAPE) {
+                val d = context.getDrawable(if (t == Tool.TEXT) R.drawable.ic_keyboard else if (t == Tool.TAPE) R.drawable.ic_tape else R.drawable.ic_lasso)!!.mutate(); d.setTint(0xFFEDEDED.toInt()); val r = (10.5f * dp).toInt()
                 d.setBounds(m.toInt() - r, height / 2 - r, m.toInt() + r, height / 2 + r); d.draw(c); return
             }
             if (t == Tool.STYLE) {
@@ -1117,7 +1141,7 @@ class MainActivity : Activity(), PenDesk {
                 Tool.HIGHLIGHTER -> { shape(color, -4f, -10f, 4f, -10f, 4f, 2f, -4f, 2f); shape(0, -4f, 2f, 4f, 2f, 2.4f, 6f, -2.4f, 6f); shape(0, -2.4f, 6f, 2.4f, 6f, 2.4f, 8.5f, -2.4f, 10.5f) }
                 Tool.LASER -> { shape(color, -4.2f, -3.5f, 4.2f, -3.5f, 4.2f, 9.5f, -4.2f, 9.5f); shape(0, -4.2f, -3.5f, 4.2f, -3.5f, 2.6f, -7f, -2.6f, -7f)
                     p.color = Color.WHITE; p.strokeWidth = 1.4f; c.drawLine(0f, -9.6f, 0f, -11.6f, p); c.drawLine(-2.6f, -9.2f, -3.8f, -10.8f, p); c.drawLine(2.6f, -9.2f, 3.8f, -10.8f, p) }
-                Tool.TEXT, Tool.LASSO, Tool.STYLE -> Unit
+                Tool.TEXT, Tool.LASSO, Tool.STYLE, Tool.TAPE -> Unit
                 Tool.ERASER -> { p.style = Paint.Style.FILL; p.color = 0xFFEDEDED.toInt(); c.drawRoundRect(-4.6f, -9f, 4.6f, 9f, 2.6f, 2.6f, p)
                     p.color = Ui.STRIP; c.drawRect(-3.4f, 3.6f, 3.4f, 7.6f, p); p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f; p.color = Color.WHITE; c.drawRoundRect(-4.6f, -9f, 4.6f, 9f, 2.6f, 2.6f, p) }
             }

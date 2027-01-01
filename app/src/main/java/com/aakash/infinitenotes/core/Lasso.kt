@@ -39,7 +39,7 @@ object Lasso {
                 if (loop.holds((ox + (p.x[0] + (p.x[1] - p.x[0]) * u + (p.x[3] - p.x[0]) * v) * k).toFloat(), (oy + (p.y[0] + (p.y[1] - p.y[0]) * u + (p.y[3] - p.y[0]) * v) * k).toFloat())) n++ }
             return n >= if (partly) 41 else 77
         }
-        if (i.typed) {
+        if (i.block) {
             // A grid over the box, so a loop around one word in a paragraph counts as touching it.
             xs = FloatArray(45) { (l + (r - l) * (it % 9) / 8).toFloat() }; ys = FloatArray(45) { (t + (b - t) * (it / 9) / 4).toFloat() }
         } else {
@@ -62,7 +62,7 @@ object Lasso {
             val fine = max(scale, i.scale)
             val c = cos(angle) * f; val s = sin(angle) * f
             // Typed text stays upright and turns around its own middle.
-            val turn = if (i.typed) 0.0 else angle
+            val turn = if (i.block) 0.0 else angle
             val mx = if (turn != angle) (i.left + i.right) / 2.0 / i.scale else 0.0
             val my = if (turn != angle) (i.top + i.bottom) / 2.0 / i.scale else 0.0
             val dx = (i.x + Big.of(left) + Big.of(mx)).less(px); val dy = (i.y + Big.of(top) + Big.of(my)).less(py)

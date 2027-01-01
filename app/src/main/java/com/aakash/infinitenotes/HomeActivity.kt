@@ -242,6 +242,7 @@ class HomeActivity : Activity() {
         val fs = items.count { it is FolderInfo }; val ns = items.size - fs
         subtitle.text = if (selecting) "" else if (fs > 0) n(fs, "folder") + (if (ns > 0) ", " + n(ns, "note") else "") else n(ns, "note")
         val kind = if (selecting) "select" + chosen.size + items.size else if (w is Where.Search) "search" else "plain" + ((w as? Where.In)?.folder?.let { it.id + it.name + it.color } ?: w)
+        if (w !is Where.Search) showTags()
         if (bar.tag != kind) { bar.tag = kind; bar.removeAllViews(); if (selecting) selectBar() else if (w is Where.Search) searchBar() else plainBar(w) }
         val on = selecting && chosen.isNotEmpty()
         if (on) fillActions()
@@ -303,7 +304,7 @@ class HomeActivity : Activity() {
         val field = EditText(this).apply {
             hint = "Search everything"; setHintTextColor(Ui.SOFT); setTextColor(Ui.TEXT); textSize = 16f; background = null; isSingleLine = true; contentDescription = "Search titles"
             addTextChangedListener(object : TextWatcher {
-                override fun afterTextChanged(e: Editable) { where = Where.Search(e.toString().trim()); refresh() }
+                override fun afterTextChanged(e: Editable) { where = Where.Search(e.toString().trim()); refresh(); showTags() }
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             })
@@ -311,8 +312,13 @@ class HomeActivity : Activity() {
         row.addView(iconButton(R.drawable.ic_back, "Close search", Ui.TEXT) { keys.hideSoftInputFromWindow(field.windowToken, 0); goBack() })
         row.addView(field, LinearLayout.LayoutParams(0, -1, 1f))
         bar.addView(row, FrameLayout.LayoutParams(-1, px(48), Gravity.CENTER_VERTICAL).apply { marginStart = px(8); marginEnd = px(20) })
-        field.requestFocus(); field.postDelayed({ keys.showSoftInput(field, 0) }, 120)
+        field.requestFocus(); field.postDelayed({ keys.showSoftInput(field, 0) }, 120); finder = field; showTags()
     }
+    private var finder: EditText? = null
+    private var tagRow: View? = null
+    /** All tags under the empty search field; a tap finds their notes. */
+    private fun showTags() { tagRow?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }; tagRow = null; if ((where as? Where.Search)?.text?.isEmpty() != true) return
+        store.tags("") { _, all -> if (all.isEmpty() || tagRow != null || (where as? Where.Search)?.text?.isEmpty() != true) return@tags; val row = Wrap(this, px(9)); for (t in all.take(40)) row.addView(Inserts.chip(this, t, false) { finder?.setText("#$t"); finder?.setSelection(t.length + 1) }.apply { text = "#  $t" }); val host = empty.parent as android.view.ViewGroup; tagRow = row; host.addView(row, if (host is FrameLayout) FrameLayout.LayoutParams(-1, -2).apply { topMargin = bar.bottom + px(18); marginStart = px(28); marginEnd = px(28) } else android.view.ViewGroup.LayoutParams(-1, -2)) } }
 
     // ---------------------------------------------------------------- selecting
 

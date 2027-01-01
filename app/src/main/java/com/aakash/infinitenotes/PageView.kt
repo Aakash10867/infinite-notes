@@ -40,7 +40,7 @@ private const val GIVE = 0.7f
 private const val MIN_ZOOM = 0.75
 private const val MAX_ZOOM = 6.0
 
-enum class Tool { PEN, HIGHLIGHTER, ERASER, LASER, LASSO, STYLE, TEXT }
+enum class Tool { PEN, HIGHLIGHTER, ERASER, LASER, LASSO, STYLE, TEXT, TAPE }
 
 /** An open note: one infinite page, or a stack of sheets. The pen writes, fingers move and zoom. */
 @SuppressLint("ViewConstructor")
@@ -71,6 +71,11 @@ class PageView(context: Context, private val store: Store) :
     val neat by lazy { Neat(this) }
     /** Finds problems on the page for AI Maths. */
     val maths by lazy { MathsFind(this) }
+
+    /** The sticky note that is open, the table in hand, and words that are selected. */
+    val memos by lazy { Memos(this) }
+    val tables by lazy { Tables(this) }
+    val words by lazy { TextPick(this) }
 
     var scene = Scene()
         private set
@@ -181,7 +186,7 @@ class PageView(context: Context, private val store: Store) :
     private var loadedOnce: () -> Unit = {}
     fun open(id: String) {
         if (id == note) return
-        loadedOnce = {}; links = emptyMap()
+        loadedOnce = {}; links = emptyMap(); memos.close(); tables.close(); words.close(); peeled.clear(); bareTape = false; strip = null
         finishText(); unpick(); closePad(); opening?.end(); neat.close(); neat.calm(); maths.forget(); glides.clear()
         stopMotion(); removeCallbacks(sharpen); removeCallbacks(advance); removeCallbacks(held)
         wet.cancelUnfinishedStrokes(); pending.clear()
@@ -423,6 +428,7 @@ class PageView(context: Context, private val store: Store) :
         if (pages != null) { lay(pages); store.savePages(note, pages) }
         added.forEach(scene::add)
         if (removed.isNotEmpty() || added.isNotEmpty()) store.apply(note, removed, added)
+        memos.follow(removed, added); tables.follow(removed, added)
         look(camera); grow()
     }
 
@@ -462,6 +468,7 @@ class PageView(context: Context, private val store: Store) :
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (neat.sweep != null && neat.touch(ev)) return true
         if (maths.touch(ev)) return true
+        if (words.touch(ev)) return true
         val type = ev.getToolType(ev.actionIndex)
         val real = type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER; if (real) stylusAt = ev.eventTime
         // A finger writes only while it is alone, and never just after the pen: that is the hand.
@@ -481,6 +488,13 @@ class PageView(context: Context, private val store: Store) :
             }
             if (boxing != NONE) { stopMotion(); removeCallbacks(advance); padMotion?.end(); fingers = 0 }
         }
+        if (!eaten && !padding && !barring && boxing == NONE) {
+            if (memos.touch(ev, stylus && (tool == Tool.PEN || tool == Tool.HIGHLIGHTER) && !wantsErase(ev), stylus && wantsErase(ev))) { penUpAt = if (real) ev.eventTime else penUpAt; fingers = 0; return true }
+            // The pen opens a sticky note with a touch, whatever it is about to do otherwise.
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN && stylus && memos.open == null && !wantsErase(ev)) stickyAt(ev.x, ev.y)?.let { eaten = true; performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); memos.open(it); return true }
+            if (!reading && tables.touch(ev)) { if (real) penUpAt = ev.eventTime; fingers = 0; return true }
+            if (stylus && tool == Tool.TAPE && (strip != null || ev.actionMasked == MotionEvent.ACTION_DOWN && !wantsErase(ev))) { stick(ev); return true }
+        }
         if (eaten) return true
         if (barring) { slideBar(ev); return true }
         if (boxing != NONE) { dragBox(ev); return true }
@@ -495,6 +509,65 @@ class PageView(context: Context, private val store: Store) :
 
     private class Pending(val camera: Camera, val page: Page?, val left: Double, val top: Double, val kind: Int, val color: Int, val width: Float, val pad: Boolean = false)
     private var lasing = false
+
+    // ---- tape
+
+    var tapeColor = 0xFFFF7D8A.toInt(); var tapePattern = -1; var tapeWidth = 20f; var tapeStraight = false; var tapeFit = false
+    /** The strip being drawn. */
+    private var strip: ArrayList<FloatArray>? = null
+    /** Tape that was lifted to see what is under it. It lies down again when the note is opened anew. */
+    private val peeled = HashSet<String>()
+    /** All tape is lifted. */
+    var bareTape = false; set(v) { field = v; peeled.clear(); dry.invalidate() }
+    val anyTape get() = scene.items.any { it.taped }
+    fun removeTape() { val l = scene.items.filter { it.taped && !it.kind.pinned }; if (l.isNotEmpty()) { finishText(); unpick(); trade(l, emptyList(), false) } }
+    private fun tapeAt(x: Float, y: Float) = scene.items.lastOrNull { i -> i.taped && scene.k(i).let { k -> val a = ((x - scene.ox(i)) / k).toFloat(); val b = ((y - scene.oy(i)) / k).toFloat(); k > .005 && Eraser.hits(i.pts, a, b, a, b, i.width / 2) } }
+    private fun peel(i: Item) { performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); if (!peeled.add(i.id)) peeled.remove(i.id); dry.invalidate() }
+    private fun lifted(i: Item) = bareTape != (i.id in peeled)
+    private fun stick(ev: MotionEvent) {
+        penUpAt = ev.eventTime
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { finishText(); unpick(); stopMotion(); fingers = 0; strip = arrayListOf(floatArrayOf(ev.x, ev.y)) }
+            MotionEvent.ACTION_MOVE -> { val l = strip ?: return; fun to(x: Float, y: Float) { val o = l.last(); if (hypot(x - o[0], y - o[1]) > 2.5f * dp) l.add(floatArrayOf(o[0] + (x - o[0]) * .7f, o[1] + (y - o[1]) * .7f)) }
+                for (h in 0 until ev.historySize) to(ev.getHistoricalX(h), ev.getHistoricalY(h)); to(ev.x, ev.y); dry.invalidate() }
+            MotionEvent.ACTION_CANCEL -> { strip = null; dry.invalidate() }
+            MotionEvent.ACTION_UP -> { val l = strip ?: return; l.add(floatArrayOf(ev.x, ev.y)); val made = taping(); strip = null; dry.invalidate()
+                if (l.maxOf { hypot(it[0] - l[0][0], it[1] - l[0][1]) } < 7 * dp) { tapeAt(ev.x, ev.y)?.let(::peel); return }
+                made?.let { trade(emptyList(), listOf(it), false) } }
+        }
+    }
+    /** The strip as it will lie on the page. */
+    private fun taping(): Item? {
+        val l = strip ?: return null; if (l.size < 2) return null; val st = stack; val n = st?.at(wx + l[0][0] / camera.scale, wy + l[0][1] / camera.scale) ?: 0; val page = st?.pages?.get(n)
+        var xs = FloatArray(l.size) { l[it][0] }; var ys = FloatArray(l.size) { l[it][1] }; var w = tapeWidth * dp * (if (st == null) 1f else (camera.scale / inkScale).toFloat())
+        if (tapeStraight || tapeFit && ys.max() - ys.min() < max(24 * dp, (xs.max() - xs.min()) * .3f)) {
+            val (a, b) = Shapes.level(xs[0].toDouble(), ys[0].toDouble(), xs.last().toDouble(), ys.last().toDouble()); xs = floatArrayOf(xs[0], a.toFloat()); ys = floatArrayOf(ys[0], b.toFloat())
+            if (tapeFit) Shapes.cover(xs.min(), xs.max(), ys.min(), ys.max(), lines(page?.id), dp)?.let { (y, h) -> ys = floatArrayOf(y, y); w = h }
+        }
+        return Item(UUID.randomUUID().toString(), camera.x.plus(-(st?.lefts?.get(n) ?: 0.0)), camera.y.plus(-(st?.tops?.get(n) ?: 0.0)), camera.scale, nextZ++, TAPE, tapeColor, w, Points(xs, ys, IntArray(xs.size), FloatArray(xs.size) { -1f }, FloatArray(xs.size) { -1f }, FloatArray(xs.size) { -1f }), page?.id, if (tapePattern >= 0) "p$tapePattern" else "", System.currentTimeMillis())
+    }
+    /** Lines of writing, typing and print on a page, on the screen: left, top, right, bottom. */
+    private fun lines(on: String?): List<FloatArray> { val out = ArrayList<FloatArray>()
+        for (i in scene.items) if (i.page == on && !i.kind.high && (i.inked || i.typed)) { val k = scene.k(i).toFloat(); val x = scene.ox(i).toFloat(); val y = scene.oy(i).toFloat(); val w = if (i.inked) i.width / 2 else 0f
+            val l = i.mesh as? android.text.StaticLayout; if (l == null) out.add(floatArrayOf(x + (i.left + w) * k, y + (i.top + w) * k, x + (i.right - w) * k, y + (i.bottom - w) * k)) else for (r in 0 until l.lineCount) out.add(floatArrayOf(x + l.getLineLeft(r) * k, y + (l.getLineBaseline(r) - i.width * .8f) * k, x + l.getLineRight(r) * k, y + (l.getLineBaseline(r) + i.width * .2f) * k)) }
+        val p = stack?.pages?.find { it.id == on }; if (p?.pdf != null) { val n = stack!!.pages.indexOf(p); val s = camera.scale; val x = ((stack!!.lefts[n] - wx) * s).toFloat(); val y = ((stack!!.tops[n] - wy) * s).toFloat(); store.print("${p.pdf}#${p.pdfPage}")?.forEach { q -> out.add(floatArrayOf((x + q.at.left * PAGE_W * s).toFloat(), (y + q.at.top * p.h * s).toFloat(), (x + q.at.right * PAGE_W * s).toFloat(), (y + q.at.bottom * p.h * s).toFloat())) } }
+        return out }
+
+    // ---- sticky notes and tables
+
+    private fun stickyAt(x: Float, y: Float) = scene.items.lastOrNull { i -> i.sticky && scene.k(i).let { k -> val m = 6 * dp / k; k > .05 && (x - scene.ox(i)) / k in i.left - m..i.right + m && (y - scene.oy(i)) / k in i.top - m..i.bottom + m } }
+    private fun tableAt(x: Float, y: Float) = scene.items.lastOrNull { i -> i.table && !i.kind.pinned && scene.k(i).let { k -> k > .05 && (x - scene.ox(i)) / k in i.left.toDouble()..i.right.toDouble() && (y - scene.oy(i)) / k in i.top.toDouble()..i.bottom.toDouble() } }
+    fun nextLayer() = nextZ++
+    /** The place on a page for something [side] wide and tall, in page units, whose corner is to be at this point of the screen. */
+    fun placeAt(x: Float, y: Float, side: Double): Triple<Big, Big, String?> { val st = stack ?: return Triple(worldX(x), worldY(y), null); val a = wx + x / camera.scale; val b = wy + y / camera.scale; val n = st.at(a + side / 2, b + side / 2); val p = st.pages[n]
+        return Triple(Big.of((a - st.lefts[n]).coerceIn(0.0, PAGE_W - side)), Big.of((b - st.tops[n]).coerceIn(0.0, max(0.0, p.h - side))), p.id) }
+    /** Room for something this tall on the page being looked at: below what is written in view, or at the top of the view. */
+    fun roomFor(left: Float, tall: Float): Triple<Big, Big, String?> { val st = stack ?: return Triple(worldX(width * .05f), worldY(height * .2f), null); val n = current; val p = st.pages[n]; val top = max(0.0, wy - st.tops[n]); val end = min(p.h, top + usable / camera.scale); val ruled = if (p.pdf == null) Papers.ruled(p) else null
+        val foot = inkOn(p.id).filter { it.foot > top && it.foot < end }.maxOfOrNull { it.foot } ?: (top + 10); var y = if (foot + tall + 40 < end) foot + 36 else top + 40; if (ruled != null) y = ruled.first + ceil((y - ruled.first) / ruled.second) * ruled.second + ruled.second * .45
+        return Triple(Big.of(left.toDouble()), Big.of(y.coerceIn(0.0, max(0.0, p.h - tall - 10))), p.id) }
+    private var sink: ((String) -> Unit)? = null
+    /** Types into something that is no text of its own on the page; what was typed is handed over at the end. */
+    fun typeIn(i: Item, done: (String) -> Unit) { finishText(); begin(i); sink = done }
     private val pending = HashMap<InProgressStrokeId, Pending>()
     private var inkId: InProgressStrokeId? = null
     /** Live ink not yet handed over to the page. */
@@ -606,6 +679,7 @@ class PageView(context: Context, private val store: Store) :
             if (p == null || s.inputs.size == 0) continue
             val item = item(p, p.kind, Ink.points(s.inputs))
             item.mesh = s; item.detail = 0
+            if (memos.open != null) { memos.take(item); continue }
             if (p.pad && item.pts.x.max() > width * MARK) { removeCallbacks(advance); postDelayed(advance, 450) }
             val covered = if (fitText && p.kind.high && !p.pad) cover(p, item.pts) else null
             if (covered != null) { commit(covered); continue }
@@ -621,6 +695,7 @@ class PageView(context: Context, private val store: Store) :
     }
 
     private fun commit(item: Item) {
+        if (memos.open != null) { memos.take(item); return }
         if (item.mesh == null) Ink.shape(item)
         scene.add(item); trace("kept ${scene.items.size}")
         store.apply(note, emptyList(), listOf(item))
@@ -727,10 +802,11 @@ class PageView(context: Context, private val store: Store) :
 
     private var rawX = 0f
     private var rawY = 0f
+    var eraseTapeOnly = false
     private fun rub(x: Float, y: Float) {
         val eraserRadius = if (padding) (eraserRadius * camera.scale / padScale).toFloat() else eraserRadius
         for (i in scene.items.toTypedArray()) {
-            if (!i.inked || i.kind.pinned || eraseHighlighterOnly && !i.kind.high) continue
+            if (!i.inked && !i.taped || i.kind.pinned || eraseTapeOnly && !i.taped || eraseHighlighterOnly && !eraseTapeOnly && !i.kind.high) continue
             val k = scene.k(i)
             // Leave alone ink from far deeper or far shallower levels: you cannot see it here.
             if (k < 0.02 || k > 400 || !scene.visible(i, width.toFloat(), height.toFloat(), eraserRadius)) continue
@@ -740,7 +816,7 @@ class PageView(context: Context, private val store: Store) :
             val r = (eraserRadius / k).toFloat() + i.width * 0.4f
             if (max(ax, bx) < i.left - r || min(ax, bx) > i.right + r ||
                 max(ay, by) < i.top - r || min(ay, by) > i.bottom + r) continue
-            val pieces = if (eraseWhole) { if (Eraser.hits(i.pts, ax, ay, bx, by, r)) emptyList() else null }
+            val pieces = if (eraseWhole || i.taped) { if (Eraser.hits(i.pts, ax, ay, bx, by, r)) emptyList() else null }
                 else Eraser.cut(i.pts, ax, ay, bx, by, r)
             if (pieces == null) continue
             scene.remove(i)
@@ -760,7 +836,7 @@ class PageView(context: Context, private val store: Store) :
     fun eraseAll() {
         finishText(); unpick()
         val on = stack?.let { it.pages[current].id }
-        val gone = scene.items.filter { it.page == on && it.inked && !it.kind.pinned && (!eraseHighlighterOnly || it.kind.high) }
+        val gone = scene.items.filter { it.page == on && !it.kind.pinned && (if (eraseTapeOnly) it.taped else it.inked && (!eraseHighlighterOnly || it.kind.high)) }
         if (gone.isEmpty()) return
         val e = Edit(gone, emptyList())
         swap(e.removed, e.added, null); remember(e)
@@ -804,7 +880,7 @@ class PageView(context: Context, private val store: Store) :
     }
 
     private fun pick(items: Collection<Item>) { keepStyle(); picked = LinkedHashSet(items); live.reset(); dry.invalidate(); tell() }
-    fun unpick() { if (area != null) { area = null; dry.invalidate(); onPick(null) }; if (picked.isEmpty() && loopX.isEmpty()) return; keepStyle(); picked = emptySet(); loopX.clear(); loopY.clear(); live.reset(); grip = NONE; dry.invalidate(); onPick(null) }
+    fun unpick() { words.close(); if (area != null) { area = null; dry.invalidate(); onPick(null) }; if (picked.isEmpty() && loopX.isEmpty()) return; keepStyle(); picked = emptySet(); loopX.clear(); loopY.clear(); live.reset(); grip = NONE; dry.invalidate(); onPick(null) }
     private fun tell() = onPick(if (picked.isEmpty() || grip != NONE) null else bounds())
 
     private var area: RectF? = null
@@ -980,7 +1056,7 @@ class PageView(context: Context, private val store: Store) :
     private var handledAt = 0L
     override fun dispatchTouchEvent(e: MotionEvent): Boolean { handledAt = android.os.SystemClock.uptimeMillis(); return super.dispatchTouchEvent(e) }
     /** Nobody is in the middle of anything, so something may be added at the end. */
-    val calm get() = loaded && width > 0 && !busy && !typing && picked.isEmpty() && pad == null && android.os.SystemClock.uptimeMillis() - handledAt > 3000
+    val calm get() = loaded && width > 0 && !busy && !typing && picked.isEmpty() && pad == null && memos.open == null && tables.on == null && android.os.SystemClock.uptimeMillis() - handledAt > 3000
 
     private var glows: List<Store.Hit> = emptyList()
     private var found: List<Store.Hit>? = null
@@ -1091,10 +1167,11 @@ class PageView(context: Context, private val store: Store) :
         val hit = scene.items.lastOrNull { i ->
             if (i.pictured || i.kind.pinned) return@lastOrNull false
             val k = scene.k(i); val lx = ((x - scene.ox(i)) / k).toFloat(); val ly = ((y - scene.oy(i)) / k).toFloat()
-            k > .02 && if (i.typed) lx in i.left..i.right && ly in i.top..i.bottom else Eraser.hits(i.pts, lx, ly, lx, ly, (r / k).toFloat() + i.width / 2)
+            k > .02 && if (i.block) lx in i.left..i.right && ly in i.top..i.bottom else Eraser.hits(i.pts, lx, ly, lx, ly, (r / k).toFloat() + i.width / 2)
         }
             ?: pictureAt(x, y)
-        if (hit != null) pick(listOf(hit)) else { unpick(); onBlank(x, y) }
+        // On empty paper a tap only lets go of what was selected. Everything else is behind a long press.
+        if (hit != null) pick(listOf(hit)) else { unpick(); onPick(null) }
     }
 
     private fun pictureAt(x: Float, y: Float, locked: Boolean = false) = scene.items.lastOrNull { i -> i.pictured && i.kind.pinned == locked && scene.k(i).let { k -> k > .005 && Lasso.Loop(FloatArray(4) { (scene.ox(i) + i.pts.x[it] * k).toFloat() }, FloatArray(4) { (scene.oy(i) + i.pts.y[it] * k).toFloat() }).holds(x, y) } }
@@ -1104,15 +1181,14 @@ class PageView(context: Context, private val store: Store) :
     /** Locked things ignore every touch but a long press, which offers to unlock them: a finger on a picture with any tool, or the lasso on anything. */
     private fun pinnedAt(x: Float, y: Float) = scene.items.lastOrNull { i -> !i.pictured && i.kind.pinned && scene.k(i).let { k ->
         val a = ((x - scene.ox(i)) / k).toFloat(); val b = ((y - scene.oy(i)) / k).toFloat()
-        k > .02 && if (i.typed) a in i.left..i.right && b in i.top..i.bottom else Eraser.hits(i.pts, a, b, a, b, (14 * dp / k).toFloat() + i.width / 2) } } ?: pictureAt(x, y, locked = true)
+        k > .02 && if (i.block) a in i.left..i.right && b in i.top..i.bottom else Eraser.hits(i.pts, a, b, a, b, (14 * dp / k).toFloat() + i.width / 2) } } ?: pictureAt(x, y, locked = true)
     var onPinned: (RectF, Item) -> Unit = { _, _ -> }
     private fun offerUnlock(i: Item) {
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); unpick()
         val k = scene.k(i); val x = scene.ox(i); val y = scene.oy(i)
-        area = RectF((x + i.left * k).toFloat(), (y + i.top * k).toFloat(), (x + i.right * k).toFloat(), (y + i.bottom * k).toFloat()); dry.invalidate(); onPinned(area!!, i)
+        onHold(); area = RectF((x + i.left * k).toFloat(), (y + i.top * k).toFloat(), (x + i.right * k).toFloat(), (y + i.bottom * k).toFloat()); dry.invalidate(); onPinned(area!!, i)
     }
-    private val rested = Runnable { if (grip == LOOP && loopX.indices.all { hypot(loopX[it] - gx, loopY[it] - gy) < 8 * dp }) pinnedAt(gx, gy)?.let {
-        grip = NONE; choosing = false; eaten = true; loopX.clear(); loopY.clear(); offerUnlock(it) } }
+    private val rested = Runnable { if (grip == LOOP && loopX.indices.all { hypot(loopX[it] - gx, loopY[it] - gy) < 8 * dp }) { grip = NONE; choosing = false; eaten = true; loopX.clear(); loopY.clear(); press(gx, gy) } }
     private fun pinned(i: Item, on: Boolean) = i.with(kind = if (on) i.kind or PINNED else i.kind and PINNED.inv()).also { it.mesh = i.mesh; it.detail = i.detail }
     fun lockPicked() { keepStyle(); val old = picked.toList(); change(old, old.map { pinned(it, true) }); unpick() }
     fun unlock(i: Item) { unpick(); change(listOf(i), listOf(pinned(i, false))) }
@@ -1122,11 +1198,38 @@ class PageView(context: Context, private val store: Store) :
 
     /** A finger rested on a picture while some other tool was in hand. */
     var onHold: () -> Unit = {}
-    private val held = Runnable { if (fingers == 1 && !moved && !onSomething() && canPaste) { fingers = 0; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); onBlank(downX, downY) } else if (fingers == 1 && !moved && tool != Tool.TEXT) if (tool == Tool.LASSO) pinnedAt(downX, downY)?.let { fingers = 0; offerUnlock(it) } else pictureAt(downX, downY, locked = true)?.let { fingers = 0; onHold(); offerUnlock(it) } ?: pictureAt(downX, downY)?.let { fingers = 0; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); onHold(); pick(listOf(it)) } }
+    private val held = Runnable { if (fingers == 1 && !moved && memos.open == null) { fingers = 0; press(downX, downY) } }
 
-    private fun onSomething() = pictureAt(downX, downY) != null || pictureAt(downX, downY, locked = true) != null || tool == Tool.LASSO && pinnedAt(downX, downY) != null
-    private fun worldX(x: Float) = camera.x + Big.of(x / camera.scale)
-    private fun worldY(y: Float) = camera.y + Big.of(y / camera.scale)
+    /**
+     * A long press, by finger or pen, does the same with every tool: what is under it gets selected, words as words and anything else as a thing.
+     * Only empty paper offers what can be put there.
+     */
+    private fun press(x: Float, y: Float) {
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); finishText(); unpick()
+        fun blank() { if (!reading) onBlank(x, y) }
+        val st = stack; val page = st?.let { it.pages[it.at(wx + x / camera.scale, wy + y / camera.scale)] }
+        fun print() { if (page?.pdf == null || Styles.own(page.pdf)) { blank(); return }; val n = st.pages.indexOf(page); words.start(page, android.graphics.PointF(((wx + x / camera.scale - st.lefts[n]) / PAGE_W).toFloat(), ((wy + y / camera.scale - st.tops[n]) / page.h).toFloat())) { blank() } }
+        fun inside(i: Item) = scene.k(i).let { k -> k > .02 && (x - scene.ox(i)) / k in i.left.toDouble()..i.right.toDouble() && (y - scene.oy(i)) / k in i.top.toDouble()..i.bottom.toDouble() }
+        val typed = scene.items.lastOrNull { it.typed && it !== hidden && inside(it) }
+        if (reading) { if (typed != null) words.start(typed, x, y) else print(); return }
+        pinnedAt(x, y)?.let { offerUnlock(it); return }
+        (stickyAt(x, y) ?: tapeAt(x, y))?.let { onHold(); pick(listOf(it)); return }
+        val ink = scene.items.filter { it.inked && !it.kind.pinned && scene.k(it) in .02..400.0 && scene.visible(it, width.toFloat(), height.toFloat()) }
+        val hit = ink.lastOrNull { i -> val k = scene.k(i); val a = ((x - scene.ox(i)) / k).toFloat(); val b = ((y - scene.oy(i)) / k).toFloat(); !i.kind.high && Eraser.hits(i.pts, a, b, a, b, (9 * dp / k).toFloat() + i.width / 2) }
+        if (hit != null) { val near = ink.filter { !it.kind.high && it.page == hit.page }; val marks = near.map { i -> val k = scene.k(i); val w = i.width; Rows.Mark((scene.ox(i) + (i.left + w) * k).toFloat(), (scene.oy(i) + (i.top + w) * k).toFloat(), (scene.ox(i) + (i.right - w) * k).toFloat(), (scene.oy(i) + (i.bottom - w) * k).toFloat()) }
+            onHold(); pick(Near.word(near.indexOf(hit), marks).map { near[it] }); return }
+        if (typed != null) { words.start(typed, x, y); return }
+        (tableAt(x, y) ?: pictureAt(x, y))?.let { onHold(); pick(listOf(it)); return }
+        print()
+    }
+    /** Lines over the words that are selected, in the colour of the highlighter. */
+    fun markWords(kind: Int, color: Int) { val l = words.lines(); val page = words.typed?.page ?: stack?.pages?.find { p -> val n = stack!!.pages.indexOf(p); l.isNotEmpty() && n == stack!!.at(wx + l[0].centerX() / camera.scale, wy + l[0].centerY() / camera.scale) }?.id; val x0 = leftOf(page); val y0 = topOf(page); words.close(); if (l.isEmpty()) return
+        trade(emptyList(), l.map { r -> val s = outline(Shapes.line(r.left, r.centerY(), r.right, r.centerY(), dp), .5f); Item(UUID.randomUUID().toString(), camera.x.plus(-x0), camera.y.plus(-y0), camera.scale, nextZ++, kind or EXACT, color, r.height(), s, page, null, System.currentTimeMillis()).also(Ink::shape) }, false) }
+    /** Nothing handwritten here could be turned into text. */
+    val anyInk get() = stack.let { st -> val on = st?.pages?.get(current)?.id; scene.items.any { it.page == on && it.inked && !it.kind.high } }
+
+    fun worldX(x: Float) = camera.x + Big.of(x / camera.scale)
+    fun worldY(y: Float) = camera.y + Big.of(y / camera.scale)
     private fun cornerOf(page: String?): Pair<Double, Double> = stack?.let { st -> st.pages.indexOfFirst { it.id == page }.takeIf { it >= 0 }?.let { st.lefts[it] to st.tops[it] } } ?: (0.0 to 0.0)
     /** The page something belongs to once its corner is at ([x], [y]), and where that page starts. */
     private fun home(i: Item, x: Big, y: Big): Triple<String?, Double, Double> {
@@ -1192,6 +1295,8 @@ class PageView(context: Context, private val store: Store) :
         val m = Lasso.Move(c.x, c.y, worldX(x), worldY(y), f)
         change(emptyList(), c.items.map { m.apply(it, z = nextZ++, page = ::home).also(Ink::shape) })
     }
+    /** The table in hand, kept for pasting. */
+    fun copyTable(cut: Boolean) { val i = tables.on ?: return; tables.close(); picked = setOf(i); copy(); picked = emptySet(); if (cut) trade(listOf(i), emptyList(), false) else dry.invalidate() }
     fun duplicatePicked() { val b = bounds(); copy(); paste(b.centerX() + 24 * dp, b.centerY() + 24 * dp) }
 
     // ---------------------------------------------------------------- easy writing pad
@@ -1312,7 +1417,8 @@ class PageView(context: Context, private val store: Store) :
     private var styling = false
 
     private fun restyle(i: Item, color: Int?, size: Int?): Item {
-        if (i.pictured) return i
+        if (i.pictured || i.sticky || i.table) return i
+        if (i.taped) return if (color == null) i else i.with(color = color, text = "")
         val c = if (color == null) i.color else (color and 0xFFFFFF) or (i.color and (255 shl 24))
         if (i.typed) return i.with(color = c).also(Ink::shape)
         val w = if (size == null) i.width else (Pen.dp(i.kind.tip, size) * dp * i.scale / (if (paged) inkScale else camera.scale)).toFloat()
@@ -1322,7 +1428,7 @@ class PageView(context: Context, private val store: Store) :
     /** The pen touches writing: it takes on the chosen colour and thickness. */
     private fun touchUp(x: Float, y: Float) {
         for (i in scene.items.toTypedArray()) {
-            if (i.id in newIds || i.pictured || i.kind.pinned) continue
+            if (i.id in newIds || i.pictured || i.over || i.table || i.kind.pinned) continue
             val k = scene.k(i); if (k < .02 || k > 400 || !scene.visible(i, width.toFloat(), height.toFloat(), 20 * dp)) continue
             val ox = scene.ox(i); val oy = scene.oy(i); val r = (5 * dp / k).toFloat() + i.width / 2
             val ax = ((eraseX - ox) / k).toFloat(); val ay = ((eraseY - oy) / k).toFloat(); val bx = ((x - ox) / k).toFloat(); val by = ((y - oy) / k).toFloat()
@@ -1359,9 +1465,10 @@ class PageView(context: Context, private val store: Store) :
     val typing get() = box != null
     var onTyping: (View?) -> Unit = {}
 
+    fun edit(i: Item) { finishText(); hidden = i; textColor = i.color; begin(i) }
     /** Types into the text under this point, or starts a new one there. */
     fun write(x: Float, y: Float) {
-        finishText()
+        finishText(); tableAt(x, y)?.let { tables.tap(it, x, y); return }
         val hit = scene.items.lastOrNull { i -> i.typed && !i.kind.pinned && scene.k(i).let { k -> (x - scene.ox(i)) / k in i.left.toDouble()..i.right.toDouble() && (y - scene.oy(i)) / k in i.top.toDouble()..i.bottom.toDouble() } }
         if (hit != null) { hidden = hit; textColor = hit.color; begin(hit); return }
         val s = spot(x, y); begin(typed("", s.x, s.y, s.scale, s.size, s.wide, s.line, s.page?.id))
@@ -1398,6 +1505,7 @@ class PageView(context: Context, private val store: Store) :
 
     /** New colour or size for the text being typed. */
     fun styleText() {
+        if (sink != null) return
         val b = box ?: return; val i = b.item; val at = b.selectionEnd; val text = b.text.toString()
         val grow = if (paged) (textSize * fitScale).toFloat() / i.width else textSize * .75f * dp / i.width
         val fits = paged && abs(i.scale / fitScale - 1) < 1e-6 || !paged
@@ -1414,6 +1522,7 @@ class PageView(context: Context, private val store: Store) :
         box = null; hidden = null
         val text = b.text.toString().trimEnd(); val i = b.item
         removeView(b); onTyping(null); dry.invalidate()
+        sink?.let { f -> sink = null; f(text); return }
         if (old != null && text == old.text && i.color == old.color) return
         val new = if (text.isEmpty()) emptyList() else {
             listOf(typed(text, i.x, i.y, i.scale, i.width, i.pts.x[1], i.pts.y[2], i.page, Type.tall(text, i.width, i.pts.x[1], i.pts.y[2]), i.z).with(color = i.color).also(Ink::shape))
@@ -1459,14 +1568,14 @@ class PageView(context: Context, private val store: Store) :
             stopMotion()
             fingers = 0
             // A touch right after the pen lifts is the side of the hand.
-            if (guide != null || lasing || styling || inkId != null || erasing || ev.eventTime - penUpAt < 200) return
+            if (guide != null || strip != null || lasing || styling || inkId != null || erasing || ev.eventTime - penUpAt < 200) return
             touchedAt = ev.eventTime; level(); before = camera; moved = false; zoomed = false; startPage = current; way = 0
             downX = ev.x; downY = ev.y
             speed?.recycle(); speed = VelocityTracker.obtain()
             measure(ev, -1)
             fingers = 1
             removeCallbacks(held)
-            if (!reading && (tool == Tool.LASSO || tool == Tool.TEXT || ev.eventTime - penUpAt > 1200)) postDelayed(held, 450)
+            if (reading || tool == Tool.LASSO || tool == Tool.TEXT || ev.eventTime - penUpAt > 1200) postDelayed(held, 450)
         }
         if (fingers == 0) return
         speed?.addMovement(ev)
@@ -1690,11 +1799,15 @@ class PageView(context: Context, private val store: Store) :
         for (c in l) for (b in boxes(c, i)) { val r = b.height() * .22f; when (c.state) { 0 -> { fill.color = 0xFFBFD0F7.toInt(); canvas.drawRoundRect(b, r, r, fill) }; else -> { fill.color = when (c.state) { 2 -> 0xFF3FA65B.toInt(); 3 -> 0xFFE5534B.toInt(); else -> 0xFF3E7BFA.toInt() }; fill.alpha = 48; canvas.drawRoundRect(b, r, r, fill); fill.alpha = 255 } } } } }
 
     private fun tap(x: Float, y: Float) {
+        stickyAt(x, y)?.let { memos.open(it); return }
         if (coverAt.isNotEmpty()) { for (i in scene.items) for (c in coverAt[i.id] ?: continue) if (boxes(c, i).any { it.inset(-7 * dp, -5 * dp); it.contains(x, y) }) { onCover(c); return } }
         if (links.isNotEmpty()) scene.items.lastOrNull { i -> i.id in links && scene.k(i).let { k -> val m = 12 * dp / k; (x - scene.ox(i)) / k in i.left - m..i.right + m && (y - scene.oy(i)) / k in i.top - m..i.bottom + m } }?.let { onLink(links.getValue(it.id)); return }
         val ear = onInk; if (ear != null && tool != Tool.LASSO && tool != Tool.TEXT) scene.items.lastOrNull { i -> val k = scene.k(i); val lx = ((x - scene.ox(i)) / k).toFloat(); val ly = ((y - scene.oy(i)) / k).toFloat()
             !i.pictured && k > .02 && if (i.typed) lx in i.left..i.right && ly in i.top..i.bottom else Eraser.hits(i.pts, lx, ly, lx, ly, (14 * dp / k).toFloat() + i.width / 2) }?.let { if (ear(it)) return }
         if (paged) { val n = if (reading) -1 else gapAt(x, y, 9 * dp); if (n >= 0) { insertPage(n + 1); return } }
+        tapeAt(x, y)?.let { peel(it); return }
+        webAt(x, y)?.let { onWeb(it); return }
+        if (!reading && tool != Tool.LASSO && tool != Tool.TEXT) tableAt(x, y)?.let { tables.tap(it, x, y); return }
         if (tool == Tool.TEXT) { write(x, y); return }
         if (tool == Tool.LASSO && !reading) { tapPick(x, y); return }
         if (paged) return
@@ -1703,6 +1816,13 @@ class PageView(context: Context, private val store: Store) :
         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
         flyTo(scene.fit(d.items, width.toDouble(), height.toDouble()))
     }
+
+    var onWeb: (String) -> Unit = {}
+    /** A web address in typed text at this point. With the keyboard or the lasso in hand text is text. */
+    private fun webAt(x: Float, y: Float): String? { if (!reading && (tool == Tool.TEXT || tool == Tool.LASSO)) return null
+        val i = scene.items.lastOrNull { i -> i.typed && scene.k(i).let { k -> k > .02 && (x - scene.ox(i)) / k in i.left.toDouble()..i.right.toDouble() && (y - scene.oy(i)) / k in i.top.toDouble()..i.bottom.toDouble() } } ?: return null
+        val l = i.mesh as? android.text.StaticLayout ?: return null; val k = scene.k(i); val a = ((x - scene.ox(i)) / k).toFloat(); val r = l.getLineForVertical(((y - scene.oy(i)) / k).toInt()); if (a > l.getLineRight(r) + 8 * dp) return null
+        val at = l.getOffsetForHorizontal(r, a); return Type.webs(i.text ?: "").firstOrNull { at in it.first }?.second }
 
     // ---------------------------------------------------------------- moving the camera
 
@@ -1786,7 +1906,10 @@ class PageView(context: Context, private val store: Store) :
             if (st == null) { canvas.drawColor(tint); drawGrid(canvas); drawInk(canvas, null) } else drawSheets(canvas, st)
             if (budget == 0) postInvalidateOnAnimation()
             if (st == null) drawDots(canvas)
+            tables.draw(canvas)
+            taping()?.let { scene.place(it); Extras.draw(canvas, it, scene.ox(it).toFloat(), scene.oy(it).toFloat(), scene.k(it).toFloat()) }
             drawChoice(canvas); neat.draw(canvas); maths.draw(canvas)
+            words.draw(canvas); memos.draw(canvas); if (memos.open != null) guide?.ghost?.let { g -> drawGuide(canvas, g.page) }
             drawCovers(canvas)
             if (glows.isNotEmpty()) { val t = SystemClock.uptimeMillis() - glowAt
                 if (glowOn < 0 && t > 4500) glows = emptyList() else { fill.color = 0xFFFFC400.toInt(); val show = if (glowOn < 0) minOf(1f, t / 250f, (4500 - t) / 700f).coerceAtLeast(0f) else 1f
@@ -1885,15 +2008,15 @@ class PageView(context: Context, private val store: Store) :
         }
 
         private fun drawInk(canvas: Canvas, page: String?, now: (Item) -> Boolean) {
-            for (i in scene.items) if (i.pictured && i.page == page && i !in picked && now(i) && seen(i)) {
-                val k = scene.k(i); if (max(i.right - i.left, i.bottom - i.top) * k >= .7) Photos.draw(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), k.toFloat())
+            for (i in scene.items) if (i.under && i.page == page && i !in picked && now(i) && seen(i)) {
+                val k = scene.k(i); if (i.table) { if (!tables.holds(i) || magnified) Extras.table(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), k.toFloat()); continue }; if (max(i.right - i.left, i.bottom - i.top) * k >= .7) Photos.draw(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), k.toFloat())
             }
             // Highlighter goes under the pen, so writing stays dark.
             val turned = neat.sweep?.now; val since = if (turned != null) neat.sweep!!.changedAt else glideAt
             val rest = Ui.EASE.getInterpolation(((SystemClock.uptimeMillis() - since) / 320f).coerceIn(0f, 1f)).let { 1 - it }
             if (rest > 0) postInvalidateOnAnimation() else if (glides.isNotEmpty()) glides.clear()
             for (high in booleanArrayOf(true, false)) for (first in scene.items) { val i = turned?.get(first) ?: first
-                if (i.pictured || i.kind.high != high || i.page != page || i === hidden || i in picked || !now(i) || !seen(i)) continue
+                if (i.under || i.over || i.kind.high != high || i.page != page || i === hidden || i in picked || !now(i) || !seen(i)) continue
                 val k = scene.k(i)
                 if (max(i.right - i.left, i.bottom - i.top) * k < 0.7) continue
                 // Diving into the line itself: fade it out, or the screen would just be ink.
@@ -1914,6 +2037,9 @@ class PageView(context: Context, private val store: Store) :
                 if (thick > 0.4) canvas.restore()
             }
             drawGuide(canvas, page)
+            // Tape covers writing; notes lie on top of everything.
+            for (sticky in booleanArrayOf(false, true)) for (i in scene.items) if (i.over && i.sticky == sticky && i.page == page && i !in picked && now(i) && seen(i)) { val k = scene.k(i); if (max(i.right - i.left, i.bottom - i.top) * k < .7 || memos.open?.id == i.id) continue
+                val x = scene.ox(i).toFloat(); val y = scene.oy(i).toFloat(); if (i.taped && lifted(i)) Extras.peeled(canvas, i, x, y, k.toFloat()) else Extras.draw(canvas, i, x, y, k.toFloat()) }
         }
 
         private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF27B4F2.toInt(); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
@@ -1933,9 +2059,9 @@ class PageView(context: Context, private val store: Store) :
             area?.let { ring.color = blue; ring.pathEffect = dash; canvas.drawRect(it, ring); ring.pathEffect = null }
             if (picked.isEmpty()) return
             canvas.save(); canvas.concat(live)
-            for (i in picked) if (i.pictured) Photos.draw(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), scene.k(i).toFloat())
+            for (i in picked) if (i.table) Extras.table(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), scene.k(i).toFloat()) else if (i.pictured) Photos.draw(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), scene.k(i).toFloat())
             for (high in booleanArrayOf(true, false)) for (i in picked) {
-                if (i.pictured || i.kind.high != high) continue
+                if (i.under || i.over || i.kind.high != high) continue
                 val k = scene.k(i).toFloat(); val x = scene.ox(i).toFloat(); val y = scene.oy(i).toFloat()
                 if (max(i.right - i.left, i.bottom - i.top) * k < 0.7f || i.width * k > 3 * max(width, height)) continue
                 if (i.typed) { Type.draw(canvas, i, x, y, k); continue }
@@ -1945,6 +2071,7 @@ class PageView(context: Context, private val store: Store) :
                 matrix.setScale(k, k); matrix.postTranslate(x, y); both.set(matrix); both.postConcat(live)
                 canvas.save(); canvas.concat(matrix); renderer.draw(canvas, stroke, both); canvas.restore()
             }
+            for (i in picked) if (i.over) Extras.draw(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), scene.k(i).toFloat())
             val b = bounds()
             ring.color = blue; ring.strokeWidth = 1.2f * dp; canvas.drawRect(b, ring)
             canvas.drawLine(b.centerX(), b.top, b.centerX(), b.top - 21 * dp, ring)

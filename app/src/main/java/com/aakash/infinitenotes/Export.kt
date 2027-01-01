@@ -51,9 +51,9 @@ object Export {
 
     @Synchronized fun ink(c: Canvas, items: List<Item>, s: Float, x: (Item) -> Float, y: (Item) -> Float, k: (Item) -> Float) {
         val m = Matrix()
-        for (i in items) if (i.pictured) Photos.draw(c, i, x(i), y(i), k(i), s)
+        for (i in items) if (i.table) Extras.draw(c, i, x(i), y(i), k(i)) else if (i.pictured) Photos.draw(c, i, x(i), y(i), k(i), s)
         for (high in booleanArrayOf(true, false)) for (i in items) {
-            if (i.pictured || i.kind.high != high) continue
+            if (i.under || i.over || i.kind.high != high) continue
             val f = k(i); if (max(i.right - i.left, i.bottom - i.top) * f * s < .3f) continue
             if (i.typed) { Type.lay(i).let { l -> c.save(); c.translate(x(i), y(i)); c.scale(f, f); l.draw(c); c.restore() }; continue }
             if (i.mesh == null) Ink.shape(i)
@@ -64,6 +64,7 @@ object Export {
             c.restoreToCount(was)
             if (!fine) Papers.sketch(c, i, x(i), y(i), f, Paint(Paint.ANTI_ALIAS_FLAG))
         }
+        for (i in items) if (i.over) Extras.draw(c, i, x(i), y(i), k(i))
     }
 
     /** One sheet, a unit being one canvas unit; [s] is how many real pixels that is worth. */
@@ -149,7 +150,8 @@ object Export {
 
     /** A note, or one page of it, as pictures to be read: long pages are cut between lines and empty ones left out. */
     @Synchronized fun reading(app: Context, note: Note, only: String? = null): List<Bitmap> {
-        val n = ready(if (only == null) note else Note(note.title, note.kind, note.tint, note.pages.filter { it.id == only }, note.items.filter { it.page == only }), true)
+        // What tape covers is there to be read; notes folded up say nothing.
+        val n = ready(if (only == null) Note(note.title, note.kind, note.tint, note.pages, note.items.filter { !it.over }) else Note(note.title, note.kind, note.tint, note.pages.filter { it.id == only }, note.items.filter { it.page == only && !it.over }), true)
         fun shot(w: Float, h: Float, f: (Canvas, Float) -> Unit): Bitmap {
             val s = minOf(5000f / max(w, h), kotlin.math.sqrt(4.5e6f / (w * h))); val b = Bitmap.createBitmap((w * s).toInt().coerceAtLeast(1), (h * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
             val c = Canvas(b); c.scale(s, s); f(c, s); return b
