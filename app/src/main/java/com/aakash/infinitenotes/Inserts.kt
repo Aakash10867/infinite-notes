@@ -38,7 +38,7 @@ class Inserts(private val act: MainActivity, private val frame: FrameLayout, pri
     private inner class Sample : View(act) {
         init { background = Ui.round(0xFF434346.toInt(), 18 * dp) }
         override fun onDraw(c: Canvas) { val n = 24; val m = width / 2f; val y = height / 2f; val p = Points(FloatArray(n) { m + (it / (n - 1f) - .5f) * 116 * dp }, FloatArray(n) { y + kotlin.math.sin((it / (n - 1f) - .5f) * 5.2f) * 6 * dp }, IntArray(n), FloatArray(n), FloatArray(n), FloatArray(n))
-            Extras.tape(c, p, page.tapeWidth * dp, kit.tapeColor, kit.tapePattern, 0f, 0f, 1f, resources.displayMetrics.widthPixels.coerceAtMost(resources.displayMetrics.heightPixels) / 1000f) } }
+            Extras.tape(c, p, page.tapeWidth * dp * .5f, kit.tapeColor, kit.tapePattern, 0f, 0f, 1f, resources.displayMetrics.widthPixels.coerceAtMost(resources.displayMetrics.heightPixels) / 1000f) } }
     private inner class Swatch(val n: Int) : View(act) {
         private val clip = Path()
         init { contentDescription = "Pattern ${n + 1}"; springy() }

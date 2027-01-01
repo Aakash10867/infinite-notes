@@ -36,9 +36,12 @@ jobs:
       - run: (which ffmpeg >/dev/null || (sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null)) && ffmpeg -v error -y -ss 20 -t 185 -i https://archive.org/download/MIT15.401F08/MIT15_401F08_ses05_300k.mp4 -vn -ac 2 -ar 44100 -c:a aac -b:a 96k /tmp/lecture.m4a; ls -la /tmp/lecture.m4a
         continue-on-error: true
       - run: gradle assembleDebug assembleDebugAndroidTest
+      # A file .github/api with a number tries another Android version.
+      - id: api
+        run: echo "level=$(cat .github/api 2>/dev/null || echo 34)" >> $GITHUB_OUTPUT
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ steps.api.outputs.level }}
           target: google_apis
           arch: x86_64
           profile: pixel_tablet

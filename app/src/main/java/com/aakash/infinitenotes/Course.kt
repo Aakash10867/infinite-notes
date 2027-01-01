@@ -226,7 +226,7 @@ if (sessions.isNotEmpty()) b.append("\n\nSESSIONS SO FAR\n").append(sessions.joi
     /** Sets the chapters of such a book right, once. Only those whose pages change are written again. */
     private fun mend(app: Context, store: Store, c: Store.Course) { val note = c.note; if (!crooked(app, store, note)) return; val sheets = store.sheets(note)
         for ((_, l) in sheets.filter { it.pdf != null }.groupBy { it.pdf }) { val have = store.leaves(note); val all = store.sessionsNow(note).filter { it.n > 0 }; if (l.none { s -> all.any { it.chapter && it.n == have[s.id]?.ses } }) continue
-            for (s in l) if (store.print("${s.pdf}#${s.pdfPage}") == null) { Reader.printNow(app, note); break }
+            var n = 0; while (n++ < 8 && l.any { store.print("${it.pdf}#${it.pdfPage}") == null }) Reader.printNow(app, note)
             val sure = printed(store, l); if (sure.size < 3 || all.any { it.chapter && it.n < Book.LOOSE && it.fixed }) continue; val numbers = l.associateBy { it.number }; val loose = all.filter { it.loose }.map { it.n }
             val base = all.filter { it.chapter }.minOf { it.rank }; val step = .01; val early = all.filter { s -> s.loose && s.chapter }.sortedBy { it.rank }
             early.forEachIndexed { k, s -> val first = l.firstOrNull { have[it.id]?.ses == s.n }?.number ?: 0; val k0 = sure.count { it.from <= first }; store.putSes(note, store.sessionsNow(note).first { it.n == s.n }.with(rank = base + k0 * step + k * step * .01)) }

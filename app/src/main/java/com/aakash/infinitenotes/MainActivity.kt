@@ -839,7 +839,7 @@ class MainActivity : Activity(), PenDesk {
         page.straight = pen.straight; page.fitText = pen.fit; page.fixShapes = kit.fixShapes
         page.eraserRadius = eraserSizes[kit.eraserSize] * dp
         page.eraseWhole = kit.eraseWhole; page.eraseHighlighterOnly = kit.eraseHighlighterOnly; page.eraseTapeOnly = kit.eraseTapeOnly
-        page.tapeColor = kit.tapeColor; page.tapePattern = kit.tapePattern; page.tapeWidth = 2f + kit.tapeSize * .36f; page.tapeStraight = kit.tapeStraight; page.tapeFit = kit.tapeFit
+        page.tapeColor = kit.tapeColor; page.tapePattern = kit.tapePattern; page.tapeWidth = 2f + kit.tapeSize * .74f; page.tapeStraight = kit.tapeStraight; page.tapeFit = kit.tapeFit
         page.lassoBox = kit.lassoBox; page.lassoPartly = kit.lassoPartly; page.styleColor = kit.styleColor; page.styleSize = kit.styleSize
         page.textColor = kit.textColor; page.textSize = kit.textSize
         page.laser.style = kit.laserStyle; page.laser.rainbow = kit.laserRainbow; page.laser.color = kit.laserColor
