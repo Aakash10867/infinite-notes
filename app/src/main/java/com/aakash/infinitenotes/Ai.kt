@@ -110,7 +110,7 @@ object Ai {
                     if (code == 400 && "API_KEY" in t || code == 401 || code == 403) throw Trouble("Google doesn't accept the Gemini key in Supabase")
                     if (tool && code == 400) { Log.i("AI", "$m runs no programs"); continue }
                     // One that is too slow today would be too slow for the next part as well.
-                    rest(c, m, if (brisk && code in 502..504) 900 else Ladder.rest(code, t))
+                    rest(c, m, if (brisk && (code in 502..504 || code == 546)) 900 else Ladder.rest(code, t))
                 } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { Log.i("AI", "$m ${e.javaClass.simpleName}"); offline = true; if (most < 145_000 && e is java.net.SocketTimeoutException) hurry = true; rest(c, m, if (brisk && e is java.net.SocketTimeoutException) 900 else 20) }
             }
             if (turn == 0 && all.isNotEmpty()) Thread.sleep(21_000)
