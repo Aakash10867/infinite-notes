@@ -464,6 +464,7 @@ class HomeActivity : Activity() {
                     val name = runCatching {
                         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
                     }.getOrNull()
+                    if (name != null) store.fileName(id, name.removeSuffix(".pdf"))
                     store.create(PAGED, name?.removeSuffix(".pdf") ?: now(), folder, Pdfs.sheets(this, id), imported = true, view = Prefs.get(this).view)
                 } catch (e: Throwable) { file.delete(); throw e }
             }.getOrNull()

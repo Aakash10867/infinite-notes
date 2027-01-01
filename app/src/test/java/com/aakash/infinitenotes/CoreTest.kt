@@ -379,4 +379,23 @@ class LassoTest {
         org.junit.Assert.assertEquals(3, g.curves.size); val m = g.marks(-4.0, 4.0, -6.0, 6.0); org.junit.Assert.assertEquals(2, m.count { it.what == "zero" && Math.abs(Math.abs(it.x) - 2) < 1e-6 }); org.junit.Assert.assertTrue(m.any { it.what == "lowest" && Math.abs(it.y + 4) < 1e-4 }); org.junit.Assert.assertEquals(2, m.count { it.what == "crossing" })
         g.sliders[0].now = 2.0; org.junit.Assert.assertEquals(-2.0, g.y(g.curves[0], 1.0), 1e-9); org.junit.Assert.assertTrue(g.trace(g.curves[2], -4.0, 4.0, -4.0, 4.0).all { Math.abs(Math.hypot(it[0], it[1]) - 2) < .02 })
         val t = G.of("X: x | -4 | 4\nCURVE: t | tan(x)")!!; val (a, b) = t.tall(-4.0, 4.0); org.junit.Assert.assertTrue("$a $b", b - a < 60); org.junit.Assert.assertEquals(3, t.trace(t.curves[0], -4.0, 4.0, a, b).size); org.junit.Assert.assertEquals(listOf(-4.0, -2.0, 0.0, 2.0, 4.0), G.ticks(-4.0, 4.0, 5)); org.junit.Assert.assertEquals("0.33", G.say(1 / 3.0, 20.0)); org.junit.Assert.assertTrue(G.of("NONE: no") == null) }
+
+    // ---- AI notes of a subject
+
+    private val B = com.aakash.infinitenotes.core.Book
+    @org.junit.Test fun pagesAreReadInBatches() { val eq = { a: Any?, b: Any? -> org.junit.Assert.assertEquals(a, b) }
+        val m = B.leaves("```\n=== 12\nkind: Slide\nsession: Session 3\ntitle: UPI: the rails\nfigure: 180,90,720,910 | Flow of a payment\nfigure: 1,2,3,4 | dot\ntext:\nA | B\n1 | 2\n=== 13 ===\nkind: empty\ntext:\n=== 14\nJust words\n```"); eq(listOf(12, 13, 14), m.keys.toList())
+        val l = B.leaf(m.getValue(12)); eq("slide", l.kind); eq(3, l.session); eq("UPI: the rails", l.title); eq(1, l.figs.size); eq(90, l.figs[0].l); eq(720, l.figs[0].b); eq("A | B\n1 | 2", l.text); eq("empty", B.leaf(m.getValue(13)).kind); eq("Just words", B.leaf(m.getValue(14)).text) }
+    @org.junit.Test fun pagesFindTheirSession() { val eq = { a: Any?, b: Any? -> org.junit.Assert.assertEquals(a, b) }
+        eq("1-3, 7, 9-10", B.ranges(listOf(3, 1, 2, 7, 10, 9))); eq(setOf(1, 2, 3, 7), B.numbers("pages 1–3 and 7"))
+        val s = B.sorted("SESSION 3 | Digital payments | pages 3-4 | L2\n**SESSION 4 | Crypto | L1, L3**\nOTHER | pages 1-2\nnonsense"); eq(listOf(3, 4, 0), s.map { it.n }); eq(setOf(2), s[0].talks); eq(setOf(1, 3), s[1].talks); eq("Crypto", s[1].title); eq(emptySet<Int>(), s[1].pages)
+        eq(listOf(0, 0, 3, 3, 3, 9, 3), B.settle(listOf(null, null, null, null, null, 9, null), listOf("o", "o", "a", "a", "a", "b", "a"), s.take(1) + com.aakash.infinitenotes.core.Book.Session(0, "", setOf(1, 2), emptySet()) + com.aakash.infinitenotes.core.Book.Session(3, "", setOf(7), emptySet()))) }
+    @org.junit.Test fun linesKnowTheirSources() { val eq = { a: Any?, b: Any? -> org.junit.Assert.assertEquals(a, b) }
+        val r = B.rows("# Payments {p12}\n- UPI moves money in seconds {p12, L1 14:10}\n-- Because both banks are online {+}\n$ \\frac{a}{b}=c {p3}\n[flow Pay | A -> B : how] {p4}\n[photo 2 The chart] {p5}\n\n- No source")
+        eq(7, r.size); eq("UPI moves money in seconds", r[1].line.text); eq(listOf(com.aakash.infinitenotes.core.Book.Src(12), com.aakash.infinitenotes.core.Book.Src(talk = 1, at = 850_000)), r[1].from); org.junit.Assert.assertTrue(r[2].from.single().own); eq("\\frac{a}{b}=c", r[3].line.text); eq(listOf(com.aakash.infinitenotes.core.Book.Src(3)), r[3].from); eq("Pay | A -> B : how", r[4].line.text); eq(2, r[5].line.photo); eq("The chart", r[5].line.text); eq(0, r[6].from.size)
+        val again = B.rows(B.pack(r)); eq(r.map { it.line.text to it.from }, again.map { it.line.text to it.from }); eq(r.map { it.line.kind }, again.map { it.line.kind })
+        eq("x_{12} and y {not a source}", B.row("- x_{12} and y {not a source}")!!.line.text) }
+    @org.junit.Test fun picturesAreCutWhereThePageIsEmpty() { val dark = { x: Int, y: Int -> if (x in 300..700 && y in 200..600) 200 else 0 }
+        fun near(a: Int, b: Int) = org.junit.Assert.assertTrue("$a near $b", Math.abs(a - b) <= 12)
+        for (f in listOf(com.aakash.infinitenotes.core.Book.Fig(320, 230, 690, 585, ""), com.aakash.infinitenotes.core.Book.Fig(270, 180, 730, 640, ""))) { val s = B.snap(f, 1000, 1000, dark = dark); near(s.l, 300); near(s.t, 200); near(s.r, 701); near(s.b, 601) } }
 }

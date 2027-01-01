@@ -158,7 +158,7 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
     private var placing = false
     private var round = 0
     /** Finished notes come into the note by themselves, as soon as nobody is in the middle of writing. */
-    private fun place() { if (placing || Tape.id != null && Tape.note == note) return; placing = true; val mine = note
+    private fun place() { if (page.paged && !Prefs.get(act).lectureHere) return; if (placing || Tape.id != null && Tape.note == note) return; placing = true; val mine = note
         store.unplaced(note) { l -> placing = false; val q = l.firstOrNull(); if (q == null || note != mine) return@unplaced
             if (!page.calm) { bar.removeCallbacks(again); bar.postDelayed(again, 2000); return@unplaced }
             placing = true; val turn = ++round; bar.postDelayed({ if (placing && turn == round) { placing = false; place() } }, 10_000); put(q, null) { placing = false; loadLesson(); place() } } }
@@ -227,6 +227,8 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
     /** Shows the moment when something was said. */
     fun reveal(sound: String, at: Long) { val s = all.find { it.id == sound } ?: return; if (now?.id != s.id) { halt(); now = s; loadSpeech() }; if (!shown) show(true); raise(false); bar.postDelayed({ seek(at) }, 350) }
 
+    /** Takes lecture notes that stand in the note out again; pages that were written on stay. They go into the AI notes. */
+    fun lift() { val mine = note; store.lectures(note) { l -> if (note == mine) l.flatMap { it.placings }.filter(page::holds).forEach(page::takeBack) } }
     private fun raise(notes: Boolean) { val p = panel; if (p == null) openPanel(notes) else { act.dock.show(p); p.show(notes) } }
     /** The bar stands still while another screen is in front. */
     private var away = false

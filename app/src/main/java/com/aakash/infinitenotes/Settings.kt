@@ -53,6 +53,8 @@ class Prefs private constructor(c: Context) {
     var lecture get() = p.getBoolean("lecture", true); set(v) = put { putBoolean("lecture", v) }
     var language: String get() = p.getString("language", "Hindi")!!; set(v) = put { putString("language", v) }
     /** The paper that lecture notes are set on; -1 for the same as the note. */
+    /** Lecture notes go onto the note's own pages, not into its AI notes. */
+    var lectureHere get() = p.getBoolean("lectureHere", false); set(v) = put { putBoolean("lectureHere", v) }
     var lecturePaper get() = p.getInt("lecturePaper", -1); set(v) = put { putInt("lecturePaper", v) }
     var hideNav get() = p.getBoolean("hideNav", true); set(v) = put { putBoolean("hideNav", v) }
 
@@ -230,7 +232,7 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
             l.removeAllViews()
             card(l, null, *Service.entries.map { service(it, asking) }.toTypedArray())
             trouble?.let { l.addView(act.label(it, 14f, 0xFFFF8A7E.toInt()).apply { contentDescription = "AI trouble" }, LinearLayout.LayoutParams(-1, -2).apply { marginStart = px(14); topMargin = px(12) }) }
-            card(l, "Recordings", flip("Lecture notes", set.lecture) { set.lecture = it }, pick("Pages for them", LECTURE.first { it.first == set.lecturePaper || it.first == -1 }.second.let { if (set.lecturePaper < 0) "Same as the note" else Papers.name(set.lecturePaper) }, LECTURE.map { (v, n) -> Choice(n, checked = v == set.lecturePaper) { set.lecturePaper = v; fill() } }))
+            card(l, "Recordings", flip("Lecture notes", set.lecture) { set.lecture = it }, flip("Put them in AI notes", !set.lectureHere) { set.lectureHere = !it }, pick("Pages for them", LECTURE.first { it.first == set.lecturePaper || it.first == -1 }.second.let { if (set.lecturePaper < 0) "Same as the note" else Papers.name(set.lecturePaper) }, LECTURE.map { (v, n) -> Choice(n, checked = v == set.lecturePaper) { set.lecturePaper = v; fill() } }))
             val used = Ai.used(act).filter { it.second > 0 }.sortedByDescending { it.second.toFloat() / Ladder.limits(it.first).second }
             if (used.isNotEmpty()) card(l, "Used today", *used.map { (m, n) -> meter(m, n, Ladder.limits(m).second) }.toTypedArray())
         }

@@ -41,7 +41,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
  * Saves each change the moment it happens, off the main thread and in order.
  * Nothing is really removed, only marked as deleted: undo stays cheap and sync can pass deletions on.
  */
-class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 13) {
+class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 14) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     init { Photos.app = context }
@@ -53,7 +53,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY, note TEXT, x TEXT, y TEXT, scale REAL, z REAL," +
             " kind INTEGER, color INTEGER, width REAL, pts BLOB, deleted INTEGER, updated INTEGER)")
         db.execSQL("CREATE INDEX item_note ON item(note, deleted, z)")
-        onUpgrade(db, 1, 13)
+        onUpgrade(db, 1, 14)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -103,6 +103,15 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         }
         // The problems found on a page, and what was worked out about them.
         if (old < 13) db.execSQL("CREATE TABLE maths(page TEXT PRIMARY KEY, note TEXT, text TEXT)")
+        if (old < 14) {
+            // AI notes are a note of their own that belongs to another one, its [host], and is never listed beside it.
+            db.execSQL("ALTER TABLE note ADD COLUMN host TEXT"); db.execSQL("CREATE INDEX note_host ON note(host)")
+            db.execSQL("CREATE TABLE course(note TEXT PRIMARY KEY, ai TEXT, auto INTEGER, run INTEGER, done INTEGER)")
+            // What each page or lecture says and its session (null: not sorted yet, 0: none), and the sessions written from them.
+            db.execSQL("CREATE TABLE leaf(page TEXT PRIMARY KEY, note TEXT, made INTEGER, text TEXT, ses INTEGER)"); db.execSQL("CREATE INDEX leaf_note ON leaf(note)")
+            db.execSQL("CREATE TABLE ses(note TEXT, n INTEGER, title TEXT, text TEXT, sum TEXT, made INTEGER, pages TEXT, items TEXT, links TEXT, leaves TEXT, PRIMARY KEY(note,n))")
+            db.execSQL("CREATE TABLE file(id TEXT PRIMARY KEY, name TEXT)")
+        }
     }
 
     private fun <T> ask(work: (SQLiteDatabase) -> T, done: (T) -> Unit) = io.execute { val r = work(writableDatabase); main.post { done(r) } }
@@ -114,7 +123,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
 
     // ---------------------------------------------------------------- library
 
-    private val folderSql = "SELECT id,name,(SELECT COUNT(*) FROM note WHERE folder=folder.id AND deleted=0),color,parent FROM folder WHERE deleted=0"
+    private val folderSql = "SELECT id,name,(SELECT COUNT(*) FROM note WHERE folder=folder.id AND deleted=0 AND host IS NULL),color,parent FROM folder WHERE deleted=0"
     private fun folder(c: Cursor) = FolderInfo(c.getString(0), c.getString(1), c.getInt(2), c.getInt(3), c.getString(4))
 
     fun library(where: Where, sort: Sort, favFirst: Boolean, done: (List<FolderInfo>, List<NoteInfo>) -> Unit) = ask({ db ->
@@ -142,7 +151,9 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             }
         }
         val order = (if (favFirst) "fav DESC," else "") + if (where is Where.Imported) "imported DESC" else sort.sql
-        folders to db.rawQuery("SELECT id,title,folder,kind,updated,created,fav,cover,locked FROM note WHERE $filter ORDER BY $order", args)
+        // What is found in AI notes is shown as the note they belong to.
+        val mine = if (where is Where.Search) "id IN (SELECT IFNULL(host,id) FROM note WHERE $filter) AND deleted=0" else "$filter AND host IS NULL"
+        folders to db.rawQuery("SELECT id,title,folder,kind,updated,created,fav,cover,locked FROM note WHERE $mine ORDER BY $order", args)
             .all { NoteInfo(it.getString(0), it.getString(1), it.getString(2), it.getInt(3), it.getLong(4), it.getLong(5), it.getInt(6) == 1, it.getString(7), it.getInt(8) == 1) }
     }) { (f, n) -> done(f, n) }
 
@@ -285,7 +296,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun said(id: String) = writableDatabase.execSQL("UPDATE sound SET said=1 WHERE id=? AND live=0", arrayOf(id))
 
     fun counts(done: (Counts) -> Unit) = ask({ db ->
-        fun n(w: String) = db.rawQuery("SELECT COUNT(*) FROM note WHERE $w", null).use { it.moveToFirst(); it.getInt(0) }
+        fun n(w: String) = db.rawQuery("SELECT COUNT(*) FROM note WHERE host IS NULL AND $w", null).use { it.moveToFirst(); it.getInt(0) }
         Counts(n("deleted=0"), n("deleted=0 AND locked=1"), n("deleted=0 AND imported>0"), n("deleted=1"), db.rawQuery("$folderSql ORDER BY name COLLATE NOCASE", null).all(::folder))
     }, done)
 
@@ -296,11 +307,12 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         return id
     }
 
-    fun rename(id: String, title: String) = run("UPDATE note SET title=? WHERE id=?", title, id)
+    fun rename(id: String, title: String) { run("UPDATE note SET title=? WHERE id=?", title, id); run("UPDATE note SET title=? WHERE host=?", aiTitle(title), id) }
+    private fun aiTitle(t: String) = "$t AI notes".trim()
     fun move(id: String, folder: String?) = run("UPDATE note SET folder=? WHERE id=?", folder, id)
-    fun lock(id: String, on: Boolean) = run("UPDATE note SET locked=? WHERE id=?", if (on) 1 else 0, id)
+    fun lock(id: String, on: Boolean) = run("UPDATE note SET locked=? WHERE id=? OR host=?", if (on) 1 else 0, id, id)
     fun locked(id: String, done: (Boolean) -> Unit) = ask({ db -> db.rawQuery("SELECT locked FROM note WHERE id=?", arrayOf(id)).use { it.moveToFirst() && it.getInt(0) == 1 } }, done)
-    fun trash(id: String, gone: Boolean) = run("UPDATE note SET deleted=? WHERE id=?", if (gone) 1 else 0, id)
+    fun trash(id: String, gone: Boolean) = run("UPDATE note SET deleted=? WHERE id=? OR host=?", if (gone) 1 else 0, id, id)
     fun favourite(id: String, on: Boolean) = run("UPDATE note SET fav=? WHERE id=?", if (on) 1 else 0, id)
     fun addFolder(name: String, parent: String?, color: Int = Ui.FOLDERS[0]): String {
         val id = UUID.randomUUID().toString()
@@ -335,8 +347,10 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     }
 
     /** Removes a note for good, with its ink and any PDF nothing else uses. */
-    fun purge(id: String) = io.execute {
+    fun purge(id: String): Unit = io.execute {
         val db = writableDatabase
+        for (a in db.rawQuery("SELECT id FROM note WHERE host=?", arrayOf(id)).all { it.getString(0) }) purge(a)
+        for (t in listOf("course", "leaf", "ses")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
         val pdfs = db.rawQuery("SELECT DISTINCT pdf FROM page WHERE note=? AND pdf IS NOT NULL", arrayOf(id)).all { it.getString(0) }
         val shots = (db.rawQuery("SELECT DISTINCT text FROM item WHERE note=? AND (kind&15)=$IMAGE", arrayOf(id)).all { it.getString(0).substringBefore('|') } + db.rawQuery("SELECT file FROM shot WHERE sound IN (SELECT id FROM sound WHERE note=?)", arrayOf(id)).all { it.getString(0) }).toSet()
         context.getSharedPreferences("asked", Context.MODE_PRIVATE).edit().remove(id).apply()
@@ -352,11 +366,89 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun removeFolder(id: String) = io.execute {
         val db = writableDatabase; val inside = "WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT folder.id FROM folder JOIN t ON folder.parent=t.id WHERE deleted=0) SELECT id FROM t"
         db.beginTransaction()
-        try { for (f in db.rawQuery(inside, arrayOf(id)).all { it.getString(0) }) { db.execSQL("UPDATE note SET deleted=1 WHERE deleted=0 AND folder=?", arrayOf(f)); db.execSQL("UPDATE folder SET deleted=1 WHERE id=?", arrayOf(f)) }; db.setTransactionSuccessful() } finally { db.endTransaction() }
+        try { for (f in db.rawQuery(inside, arrayOf(id)).all { it.getString(0) }) { db.execSQL("UPDATE note SET deleted=1 WHERE deleted=0 AND (folder=? OR host IN (SELECT id FROM note WHERE folder=?))", arrayOf(f, f)); db.execSQL("UPDATE folder SET deleted=1 WHERE id=?", arrayOf(f)) }; db.setTransactionSuccessful() } finally { db.endTransaction() }
     }
     fun moveFolder(id: String, parent: String?) = run("UPDATE folder SET parent=? WHERE id=?", parent, id)
 
     fun thumb(id: String) = File(File(context.filesDir, "thumb").apply { mkdirs() }, "$id.png")
+
+    // ---------------------------------------------------------------- AI notes of a subject
+
+    class Course(val note: String, val ai: String, val auto: Boolean, val run: Boolean, val done: Long)
+    /** One page of a note with something on it. [made] is when that last changed. */
+    class Sheet(val id: String, val number: Int, val pdf: String?, val pdfPage: Int, val file: String?, val made: Long, val ink: Boolean)
+    class Leaf(val page: String, val made: Long, val text: String, val ses: Int?)
+    /** A session as it stands in the AI notes: what was written, from what, and where it is. */
+    class Ses(val n: Int, val title: String, val text: String, val sum: String, val made: Long, val pages: List<String>, val items: Set<String>, val links: Map<String, String>, val leaves: Set<String>)
+
+    private fun course(c: Cursor) = Course(c.getString(0), c.getString(1), c.getInt(2) == 1, c.getInt(3) == 1, c.getLong(4))
+    private val courseSql = "SELECT course.note,ai,auto,run,done FROM course JOIN note ON note.id=course.note WHERE note.deleted=0"
+    fun course(note: String, done: (Course?) -> Unit) = ask({ courseNow(note) }, done)
+    /** The note that AI notes belong to, when [id] is such notes. */
+    fun host(id: String, done: (String?) -> Unit) = ask({ db -> db.rawQuery("SELECT host FROM note WHERE id=?", arrayOf(id)).use { if (it.moveToFirst()) it.getString(0) else null } }, done)
+    fun sessions(note: String, done: (List<Ses>) -> Unit) = ask({ sessionsNow(note) }, done)
+    fun fileName(id: String, name: String) = run("INSERT OR REPLACE INTO file VALUES(?,?)", id, name)
+    /** Turns AI notes on or off. They are made an empty note of their own the first time. */
+    fun wantCourse(note: String, auto: Boolean, run: Boolean, first: Page, done: (Course) -> Unit = {}) = ask({ db -> wantNow(note, auto, run, first) }, done)
+    // These run on the thread that asks.
+    fun courseNow(note: String) = writableDatabase.rawQuery("$courseSql AND course.note=?", arrayOf(note)).all(::course).firstOrNull()
+    fun courses() = writableDatabase.rawQuery("$courseSql AND (auto=1 OR run=1) ORDER BY run DESC, note.updated DESC", null).all(::course)
+    @Synchronized fun wantNow(note: String, auto: Boolean, run: Boolean, first: Page): Course { val db = writableDatabase; val now = System.currentTimeMillis()
+        if (courseNow(note) == null) { val ai = UUID.randomUUID().toString(); db.beginTransaction()
+            try { db.execSQL("INSERT INTO note(id,title,folder,kind,created,updated,imported,view,host,locked) SELECT ?,?,NULL,$PAGED,?,?,0,0,id,locked FROM note WHERE id=?", arrayOf<Any>(ai, aiTitle(db.rawQuery("SELECT title FROM note WHERE id=?", arrayOf(note)).use { if (it.moveToFirst()) it.getString(0) else "" }), now, now, note))
+                putPage(db, ai, 0, first, now); db.execSQL("INSERT OR REPLACE INTO course VALUES(?,?,0,0,0)", arrayOf(note, ai)); db.setTransactionSuccessful() } finally { db.endTransaction() } }
+        db.execSQL("UPDATE course SET auto=?, run=? WHERE note=?", arrayOf<Any>(if (auto) 1 else 0, if (run) 1 else 0, note)); return courseNow(note)!! }
+    fun ranCourse(note: String) = writableDatabase.execSQL("UPDATE course SET run=0, done=? WHERE note=?", arrayOf<Any>(System.currentTimeMillis(), note))
+    /** The first page of its own kind in a note, to make others like it. */
+    fun ownPage(note: String): Page? = pagesNow(note).lastOrNull { it.pdf == null || Styles.own(it.pdf) }
+    private fun pagesNow(note: String) = writableDatabase.rawQuery("SELECT id,h,paper,tint,pdf,pdfpage,mm,grow FROM page WHERE note=? AND deleted=0 ORDER BY ord", arrayOf(note))
+        .all { Page(it.getString(0), it.getDouble(1), it.getInt(2), it.getInt(3), it.getString(4), it.getInt(5), it.getDouble(6), it.getInt(7)) }
+    private fun putPage(db: SQLiteDatabase, note: String, n: Int, p: Page, now: Long) = db.execSQL("INSERT OR REPLACE INTO page VALUES(?,?,?,?,?,?,?,?,0,?,?,?)", arrayOf<Any?>(p.id, note, n, p.h, p.paper, p.tint, p.pdf, p.pdfPage, now, p.mm, p.grow))
+
+    fun sheets(note: String): List<Sheet> { var n = 0
+        return writableDatabase.rawQuery("SELECT page.id, pdf, pdfpage, (SELECT name FROM file WHERE file.id=pdf), IFNULL(MAX(item.updated),0), SUM(CASE WHEN item.deleted=0 THEN 1 ELSE 0 END) FROM page LEFT JOIN item ON item.page=page.id AND item.note=page.note WHERE page.note=? AND page.deleted=0 GROUP BY page.id ORDER BY ord", arrayOf(note))
+            .all { n++; Sheet(it.getString(0), n, it.getString(1)?.takeIf { f -> !Styles.own(f) }, it.getInt(2), it.getString(3), it.getLong(4), it.getInt(5) > 0) }.filter { it.pdf != null || it.ink } }
+    fun leaves(note: String): Map<String, Leaf> = writableDatabase.rawQuery("SELECT page,made,text,ses FROM leaf WHERE note=?", arrayOf(note)).all { Leaf(it.getString(0), it.getLong(1), it.getString(2), if (it.isNull(3)) null else it.getInt(3)) }.associateBy { it.page }
+    /** Keeps the session a page was in when it is read again. */
+    fun putLeaf(note: String, page: String, made: Long, text: String) = writableDatabase.execSQL("INSERT OR REPLACE INTO leaf SELECT ?,?,?,?,(SELECT ses FROM leaf WHERE page=?)", arrayOf<Any>(page, note, made, text, page))
+    fun sortLeaf(page: String, ses: Int) = writableDatabase.execSQL("UPDATE leaf SET ses=? WHERE page=?", arrayOf<Any>(ses, page))
+    fun sessionsNow(note: String): List<Ses> = writableDatabase.rawQuery("SELECT n,title,text,sum,made,pages,items,links,leaves FROM ses WHERE note=? ORDER BY n", arrayOf(note)).all { c ->
+        fun l(k: Int) = (c.getString(k) ?: "").split(',').filter { it.isNotEmpty() }
+        Ses(c.getInt(0), c.getString(1), c.getString(2) ?: "", c.getString(3) ?: "", c.getLong(4), l(5), l(6).toSet(), (c.getString(7) ?: "").split('\n').mapNotNull { x -> x.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap(), l(8).toSet()) }
+    fun putSes(note: String, s: Ses) = writableDatabase.execSQL("INSERT OR REPLACE INTO ses VALUES(?,?,?,?,?,?,?,?,?,?)", arrayOf<Any>(note, s.n, s.title, s.text, s.sum, s.made, s.pages.joinToString(","), s.items.joinToString(","), s.links.entries.joinToString("\n") { "${it.key}=${it.value}" }, s.leaves.joinToString(",")))
+    /** Whether anybody has written on, changed or removed something on these pages since they were made. */
+    fun touched(ai: String, s: Ses): Boolean { if (s.pages.isEmpty()) return false; val marks = s.pages.joinToString(",") { "?" }
+        val on = writableDatabase.rawQuery("SELECT id,updated,deleted FROM item WHERE note=? AND page IN ($marks)", arrayOf(ai) + s.pages).all { Triple(it.getString(0), it.getLong(1), it.getInt(2) == 1) }
+        return on.any { (id, at, gone) -> if (id in s.items) gone || at > s.made + 1000 else !gone } }
+    fun alive(ai: String, pages: List<String>): List<String> { val l = pagesNow(ai).map { it.id }.toSet(); return pages.filter { it in l } }
+    /** Puts new pages into AI notes, in place of [drop] and right after [after] (at the front when null). Says when that was. */
+    fun arrange(ai: String, drop: Set<String>, pages: List<Page>, items: List<Item>, after: String?): Long {
+        val db = writableDatabase; val now = System.currentTimeMillis(); val had = pagesNow(ai); val left = had.filter { it.id !in drop }.toMutableList(); left.addAll(if (after == null) 0 else left.indexOfFirst { it.id == after } + 1, pages)
+        db.beginTransaction()
+        try {
+            for (p in drop) { db.execSQL("UPDATE page SET deleted=1, updated=? WHERE id=?", arrayOf<Any>(now, p)); db.execSQL("UPDATE item SET deleted=1, updated=? WHERE note=? AND page=?", arrayOf<Any>(now, ai, p)) }
+            left.forEachIndexed { n, p -> putPage(db, ai, n, p, now) }
+            for (i in items) put(db, ai, i, now)
+            db.execSQL("UPDATE note SET updated=? WHERE id=?", arrayOf<Any>(now, ai)); db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        return now }
+    fun allPages(note: String) = pagesNow(note).map { it.id }
+    fun inked(note: String, page: String) = writableDatabase.rawQuery("SELECT 1 FROM item WHERE note=? AND page=? AND deleted=0 LIMIT 1", arrayOf(note, page)).use { it.moveToFirst() }
+    fun kind(note: String) = writableDatabase.rawQuery("SELECT kind FROM note WHERE id=?", arrayOf(note)).use { if (it.moveToFirst()) it.getInt(0) else -1 }
+    fun titleNow(note: String) = writableDatabase.rawQuery("SELECT title FROM note WHERE id=?", arrayOf(note)).use { if (it.moveToFirst()) it.getString(0) else "" }
+    /** A note with only what stands on some of its pages. */
+    fun part(note: String, pages: Set<String>): Export.Note { val items = pages.flatMap { p -> writableDatabase.rawQuery("SELECT id,x,y,scale,z,kind,color,width,pts,page,text,born FROM item WHERE note=? AND page=? AND deleted=0 ORDER BY z", arrayOf(note, p)).all(::item) }
+        return Export.Note("", PAGED, -1, pagesNow(note).filter { it.id in pages }, items) }
+    private fun item(c: Cursor) = Item(c.getString(0), Big.parse(c.getString(1)), Big.parse(c.getString(2)), c.getDouble(3), c.getDouble(4), c.getInt(5), c.getInt(6), c.getFloat(7), unpack(c.getBlob(8)), c.getString(9), c.getString(10), c.getLong(11))
+    private fun put(db: SQLiteDatabase, note: String, i: Item, now: Long) = db.insertWithOnConflict("item", null, ContentValues().apply {
+        put("id", i.id); put("note", note); put("x", i.x.toString()); put("y", i.y.toString())
+        put("scale", i.scale); put("z", i.z); put("kind", i.kind); put("color", i.color); put("page", i.page); put("text", i.text)
+        put("width", i.width); put("pts", pack(i.pts)); put("deleted", 0); put("updated", now); put("born", i.born)
+    }, SQLiteDatabase.CONFLICT_REPLACE)
+    /** When something on a note last changed, by whatever hand. */
+    fun changed(note: String) = writableDatabase.rawQuery("SELECT updated FROM note WHERE id=?", arrayOf(note)).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+    /** Finished lectures of a note, oldest first. */
+    fun talks(note: String): List<Pair<Sound, Taught>> = writableDatabase.rawQuery("$soundSql AND note=? AND live=0 AND id IN (SELECT sound FROM lesson WHERE done=1) ORDER BY began", arrayOf(note)).all(::sound).mapNotNull { x -> lesson(x.id, true)?.takeIf { l -> l.lines.any { !it.gap } }?.let { x to it } }
 
     // ---------------------------------------------------------------- one note
 
@@ -366,11 +458,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.beginTransaction()
         try {
             for (i in removed) db.execSQL("UPDATE item SET deleted=1, updated=? WHERE id=?", arrayOf<Any>(now, i.id))
-            for (i in added) db.insertWithOnConflict("item", null, ContentValues().apply {
-                put("id", i.id); put("note", note); put("x", i.x.toString()); put("y", i.y.toString())
-                put("scale", i.scale); put("z", i.z); put("kind", i.kind); put("color", i.color); put("page", i.page); put("text", i.text)
-                put("width", i.width); put("pts", pack(i.pts)); put("deleted", 0); put("updated", now); put("born", i.born)
-            }, SQLiteDatabase.CONFLICT_REPLACE)
+            for (i in added) put(db, note, i, now)
             db.execSQL("UPDATE note SET updated=? WHERE id=?", arrayOf<Any>(now, note))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
@@ -382,8 +470,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.beginTransaction()
         try {
             db.execSQL("UPDATE page SET deleted=1, updated=? WHERE note=?", arrayOf<Any>(now, note))
-            pages.forEachIndexed { n, p -> db.execSQL("INSERT OR REPLACE INTO page VALUES(?,?,?,?,?,?,?,?,0,?,?,?)",
-                arrayOf<Any?>(p.id, note, n, p.h, p.paper, p.tint, p.pdf, p.pdfPage, now, p.mm, p.grow)) }
+            pages.forEachIndexed { n, p -> putPage(db, note, n, p, now) }
             db.execSQL("UPDATE note SET updated=? WHERE id=?", arrayOf<Any>(now, note))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }

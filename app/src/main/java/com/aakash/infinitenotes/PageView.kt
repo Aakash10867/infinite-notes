@@ -102,7 +102,7 @@ class PageView(context: Context, private val store: Store) :
         private set
     private fun newPdfs() = Pdfs(context) { dry.invalidate(); onPicture() }
     var onPicture: () -> Unit = {}
-    private val paged get() = stack != null
+    val paged get() = stack != null
     /** Zoom at which a sheet fills the width. */
     private val fitScale get() = stack?.fit(width.toDouble(), height.toDouble()) ?: (width / PAGE_W)
     /** Zoom at which a pen writes as thick as its number says. Sideways the whole page is on screen, and lines shrink with it. */
@@ -172,8 +172,16 @@ class PageView(context: Context, private val store: Store) :
      * Shows another note in this same view. The live pen surface is never torn down between notes:
      * Android can crash if that happens while it is still drawing.
      */
+    /** What labels on this note lead to, by the label's item. */
+    var links: Map<String, String> = emptyMap()
+    var onLink: (String) -> Unit = {}
+    /** Reads the note again after something else has changed it, and stays at the same page. */
+    fun reload() { val id = note; val at = stack?.pages?.getOrNull(current)?.id; val into = stack?.let { (camera.y - Big.ZERO) - it.tops[current] } ?: 0.0; val zoomed = camera.scale; val had = links; note = ""; open(id); links = had
+        loadedOnce = { val n = stack?.pages?.indexOfFirst { it.id == at } ?: -1; if (n >= 0) { if (side) jump(n) else look(Camera(camera.x, Big.of(stack!!.tops[n] + into), zoomed)) } } }
+    private var loadedOnce: () -> Unit = {}
     fun open(id: String) {
         if (id == note) return
+        loadedOnce = {}; links = emptyMap()
         finishText(); unpick(); closePad(); opening?.end(); neat.close(); neat.calm(); maths.forget(); glides.clear()
         stopMotion(); removeCallbacks(sharpen); removeCallbacks(advance); removeCallbacks(held)
         wet.cancelUnfinishedStrokes(); pending.clear()
@@ -203,7 +211,7 @@ class PageView(context: Context, private val store: Store) :
             list.forEach { Ink.shape(it) }
             post { list.forEach { scene.add(it); nextZ = max(nextZ, it.z + 1) }; look(camera) }
         },
-        done = { post { if (view == ENDLESS) join(); loaded = true; grow(); onChange(); found?.let { found = null; show(it) } } })
+        done = { post { if (view == ENDLESS) join(); loaded = true; grow(); loadedOnce(); loadedOnce = {}; onChange(); found?.let { found = null; show(it) } } })
 
     private fun look(c: Camera) {
         val was = camera
@@ -1648,6 +1656,7 @@ class PageView(context: Context, private val store: Store) :
     }
 
     private fun tap(x: Float, y: Float) {
+        if (links.isNotEmpty()) scene.items.lastOrNull { i -> i.id in links && scene.k(i).let { k -> val m = 12 * dp / k; (x - scene.ox(i)) / k in i.left - m..i.right + m && (y - scene.oy(i)) / k in i.top - m..i.bottom + m } }?.let { onLink(links.getValue(it.id)); return }
         val ear = onInk; if (ear != null && tool != Tool.LASSO && tool != Tool.TEXT) scene.items.lastOrNull { i -> val k = scene.k(i); val lx = ((x - scene.ox(i)) / k).toFloat(); val ly = ((y - scene.oy(i)) / k).toFloat()
             !i.pictured && k > .02 && if (i.typed) lx in i.left..i.right && ly in i.top..i.bottom else Eraser.hits(i.pts, lx, ly, lx, ly, (14 * dp / k).toFloat() + i.width / 2) }?.let { if (ear(it)) return }
         if (paged) { val n = if (reading) -1 else gapAt(x, y, 9 * dp); if (n >= 0) { insertPage(n + 1); return } }

@@ -38,6 +38,9 @@ class MainActivity : Activity(), PenDesk {
     private var sheet: TitleSheet? = null
     private var folder: String? = null
     val folderNow get() = folder ?: ""
+    /** My notes and AI notes of one subject, and which of them is open. */
+    lateinit var sides: Sides
+        private set
     private lateinit var strip: FrameLayout
     private lateinit var tray: LinearLayout
     private lateinit var area: FrameLayout
@@ -102,6 +105,7 @@ class MainActivity : Activity(), PenDesk {
         area.addView(choices, FrameLayout.LayoutParams(-2, px(42)))
         area.addView(pill, FrameLayout.LayoutParams(px(95), px(44), Gravity.TOP or Gravity.END).apply { setMargins(0, px(10), px(12), 0) })
         val neat = NeatBar(this, page.neat) { t -> if (t.isNotEmpty()) say(t) else snack("Done", "Undo") { page.undo() } }
+        sides.area = area
         area.addView(neat, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(22) }); page.neat.onSweep = { neat.refresh(); if (::strip.isInitialized && ::toText.isInitialized) applyTools() }
         val findBar = FindBar(this, page.maths); area.addView(findBar, FrameLayout.LayoutParams(-2, px(48), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(24) })
         page.maths.store = store; page.maths.onAll = { page.maths.sums.firstOrNull { !it.solved }?.let { page.maths.choose(it); solver?.solveAll() } }
@@ -130,6 +134,7 @@ class MainActivity : Activity(), PenDesk {
         }
         page.isFocusableInTouchMode = true; page.defaultFocusHighlightEnabled = false
         page.onPicture = { pages?.redraw() }
+        page.onLink = { sides.follow(it) }; Course.desk = this
         show(state?.getString("note") ?: intent.getStringExtra("note") ?: "", if (state == null) intent.getStringExtra("find") else null)
     }
 
@@ -143,10 +148,10 @@ class MainActivity : Activity(), PenDesk {
 
     private fun show(note: String, find: String? = null) {
         if (finder != null) closeFinder(); if (::dock.isInitialized) dock.clear()
-        page.open(note); if (!find.isNullOrBlank()) store.hits(note, find) { if (page.note == note) page.show(it) };  lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
+        page.open(note); sides.at(note); if (!find.isNullOrBlank()) store.hits(note, find) { if (page.note == note) { if (it.isEmpty()) sides.search(find) else page.show(it) } };  lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
         sheet?.close()
         store.locked(note) { on -> if (page.note == note) sealed = on; if (on && page.note == note && Lock.passed != note) leave() }
-        store.title(note) { t, f, d -> if (page.note == note) { named(t); fav = f; folder = d } }
+        store.host(note) { h -> if (page.note == note) store.title(h ?: note) { t, f, d -> if (page.note == note) { named(t); fav = f; folder = d } } }
         read(false); if (::sounds.isInitialized) sounds.open(note)
         refresh()
     }
@@ -363,12 +368,12 @@ class MainActivity : Activity(), PenDesk {
     /** The title bar opens into a sheet with the large title, star and folder. */
     private fun openTitle() {
         if (sheet != null) return
-        val note = page.note
+        val note = sides.subject; val open = page.note
         store.counts { c ->
-            if (sheet != null || page.note != note) return@counts
+            if (sheet != null || page.note != open) return@counts
             sheet = TitleSheet(this, frame, savedTitle, fav, c.folders.find { it.id == folder }, store, note, { openStyle(title, cover = true) }) { t, f, d ->
                 sheet = null; if (t != savedTitle) store.rename(note, t)
-                if (page.note == note) { named(t); fav = f; folder = d }
+                if (page.note == open) { named(t); fav = f; folder = d }
             }.also { it.open() }
         }
     }
@@ -390,9 +395,9 @@ class MainActivity : Activity(), PenDesk {
         @Suppress("DEPRECATION") overridePendingTransition(R.anim.home_in, R.anim.note_out)
     }
 
-    override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.finishText(); page.save(); Reader.catchUp(applicationContext); sounds.leave() } }
+    override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.finishText(); page.save(); Reader.catchUp(applicationContext); sounds.leave(); Course.catchUp(applicationContext) } }
 
-    override fun onDestroy() { super.onDestroy(); if (::page.isInitialized) { page.pdfs.close(); sounds.close() } }
+    override fun onDestroy() { super.onDestroy(); if (Course.desk === this) Course.desk = null; if (::sides.isInitialized) sides.end(); if (::page.isInitialized) { page.pdfs.close(); sounds.close() } }
     override fun onRequestPermissionsResult(code: Int, what: Array<out String>, how: IntArray) { super.onRequestPermissionsResult(code, what, how); if (code == 16) sounds.allowed() }
 
     @Deprecated("Deprecated in Java")
@@ -436,10 +441,13 @@ class MainActivity : Activity(), PenDesk {
             gravity = Gravity.CENTER_VERTICAL; isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END; contentDescription = "Title"; setPadding(px(4), 0, px(8), 0)
             setOnClickListener { openTitle() }
         }
-        head.addView(title, LinearLayout.LayoutParams(0, -1, 1f))
+        sides = Sides(this, store, page, frame)
+        head.addView(LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setOnClickListener { openTitle() }; addView(title, LinearLayout.LayoutParams(-2, -1)); addView(sides.pill, LinearLayout.LayoutParams(-2, px(36)).apply { marginStart = px(4) })
+            addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ -> val w = r - l - px(96); if (w > 0 && title.maxWidth != w) title.post { title.maxWidth = w } } }, LinearLayout.LayoutParams(0, -1, 1f))
         readButton = iconButton(R.drawable.ic_read, "Reading mode", INK) { read(!page.reading) }.also { head.addView(it) }
         head.addView(iconButton(R.drawable.ic_plus, "Insert", INK) { insert(it) })
         soundButton = iconButton(R.drawable.ic_mic, "Recordings", INK) { sounds.list(it) }.also { head.addView(it) }
+        sides.list = iconButton(R.drawable.ic_list, "Sessions", INK) { sides.sessions(it) }.also { it.visibility = View.GONE; head.addView(it) }
         pagesButton = iconButton(R.drawable.ic_page_panel, "Pages", INK) { togglePages() }.also { head.addView(it) }
         head.addView(iconButton(R.drawable.ic_full, "Full screen", INK) { fullScreen(true) })
         head.addView(iconButton(R.drawable.ic_more, "More options", INK, 40) { more(it) })
@@ -514,6 +522,7 @@ class MainActivity : Activity(), PenDesk {
         say("Adding the PDF…")
         kotlin.concurrent.thread {
             val file = Pdfs.file(this, id)
+            runCatching { contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull()?.let { store.fileName(id, it.removeSuffix(".pdf")) }
             val made = runCatching {
                 contentResolver.openInputStream(uri)!!.use { a -> file.outputStream().use { a.copyTo(it) } }
                 val all = Pdfs.sheets(this, id)
@@ -549,9 +558,9 @@ class MainActivity : Activity(), PenDesk {
         Choice("Print") { export({ listOf(Export.pdf(this, it, print = true)) }) { Export.print(this, it[0]) } },
         if (page.canEnd) Choice("End page here") { page.endPage(); snack("Page ended", "Undo") { page.undo() } } else if (page.canContinue) Choice("Make infinite again") { page.makeInfinite() } else null,
         Choice("Note style") { openStyle(anchor) }, Choice("Page settings") { pageSettings(anchor) }, Choice("Settings") { settings(SettingsSheet.HOME) },
-        Choice(if (fav) "Remove from favourites" else "Add to favourites") { fav = !fav; store.favourite(page.note, fav) },
-        Choice(if (sealed) "Unlock note" else "Lock note") { val on = !sealed; Lock.set(this, store, listOf(page.note), on) { sealed = on; Lock.passed = page.note } },
-        Choice("Move to recycle bin") { store.trash(page.note, true); leave() }))
+        Choice(if (fav) "Remove from favourites" else "Add to favourites") { fav = !fav; store.favourite(sides.subject, fav) },
+        Choice(if (sealed) "Unlock note" else "Lock note") { val on = !sealed; Lock.set(this, store, listOf(sides.subject), on) { sealed = on; Lock.passed = page.note } },
+        Choice("Move to recycle bin") { store.trash(sides.subject, true); leave() }))
 
     /** Hides the tools; the pen then scrolls like a finger. */
     private fun read(on: Boolean) {
@@ -647,7 +656,9 @@ class MainActivity : Activity(), PenDesk {
     private lateinit var custom: View
     private fun applySettings() { page.hideStrip = set.hideStrip; page.hideBar = set.hideBar; arrange() }
     private fun settings(at: Int) { page.finishText(); page.unpick(); page.closePad(); SettingsSheet(this, frame, at) { applySettings() } }
-    override fun onResume() { super.onResume(); if (::custom.isInitialized) applySettings(); if (::sounds.isInitialized) sounds.come(); Speech.catchUp(applicationContext); Lecture.catchUp(applicationContext) }
+    override fun onResume() { super.onResume(); if (::custom.isInitialized) applySettings(); if (::sounds.isInitialized) sounds.come(); Speech.catchUp(applicationContext); Lecture.catchUp(applicationContext); if (::sides.isInitialized) sides.fresh(); Course.catchUp(applicationContext) }
+    /** Whether this note is open to be written on. */
+    fun writingIn(note: String) = hasWindowFocus() && page.note == note
 
     /** A short message with one thing to do about it. */
     fun snack(text: String, action: String, f: () -> Unit) = snack(text, listOf(action to f))

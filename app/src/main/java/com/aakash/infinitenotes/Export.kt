@@ -141,7 +141,7 @@ object Export {
     }
 
     /** A note, or one page of it, as pictures to be read: long pages are cut between lines and empty ones left out. */
-    fun reading(app: Context, note: Note, only: String? = null): List<Bitmap> {
+    @Synchronized fun reading(app: Context, note: Note, only: String? = null): List<Bitmap> {
         val n = ready(if (only == null) note else Note(note.title, note.kind, note.tint, note.pages.filter { it.id == only }, note.items.filter { it.page == only }), true)
         fun shot(w: Float, h: Float, f: (Canvas, Float) -> Unit): Bitmap {
             val s = minOf(5000f / max(w, h), kotlin.math.sqrt(4.5e6f / (w * h))); val b = Bitmap.createBitmap((w * s).toInt().coerceAtLeast(1), (h * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)

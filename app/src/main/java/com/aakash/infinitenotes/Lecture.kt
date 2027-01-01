@@ -94,7 +94,7 @@ object Lecture {
         index(store, s.note, s.id, all)
         val title = Lesson.title(short); if (s.title.isEmpty() && title.isNotEmpty()) store.nameSound(s.id, title)
         store.saveLesson(s.id, true, Store.Taught((if (last == null) emptyList() else listOf(Lesson.Line(0, Lesson.Kind.TOPIC, "Last time"), Lesson.Line(0, Lesson.Kind.POINT, last))) + (if (top.isEmpty()) emptyList() else listOf(Lesson.Line(0, Lesson.Kind.TOPIC, "In short")) + top) + all, s.length, title)); ready.keys.removeAll { it.startsWith(s.id) }
-        android.util.Log.i("AI", "notes finished: $title, ${all.size} lines"); tell()
+        android.util.Log.i("AI", "notes finished: $title, ${all.size} lines"); tell(); Course.spoken(app, s.note)
     }
 
     private fun index(store: Store, note: String, id: String, l: List<Lesson.Line>) = store.read("say:$note:notes:$id", l.filter { it.kind != Lesson.Kind.FLOW && it.kind != Lesson.Kind.GRAPH && it.text.isNotEmpty() }.map { Line(it.text, android.graphics.RectF(it.at.toFloat(), 0f, 0f, 0f)) })

@@ -67,7 +67,8 @@ object Ai {
     /** How often each model was asked today. */
     @Synchronized fun used(c: Context): List<Pair<String, Int>> = today(c).let { j -> j.keys().asSequence().map { it to j.getInt(it) }.toList() }
     private fun last(m: String): ArrayDeque<Long> { val q = minute.getOrPut(m) { ArrayDeque() }; val now = System.currentTimeMillis(); while (q.isNotEmpty() && now - q.first() > 60_000) q.removeFirst(); return q }
-    @Synchronized private fun room(c: Context, m: String): Boolean { val (rpm, rpd) = Ladder.limits(m); return System.currentTimeMillis() > prefs(c).getLong("rest $m", 0) && last(m).size < rpm && today(c).optInt(m) < rpd }
+    /** With [slow], only part of what a model gives in a minute and a day is used, so that there is always room for what is asked by hand. */
+    @Synchronized private fun room(c: Context, m: String, slow: Boolean = false): Boolean { val (rpm, rpd) = Ladder.limits(m).let { if (slow) maxOf(1, it.first * 2 / 5) to it.second * 3 / 5 else it }; return System.currentTimeMillis() > prefs(c).getLong("rest $m", 0) && last(m).size < rpm && today(c).optInt(m) < rpd }
     @Synchronized private fun count(c: Context, m: String) { last(m).addLast(System.currentTimeMillis()); val j = today(c); j.put(m, j.optInt(m) + 1); prefs(c).edit().putString("used", j.toString()).apply() }
     private fun rest(c: Context, m: String, secs: Int) = prefs(c).edit().putLong("rest $m", System.currentTimeMillis() + secs * 1000L).apply()
 
@@ -79,7 +80,7 @@ object Ai {
     /** An answer, and what the programs printed that the model ran on Google's side to get it; [out] is empty when none ran without an error. */
     class Answer(val text: String, val out: String, val model: String)
     /** Like [ask]; with [tool] the model may write a Python program and really run it. */
-    fun talk(c: Context, prompt: String, pictures: List<Bitmap> = emptyList(), hard: Boolean = false, brisk: Boolean = false, tool: Boolean = false, care: Boolean = false, most: Int = 145_000): Answer {
+    fun talk(c: Context, prompt: String, pictures: List<Bitmap> = emptyList(), hard: Boolean = false, brisk: Boolean = false, tool: Boolean = false, care: Boolean = false, most: Int = 145_000, slow: Boolean = false): Answer {
         val parts = JSONArray()
         for (b in pictures) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 88, it) }.let { Base64.encodeToString(it.toByteArray(), Base64.NO_WRAP) })))
         parts.put(JSONObject().put("text", prompt))
@@ -95,7 +96,7 @@ object Ai {
         // When every model is only out of breath for this minute, one short wait is enough.
         for (turn in 0..1) {
             for (m in all) {
-                if (!room(c, m)) continue
+                if (!room(c, m, slow)) continue
                 val began = System.currentTimeMillis(); count(c, m)
                 try {
                     val h = open(c, "gemini/models/$m:generateContent", if ("lite" in m) 60_000 else most); val body = if (m.startsWith("gemini-") && "lite" !in m) quick else easy

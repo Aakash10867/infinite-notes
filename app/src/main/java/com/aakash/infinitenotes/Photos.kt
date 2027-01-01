@@ -37,7 +37,8 @@ class Photo(val id: String, val crop: RectF = RectF(0f, 0f, 1f, 1f)) {
 /** Pictures placed on pages. Files are kept once and shared by copies; screen-sized versions are loaded as needed. */
 @SuppressLint("StaticFieldLeak")
 object Photos {
-    class Pic(val id: String, val w: Int, val h: Int)
+    /** A picture file, or with [crop] the part of it that is [w] by [h]. */
+    class Pic(val id: String, val w: Int, val h: Int, val crop: RectF? = null)
 
     lateinit var app: Context
     /** A picture that was missing on screen has been loaded. */
