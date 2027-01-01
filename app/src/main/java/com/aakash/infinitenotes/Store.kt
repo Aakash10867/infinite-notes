@@ -41,7 +41,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
  * Saves each change the moment it happens, off the main thread and in order.
  * Nothing is really removed, only marked as deleted: undo stays cheap and sync can pass deletions on.
  */
-class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 12) {
+class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 13) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     init { Photos.app = context }
@@ -53,7 +53,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY, note TEXT, x TEXT, y TEXT, scale REAL, z REAL," +
             " kind INTEGER, color INTEGER, width REAL, pts BLOB, deleted INTEGER, updated INTEGER)")
         db.execSQL("CREATE INDEX item_note ON item(note, deleted, z)")
-        onUpgrade(db, 1, 12)
+        onUpgrade(db, 1, 13)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -101,12 +101,16 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             db.execSQL("ALTER TABLE sound ADD COLUMN placed INTEGER NOT NULL DEFAULT 0"); db.execSQL("UPDATE sound SET placed=1 WHERE id IN (SELECT sound FROM lesson WHERE done=1)")
             db.execSQL("CREATE TABLE placing(sound TEXT, pages TEXT, items TEXT, spot TEXT)")
         }
+        // The problems found on a page, and what was worked out about them.
+        if (old < 13) db.execSQL("CREATE TABLE maths(page TEXT PRIMARY KEY, note TEXT, text TEXT)")
     }
 
     private fun <T> ask(work: (SQLiteDatabase) -> T, done: (T) -> Unit) = io.execute { val r = work(writableDatabase); main.post { done(r) } }
     private fun <T> Cursor.all(f: (Cursor) -> T): List<T> = use { val l = ArrayList<T>(); while (moveToNext()) l.add(f(this)); l }
     private fun run(sql: String, vararg a: Any?) = io.execute { writableDatabase.execSQL(sql, a) }
     fun background(f: () -> Unit) = io.execute(f)
+    fun maths(page: String, done: (String?) -> Unit) = ask({ db -> db.rawQuery("SELECT text FROM maths WHERE page=?", arrayOf(page)).use { if (it.moveToFirst()) it.getString(0) else null } }, done)
+    fun putMaths(page: String, note: String, text: String) = run("INSERT OR REPLACE INTO maths VALUES(?,?,?)", page, note, text)
 
     // ---------------------------------------------------------------- library
 
@@ -336,7 +340,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         val pdfs = db.rawQuery("SELECT DISTINCT pdf FROM page WHERE note=? AND pdf IS NOT NULL", arrayOf(id)).all { it.getString(0) }
         val shots = (db.rawQuery("SELECT DISTINCT text FROM item WHERE note=? AND (kind&15)=$IMAGE", arrayOf(id)).all { it.getString(0).substringBefore('|') } + db.rawQuery("SELECT file FROM shot WHERE sound IN (SELECT id FROM sound WHERE note=?)", arrayOf(id)).all { it.getString(0) }).toSet()
         context.getSharedPreferences("asked", Context.MODE_PRIVATE).edit().remove(id).apply()
-        for (t in listOf("item", "page")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
+        for (t in listOf("item", "page", "maths")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
         db.execSQL("UPDATE note SET deleted=2, title='' WHERE id=?", arrayOf(id))
         thumb(id).delete(); db.execSQL("DELETE FROM seen WHERE src LIKE ?", arrayOf("ink:$id:%")); db.execSQL("DELETE FROM seen WHERE src LIKE ?", arrayOf("say:$id:%"))
         for (s in db.rawQuery("SELECT id FROM sound WHERE note=?", arrayOf(id)).all { it.getString(0) }) { Sound.file(context, s).delete(); for (t in listOf("speech", "lesson", "shot", "placing")) db.execSQL("DELETE FROM $t WHERE sound=?", arrayOf(s)); db.execSQL("DELETE FROM sound WHERE id=?", arrayOf(s)) }

@@ -31,7 +31,10 @@ import kotlin.concurrent.thread
 
 /** The stars button's answers, in the same place as the notes of a lecture: down the right side, next to the page they are about. */
 @SuppressLint("ViewConstructor")
-class AssistPanel(private val act: MainActivity, private val host: FrameLayout, private val page: PageView, private val store: Store, private val task: Task, private val picked: List<Item>?, private val shot: android.graphics.Bitmap?, private val closed: () -> Unit) : LinearLayout(act) {
+class AssistPanel(private val act: MainActivity, private val host: FrameLayout, private val page: PageView, private val store: Store, private val task: Task, private val picked: List<Item>?, private val shot: android.graphics.Bitmap?, private val closed: () -> Unit) : LinearLayout(act), Side {
+    override val sideName get() = task.label; override val sideIcon get() = task.icon; override val sideWide get() = wide
+    override fun sideGone() { open = false; turn++; closed() }
+    val about get() = task
     enum class Task(val label: String, val icon: Int) { FORMAT("Auto format", R.drawable.ic_text_page), SUMMARY("Summarise", R.drawable.ic_summary), SPELLING("Spelling and grammar", R.drawable.ic_spelling), TRANSLATE("Translate", R.drawable.ic_translate), ASK("Ask this note", R.drawable.ic_ask) }
 
     private val note = page.note; private val set = Prefs.get(act); private val brain = Assist(act.applicationContext, note)
@@ -52,14 +55,14 @@ class AssistPanel(private val act: MainActivity, private val host: FrameLayout, 
     init {
         orientation = VERTICAL; setBackgroundColor(0xFF171717.toInt()); isClickable = true; elevation = 10 * dp; contentDescription = "Assist panel"
         addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(20), 0, px(8), 0); addView(ImageView(act).apply { setImageResource(R.drawable.ic_stars); imageTintList = ColorStateList.valueOf(0xFF8DB1FF.toInt()) }, LayoutParams(px(20), px(20)).apply { marginEnd = px(10) }); addView(act.label(task.label, 17f, bold = true), LayoutParams(0, -2, 1f))
-            if (task == Task.ASK) addView(act.iconButton(R.drawable.ic_trash, "Clear the chat", Ui.SOFT, 40, 11) { talk.clear(); keep(); chat() }); addView(act.iconButton(R.drawable.ic_close, "Close assist", Ui.TEXT, 40, 11) { close() }) }, LayoutParams(-1, px(58)))
+            if (task == Task.ASK) addView(act.iconButton(R.drawable.ic_trash, "Clear the chat", Ui.SOFT, 40, 11) { talk.clear(); keep(); chat() }); sideButtons(act, this@AssistPanel, "Close assist") { close() } }, LayoutParams(-1, px(58)))
         addView(HorizontalScrollView(act).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, LayoutParams(-1, -2)); addView(scroll, LayoutParams(-1, 0, 1f)); addView(foot, LayoutParams(-1, -2))
         // The keyboard lies over the window, so the panel makes room for it itself.
         if (Build.VERSION.SDK_INT >= 30) viewTreeObserver.addOnGlobalLayoutListener { val i = host.rootWindowInsets ?: return@addOnGlobalLayoutListener; val k = (i.getInsets(WindowInsets.Type.ime()).bottom - i.getInsets(WindowInsets.Type.systemBars()).bottom).coerceAtLeast(0); if (paddingBottom != k) { setPadding(0, 0, 0, k); post { if (task == Task.ASK) scroll.fullScroll(View.FOCUS_DOWN) } } }
     }
 
-    fun open(area: FrameLayout) { area.addView(this, FrameLayout.LayoutParams(wide, -1, Gravity.END)); translationX = wide.toFloat(); animate().translationX(0f).setDuration(320).setInterpolator(Ui.EASE).start(); if (task == Task.ASK) { load(); chat(); ask() } else start() }
-    fun close(now: Boolean = false) { if (!open) return; open = false; turn++; act.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0); closed(); if (now) { (parent as? ViewGroup)?.removeView(this); return }; animate().translationX(width.toFloat()).setDuration(240).setInterpolator(Ui.EASE).withEndAction { (parent as? ViewGroup)?.removeView(this) }.start() }
+    fun open() { act.dock.show(this); if (task == Task.ASK) { load(); chat(); ask() } else start() }
+    fun close(now: Boolean = false) { if (open) act.dock.drop(this, now) }
 
     // ---------------------------------------------------------------- pieces
 
@@ -72,7 +75,7 @@ class AssistPanel(private val act: MainActivity, private val host: FrameLayout, 
 
     /** Works off the main thread; an answer that is no longer wanted is dropped. */
     private fun <T> work(f: () -> T, done: (T) -> Unit) { val mine = ++turn; body.removeAllViews(); foot.removeAllViews(); body.addView(waiting())
-        thread(name = "assist") { val got = runCatching(f); post { if (!open || turn != mine) return@post; body.removeAllViews(); got.onSuccess(done).onFailure { android.util.Log.e("AI", "assist", it); body.addView(word((it as? Trouble)?.message ?: "This didn't work")); button("Try again", R.drawable.ic_redo) { start() } } } } }
+        thread(name = "assist") { val got = runCatching(f); post { if (!open || turn != mine) return@post; act.dock.ready(this); body.removeAllViews(); got.onSuccess(done).onFailure { android.util.Log.e("AI", "assist", it); body.addView(word((it as? Trouble)?.message ?: "This didn't work")); button("Try again", R.drawable.ic_redo) { start() } } } } }
 
     // ---------------------------------------------------------------- the tasks
 

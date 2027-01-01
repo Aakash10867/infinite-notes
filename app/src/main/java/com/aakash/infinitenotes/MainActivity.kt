@@ -104,7 +104,9 @@ class MainActivity : Activity(), PenDesk {
         val neat = NeatBar(this, page.neat) { t -> if (t.isNotEmpty()) say(t) else snack("Done", "Undo") { page.undo() } }
         area.addView(neat, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(22) }); page.neat.onSweep = { neat.refresh(); if (::strip.isInitialized && ::toText.isInitialized) applyTools() }
         val findBar = FindBar(this, page.maths); area.addView(findBar, FrameLayout.LayoutParams(-2, px(48), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(24) })
-        page.maths.onState = { findBar.refresh(); if (::strip.isInitialized && ::summer.isInitialized) applyTools() }; page.maths.onChosen = ::mathsOf
+        page.maths.store = store; page.maths.onAll = { page.maths.sums.firstOrNull { !it.solved }?.let { page.maths.choose(it); solver?.solveAll() } }
+        page.maths.onState = { findBar.refresh(); solver?.refresh(); if (::strip.isInitialized && ::summer.isInitialized) applyTools() }; page.maths.onChosen = ::mathsOf
+        dock = SideDock(this, area) { if (::strip.isInitialized && ::summer.isInitialized) applyTools() }
         sounds = SoundDesk(this, frame, area, page, store).also { root.addView(it.bar, LinearLayout.LayoutParams(-1, 0)) }
         root.addView(area, LinearLayout.LayoutParams(-1, 0, 1f))
         frame.addView(root)
@@ -140,7 +142,7 @@ class MainActivity : Activity(), PenDesk {
     }
 
     private fun show(note: String, find: String? = null) {
-        if (finder != null) closeFinder(); helper?.close(now = true); solver?.close(now = true)
+        if (finder != null) closeFinder(); if (::dock.isInitialized) dock.clear()
         page.open(note); if (!find.isNullOrBlank()) store.hits(note, find) { if (page.note == note) page.show(it) };  lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
         sheet?.close()
         store.locked(note) { on -> if (page.note == note) sealed = on; if (on && page.note == note && Lock.passed != note) leave() }
@@ -319,18 +321,22 @@ class MainActivity : Activity(), PenDesk {
         }
     }
 
-    private var helper: AssistPanel? = null
-    fun closeAssist() { helper?.close(); solver?.close() }
-    /** Looks for maths on this page; a second tap stops it, or closes the panel. */
+    lateinit var dock: SideDock; private set
+    /** Before something that needs the whole page: every window becomes small. */
+    fun closeAssist() { dock.open?.let { dock.tuck(it) } }
+    /** Shows the maths on this page; on the page it is open for, it makes the window small or large again. */
     private fun findMaths() {
-        if (page.maths.state != MathsFind.State.OFF) { page.maths.close(); return }; if (solver != null) { solver!!.close(); return }
-        choices.hide(); page.closePad(); page.finishText(); page.unpick(); page.neat.close(); helper?.close(); sounds.back(); page.maths.open()
+        val m = page.maths; val s = solver
+        if (m.state != MathsFind.State.OFF) { m.close(); return }
+        if (s != null && m.here) { if (dock.open === s) dock.tuck(s) else dock.show(s); return }
+        choices.hide(); page.closePad(); page.finishText(); page.unpick(); page.neat.close(); closeAssist(); m.open()
     }
-    private fun mathsOf(spot: MathsFind.Spot, shot: android.graphics.Bitmap) { helper?.close(now = true); solver?.close(now = true); page.maths.kept = spot; solver = MathsPanel(this, frame, page, spot, shot) { solver = null; applyTools() }.also { it.open(area) }; applyTools() }
+    private fun maths() = solver ?: MathsPanel(this, frame, page) { solver = null; applyTools() }.also { solver = it }
+    private fun mathsOf(s: Sum) { page.neat.close(); maths().let { dock.show(it); it.show(s) }; applyTools() }
     /** Opens the panel for one of the stars button's tasks, about the page or about what is selected. */
     private fun assist(task: AssistPanel.Task, chosen: List<Item>? = null) {
         val shot = if (chosen != null && chosen.any { !it.typed }) page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true) else null
-        page.finishText(); page.unpick(); choices.hide(); page.save(); sounds.back(); helper?.close(now = true); solver?.close(now = true); page.maths.close(); helper = AssistPanel(this, frame, page, store, task, chosen, shot) { helper = null }.also { it.open(area) }
+        page.finishText(); page.unpick(); choices.hide(); page.save(); page.maths.close(); dock.waiting.plus(dock.open).find { it is AssistPanel && it.about == task }?.let { dock.drop(it, now = true) }; AssistPanel(this, frame, page, store, task, chosen, shot) {}.open()
     }
     private fun assist(v: View) = Panel.menu(frame, v, AssistPanel.Task.entries.map { t -> Choice(t.label, t.icon) { assist(t) } } + listOf(
         Choice("Extract text", R.drawable.ic_scan) { extracts(v) }, Choice("AI settings", R.drawable.ic_settings) { settings(SettingsSheet.AI) }))
@@ -406,9 +412,7 @@ class MainActivity : Activity(), PenDesk {
             sheet != null -> sheet!!.close()
             finder != null -> closeFinder()
             page.maths.state != MathsFind.State.OFF -> page.maths.close()
-            solver != null -> if (!solver!!.back()) solver!!.close()
-            helper != null -> helper!!.close()
-            sounds.back() -> Unit
+            dock.back() -> Unit
             wheel != null -> { wheel!!.close(); wheel = null }
             cropper != null -> cropper!!.close(null)
             page.neat.sweep != null -> page.neat.close()
@@ -724,7 +728,7 @@ class MainActivity : Activity(), PenDesk {
         for ((t, v) in tools) { v.tip = kit.pen.tip; v.show(t == page.tool, when (t) { Tool.PEN -> kit.pen.color; Tool.HIGHLIGHTER -> kit.high.color; Tool.LASER -> kit.laserColor; Tool.STYLE -> kit.styleColor; else -> Color.WHITE }) }
         fun lit(v: ImageView, on: Boolean) { v.background = if (on) Ui.ripple(Ui.oval(0xFF505052.toInt()), px(17).toFloat()).let { android.graphics.drawable.InsetDrawable(it, px(5)) } else Ui.ripple(null, px(21).toFloat()); v.setPadding(px(11), px(11), px(11), px(11)) }
         lock.setImageResource(if (page.locked) R.drawable.ic_lock_page else R.drawable.ic_unlock_page); lit(lock, page.locked); lit(shapes, kit.fixShapes); lit(padButton, page.padOpen)
-        lit(clean, page.neat.sweep != null); lit(helping, kit.help); lit(toText, kit.toText); lit(summer, page.maths.state != MathsFind.State.OFF || solver != null)
+        lit(clean, page.neat.sweep != null); lit(helping, kit.help); lit(toText, kit.toText); lit(summer, page.maths.state != MathsFind.State.OFF || dock.open.let { it != null && it === solver })
         page.neat.let { it.guide = kit.helpGuide; it.align = kit.helpAlign; it.shape = kit.helpShape; it.text = kit.toText }; Reader.tongue = kit.tongue
 
         val writing = page.tool == Tool.PEN || page.tool == Tool.HIGHLIGHTER
@@ -919,7 +923,7 @@ class MainActivity : Activity(), PenDesk {
 
     /** Straightens handwriting or turns it into text: the whole page, or what was selected. */
     private fun tidy(some: List<com.aakash.infinitenotes.core.Item>?, way: Neat.Way) {
-        choices.hide(); page.closePad(); page.finishText(); page.unpick(); helper?.close(); solver?.close(); page.maths.close(); if (!page.neat.open(way, some)) say("No handwriting here")
+        choices.hide(); page.closePad(); page.finishText(); page.unpick(); closeAssist(); page.maths.close(); if (!page.neat.open(way, some)) say("No handwriting here")
         applyTools()
     }
 

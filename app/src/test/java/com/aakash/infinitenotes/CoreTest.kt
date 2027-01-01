@@ -369,4 +369,14 @@ class LassoTest {
         org.junit.Assert.assertEquals(listOf(100, 50, 140, 700), T.problems("PROBLEM words\n100 50 140 700 | \"A ball is dropped from 20 m\"")[0].box.toList()) }
     @org.junit.Test fun kindsAreUnderstood() { val k = { t: String -> com.aakash.infinitenotes.core.Tex.problems(t).map { it.kind } }
         org.junit.Assert.assertEquals(listOf("formula", "identity", "expression"), k("PROBLEM\nformula\n1 1 50 400 | F=ma\nPROBLEM\n60 1 90 400 | \"Show that\"\n100 1 150 400 | a=b\nPROBLEM\n200 1 250 400 | \\int x dx")) }
+
+    // ---- graphs
+
+    @org.junit.Test fun expressionsAreWorkedOut() { val C = com.aakash.infinitenotes.core.Calc; val f = { t: String -> C.of(t, listOf("x", "a")).at(doubleArrayOf(2.0, 3.0, 0.0, 0.0, 0.0, 0.0)) }; val eq = { a: Double, t: String -> org.junit.Assert.assertEquals(a, f(t), 1e-9) }
+        eq(7.0, "1+2*a"); eq(-4.0, "-x^2"); eq(512.0, "2^a^x"); eq(12.0, "2x a"); eq(0.25, "x^-2"); eq(1.0, "sin(pi/2)"); eq(10.0, "sum(k,1,4,k)"); eq(24.0, "4!"); eq(5.0, "|x-7|"); eq(-2.0, "(-8)^(1/3)"); eq(2.0, "log(100)"); eq(0.975002104851780, "phi(1.96)"); eq(1500.0, "1.5e3"); eq(5.0, "x+a"); eq(0.3989422804014327, "normal(0,0,1)")
+        var bad = 0; for (t in listOf("2+", "foo(2)", "q", "(1", "2 $ 3")) try { f(t) } catch (e: Exception) { bad++ }; org.junit.Assert.assertEquals(5, bad) }
+    @org.junit.Test fun graphsAreRead() { val G = com.aakash.infinitenotes.core.Graph; val g = G.of("TITLE: Parabola\nX: x | -4 | 4\nSLIDER: a = 1 | -3 | 3 | how steep\nCURVE: y | a*x^2 - 4\nCURVE: line | x\nIMPLICIT: circle | x^2+y^2=4\nCURVE: broken | foo(x)\nPOINT: P | 1 | a")!!
+        org.junit.Assert.assertEquals(3, g.curves.size); val m = g.marks(-4.0, 4.0, -6.0, 6.0); org.junit.Assert.assertEquals(2, m.count { it.what == "zero" && Math.abs(Math.abs(it.x) - 2) < 1e-6 }); org.junit.Assert.assertTrue(m.any { it.what == "lowest" && Math.abs(it.y + 4) < 1e-4 }); org.junit.Assert.assertEquals(2, m.count { it.what == "crossing" })
+        g.sliders[0].now = 2.0; org.junit.Assert.assertEquals(-2.0, g.y(g.curves[0], 1.0), 1e-9); org.junit.Assert.assertTrue(g.trace(g.curves[2], -4.0, 4.0, -4.0, 4.0).all { Math.abs(Math.hypot(it[0], it[1]) - 2) < .02 })
+        val t = G.of("X: x | -4 | 4\nCURVE: t | tan(x)")!!; val (a, b) = t.tall(-4.0, 4.0); org.junit.Assert.assertTrue("$a $b", b - a < 60); org.junit.Assert.assertEquals(3, t.trace(t.curves[0], -4.0, 4.0, a, b).size); org.junit.Assert.assertEquals(listOf(-4.0, -2.0, 0.0, 2.0, 4.0), G.ticks(-4.0, 4.0, 5)); org.junit.Assert.assertEquals("0.33", G.say(1 / 3.0, 20.0)); org.junit.Assert.assertTrue(G.of("NONE: no") == null) }
 }

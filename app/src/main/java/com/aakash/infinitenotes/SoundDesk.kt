@@ -130,7 +130,7 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
                 val say = when { !f.notes -> if (taping) "Lecture notes are off. Turn them on in AI settings" else ""; whole != null -> "There was nothing to note"; taping -> "Notes appear here every few minutes"; else -> trouble ?: "Making the notes…" }
                 panel?.teach(lesson, shots.associate { it.n to it.file }, say, !f.notes && !taping, whole != null, state, whole != null && !early && placings.any(page::holds))
                 // The professor points at something: a quiet offer to photograph it, once.
-                if (taping) lesson.lastOrNull { it.gap }?.let { g -> if (Tape.ms - g.at < 8 * 60_000 && asked.none { it.at == g.at }) { asked.add(g); if (panel?.notes != true) chip(g) } } } } }
+                if (taping) lesson.lastOrNull { it.gap }?.let { g -> if (Tape.ms - g.at < 8 * 60_000 && asked.none { it.at == g.at }) { asked.add(g); if (panel?.notes != true || act.dock.tucked(panel)) chip(g) } } } } }
 
     private fun unchip() { area.findViewWithTag<View>("chip")?.let { area.removeView(it) } }
     private fun chip(g: Lesson.Line) { area.findViewWithTag<View>("chip")?.let { area.removeView(it) }
@@ -145,7 +145,7 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
     fun shot(from: Uri) { val id = Tape.id ?: now?.id ?: return; val at = shotAt; val gap = shotGap; val app = act.applicationContext
         kotlin.concurrent.thread { val p = runCatching { Photos.take(from) }.getOrNull(); if (p == null) act.runOnUiThread { act.say("This photo can't be used") } else { Lecture.photo(app, id, at, p.id, gap); act.runOnUiThread { act.say("Added to the notes") } } } }
 
-    private fun tab(notes: Boolean) { val p = panel; if (p == null) openPanel(notes) else if (p.notes == notes) p.close() else { p.show(notes); if (notes) unchip() } }
+    private fun tab(notes: Boolean) { val p = panel; if (p == null) openPanel(notes) else if (act.dock.tucked(p)) { act.dock.show(p); p.show(notes); if (notes) unchip() } else if (p.notes == notes) p.close() else { p.show(notes); if (notes) unchip() } }
 
     /** Puts the finished notes of [q] at the end of the note, in place of earlier ones that nobody has touched. */
     private fun put(q: Sound, l: List<Lesson.Line>?, then: () -> Unit = {}) { val mine = note
@@ -225,9 +225,9 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
     /** Plays lecture number [n] of this note from a moment on. */
     fun hear(n: Int, at: Long) { val s = all.getOrNull(n) ?: return; choose(s); bar.postDelayed({ seek(at); if (player?.isPlaying != true) playOrPause() }, 400) }
     /** Shows the moment when something was said. */
-    fun reveal(sound: String, at: Long) { val s = all.find { it.id == sound } ?: return; if (now?.id != s.id) { halt(); now = s; loadSpeech() }; if (!shown) show(true); if (panel == null) openPanel(false) else panel?.show(false); bar.postDelayed({ seek(at) }, 350) }
+    fun reveal(sound: String, at: Long) { val s = all.find { it.id == sound } ?: return; if (now?.id != s.id) { halt(); now = s; loadSpeech() }; if (!shown) show(true); raise(false); bar.postDelayed({ seek(at) }, 350) }
 
-    fun back(): Boolean { val p = panel ?: return false; p.close(); return true }
+    private fun raise(notes: Boolean) { val p = panel; if (p == null) openPanel(notes) else { act.dock.show(p); p.show(notes) } }
     /** The bar stands still while another screen is in front. */
     private var away = false
     fun leave() { player?.let { if (it.isPlaying) playOrPause() }; away = true; bar.removeCallbacks(tick) }
@@ -289,10 +289,10 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
                         addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; val day = java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(s.began)); addView(act.label("$day  ·  ${Talk.clock(s.length)}", 13f, Ui.SOFT))
                             if (s.notes && !q.done) addView(act.label("  ·  Making notes", 13f, 0xFF8DB1FF.toInt())) }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(2) }) }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(4) })
                     addView(act.iconButton(R.drawable.ic_more, "Options for ${title(s)}", Ui.SOFT, 40, 10) { v -> Panel.menu(frame, v, listOfNotNull(
-                        Choice("Notes", R.drawable.ic_stars) { p.close(); choose(s); if (panel == null) openPanel(true) else panel?.show(true) }, Choice("Rename", R.drawable.ic_pen) { p.close(); rename(s) }, Choice("Share audio", R.drawable.ic_share) { share(s) },
+                        Choice("Notes", R.drawable.ic_stars) { p.close(); choose(s); raise(true) }, Choice("Rename", R.drawable.ic_pen) { p.close(); rename(s) }, Choice("Share audio", R.drawable.ic_share) { share(s) },
                         if (n == 0) Choice("Continue recording", R.drawable.ic_mic) { p.close(); record(s) } else null, if (n < l.size - 1) Choice("Join with the one before", R.drawable.ic_enter) { p.close(); join(l[n + 1].sound, s) } else null, Choice("Delete", R.drawable.ic_trash) { p.close(); drop(s) })) })
                     // It opens where its notes are; until they are in the note, beside it.
-                    setOnClickListener { p.close(); choose(s); if (there != null) { panel?.close(); page.goTo(there) } else if (panel == null) openPanel(true) else panel?.show(true) } }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(2) }) }
+                    setOnClickListener { p.close(); choose(s); if (there != null) { panel?.close(); page.goTo(there) } else raise(true) } }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(2) }) }
             p = Panel.at(frame, from, android.widget.ScrollView(act).apply { isVerticalScrollBarEnabled = false; addView(box) }, 380)
         }
     }
@@ -311,7 +311,7 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
             val t = if (panel?.notes == true) Lesson.plain(lesson) else says.joinToString("\n\n") { "${voices.name(voices.who(it.who))} (${Talk.clock(it.at)})\n${it.text}" }
             if (n == "Copy") { act.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Transcript", t)); act.say("Copied") }
             else act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null)) }) { panel = null }
-        act.closeAssist(); panel!!.show(notes); panel!!.open(area); if (notes) unchip(); loadSpeech(); if (Tape.id == null) panel!!.mark(position(), true)
+        panel!!.show(notes); panel!!.open(); if (notes) unchip(); loadSpeech(); if (Tape.id == null) panel!!.mark(position(), true)
     }
 
     private fun voiceMenu(v: View, n: Int) { val s = now ?: return; val every = says.map { it.who }.distinct(); val others = every.map { voices.who(it) }.distinct().filter { it != n }.sorted()
@@ -355,7 +355,9 @@ class TimeLine(c: Context, private val moved: (Long, Boolean) -> Unit) : View(c)
 
 /** What was said, by whom, down the right side. Tap words to hear them; tap a name to say who it is. */
 @SuppressLint("ViewConstructor")
-class SpeechPanel(c: Context, private val host: FrameLayout, private val sheet: LessonView, private val hear: (Long) -> Unit, private val who: (View, Int) -> Unit, private val more: (View) -> Unit, private val give: (String) -> Unit, private val closed: () -> Unit) : LinearLayout(c) {
+class SpeechPanel(c: Context, private val host: FrameLayout, private val sheet: LessonView, private val hear: (Long) -> Unit, private val who: (View, Int) -> Unit, private val more: (View) -> Unit, private val give: (String) -> Unit, private val closed: () -> Unit) : LinearLayout(c), Side {
+    override val sideName get() = if (notes) "Lecture notes" else "Transcript"; override val sideIcon get() = R.drawable.ic_mic; override val sideWide get() = wide
+    override fun sideGone() { if (!closing) { closing = true; closed() } }
     private val list = RecyclerView(c); private val state = c.label("", 13f, Ui.SOFT).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }; private val empty = c.label("", 15f, Ui.SOFT).apply { gravity = Gravity.CENTER; setPadding(px(30), px(50), px(30), 0) }
     private var says: List<Talk.Say<Int>> = emptyList(); private var voices = Voices("", null)
     private var turn = -1; private var word = -1; private var touched = 0L
@@ -392,7 +394,7 @@ class SpeechPanel(c: Context, private val host: FrameLayout, private val sheet: 
     init {
         orientation = VERTICAL; setBackgroundColor(0xFF171717.toInt()); isClickable = true; elevation = 10 * dp; contentDescription = "Transcript panel"
         addView(LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(8), 0, px(8), 0); addView(first); addView(second); addView(state, LayoutParams(0, -2, 1f).apply { marginStart = px(6) })
-            addView(more9); addView(c.iconButton(R.drawable.ic_copy, "Copy transcript", Ui.TEXT, 40, 10) { give("Copy") }); addView(c.iconButton(R.drawable.ic_share, "Share transcript", Ui.TEXT, 40, 10) { give("Share") }); addView(c.iconButton(R.drawable.ic_close, "Close transcript", Ui.TEXT, 40, 11) { close() }) }, LayoutParams(-1, px(58)))
+            addView(more9); addView(c.iconButton(R.drawable.ic_copy, "Copy transcript", Ui.TEXT, 40, 10) { give("Copy") }); addView(c.iconButton(R.drawable.ic_share, "Share transcript", Ui.TEXT, 40, 10) { give("Share") }); sideButtons(c as MainActivity, this@SpeechPanel, "Close transcript") { close() } }, LayoutParams(-1, px(58)))
         list.layoutManager = LinearLayoutManager(c); list.adapter = rows; list.itemAnimator = null; list.clipToPadding = false; list.setPadding(0, 0, 0, px(60)); addView(empty, LayoutParams(-1, -2)); addView(list, LayoutParams(-1, 0, 1f)); addView(sheet, LayoutParams(-1, 0, 1f))
         list.addOnScrollListener(object : RecyclerView.OnScrollListener() { override fun onScrollStateChanged(v: RecyclerView, s: Int) { if (s == RecyclerView.SCROLL_STATE_DRAGGING) touched = System.currentTimeMillis() } })
     }
@@ -412,9 +414,9 @@ class SpeechPanel(c: Context, private val host: FrameLayout, private val sheet: 
             override fun calculateSpeedPerPixel(m: android.util.DisplayMetrics) = 60f / m.densityDpi }.apply { targetPosition = t })
     }
 
-    fun open(parent: FrameLayout) { parent.addView(this, FrameLayout.LayoutParams(wide, -1, Gravity.END)); translationX = wide.toFloat(); animate().translationX(0f).setDuration(320).setInterpolator(Ui.EASE).start() }
+    fun open() = (context as MainActivity).dock.show(this)
     private var closing = false
-    fun close(now: Boolean = false) { if (closing) return; closing = true; closed(); if (now) { (parent as? ViewGroup)?.removeView(this); return }; animate().translationX(width.toFloat()).setDuration(240).setInterpolator(Ui.EASE).withEndAction { (parent as? ViewGroup)?.removeView(this) }.start() }
+    fun close(now: Boolean = false) { if (!closing) (context as MainActivity).dock.drop(this, now) }
 }
 
 /** One photo over the whole screen. A tap closes it. */

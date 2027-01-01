@@ -7,7 +7,7 @@ import com.aakash.infinitenotes.core.Tex
 
 /** Reads, solves, proves and checks maths. Everything here waits for the internet, so it never runs on the main thread. */
 class Solver(private val c: Context) {
-    enum class Job(val label: String) { SOLVE("Solve"), PROVE("Prove"), DERIVE("Derive"), CHECK("Check my work"), HINT("Hint"), EXPLAIN("Explain"), SUBJECT("Solve for"), SIMPLIFY("Simplify"), OTHER("Another way") }
+    enum class Job(val label: String) { SOLVE("Solve"), PROVE("Prove"), DERIVE("Derive"), CHECK("Check my work"), HINT("Hint"), EXPLAIN("Explain"), SUBJECT("Solve for"), SIMPLIFY("Simplify"), OTHER("Another way"), GRAPH("Graph"), PRACTICE("Practice") }
     enum class Truth { YES, NO, OPEN }
     /** What a program said about a result, and how it was tested. */
     class Verdict(val truth: Truth, val how: String)
@@ -15,9 +15,11 @@ class Solver(private val c: Context) {
 
     /** The jobs that make sense for a problem, the most likely first. */
     fun jobs(kind: String, rows: Int): List<Job> { val k = kind.lowercase()
-        val first = when { "work" in k -> listOf(Job.CHECK, Job.SOLVE, Job.HINT, Job.EXPLAIN); "ident" in k -> listOf(Job.PROVE, Job.HINT, Job.EXPLAIN); "formula" in k -> listOf(Job.DERIVE, Job.EXPLAIN, Job.SUBJECT)
-            "expr" in k -> listOf(Job.SOLVE, Job.HINT, Job.EXPLAIN, Job.SIMPLIFY); else -> listOf(Job.SOLVE, Job.HINT, Job.EXPLAIN) }
-        return (first + (if (rows > 1) listOf(Job.CHECK) else emptyList()) + listOf(Job.SOLVE, Job.PROVE, Job.DERIVE, Job.SUBJECT, Job.SIMPLIFY)).distinct() }
+        val first = when { "work" in k -> listOf(Job.CHECK, Job.SOLVE, Job.HINT, Job.EXPLAIN); "ident" in k -> listOf(Job.PROVE, Job.HINT, Job.EXPLAIN); "formula" in k -> listOf(Job.DERIVE, Job.EXPLAIN, Job.GRAPH, Job.SUBJECT)
+            "expr" in k -> listOf(Job.SOLVE, Job.HINT, Job.GRAPH, Job.EXPLAIN, Job.SIMPLIFY); "equ" in k || "system" in k -> listOf(Job.SOLVE, Job.GRAPH, Job.HINT, Job.EXPLAIN); else -> listOf(Job.SOLVE, Job.HINT, Job.EXPLAIN) }
+        return (first + (if (rows > 1) listOf(Job.CHECK) else emptyList()) + listOf(Job.PRACTICE, Job.GRAPH, Job.SOLVE, Job.PROVE, Job.DERIVE, Job.SUBJECT, Job.SIMPLIFY)).distinct() }
+    /** What "Solve all" does with a problem; null for a law that has nothing to solve. */
+    fun plain(kind: String): Job? = when { "work" in kind -> Job.CHECK; "ident" in kind -> Job.PROVE; "formula" in kind -> null; else -> Job.SOLVE }
 
     fun find(p: Bitmap): List<Tex.Problem> = Tex.problems(Ai.talk(c, FIND, listOf(p), care = true).text)
 
@@ -41,7 +43,7 @@ class Solver(private val c: Context) {
             Job.SUBJECT -> "Solve for \\($extra\\): make it stand alone on one side, step by step. Give all branches and the conditions, such as what must not be zero."
             Job.SIMPLIFY -> "Bring it to its simplest useful form, step by step. Do not solve for anything."
             Job.OTHER -> "Do it again with a clearly different method than before."
-            Job.CHECK -> error("see marks")
+            else -> error("has its own way")
         }
         val a = Ai.talk(c, "You are a careful teacher of mathematics, physics, statistics and finance at university level.\n\n" + head(rows, p != null) + story(past) + "\nWHAT TO DO\n$ask\n" + (if (job == Job.HINT || job == Job.EXPLAIN) "" else FORM) + FORMULAS, listOfNotNull(p), hard, brisk = hard && !deep, care = true, most = if (deep) 145_000 else 50_000)
         return Reply(tidy(a.text), a.text, a.model)
@@ -68,12 +70,25 @@ class Solver(private val c: Context) {
     }
 
     /** Goes through a student's own lines. Null for lines nothing was said about. */
-    fun marks(rows: List<Tex.Row>, p: Bitmap?, hard: Boolean): Pair<List<Mark>, Reply> {
-        val a = Ai.talk(c, head(rows, p != null) + "\n" + MARKS + FORMULAS, listOfNotNull(p), hard = hard, brisk = hard, tool = true, care = true); val out = ArrayList<Mark>(); val rest = ArrayList<String>()
-        for (l in a.text.lines()) { val m = Regex("""^\W*L(\d+)\s*[:|]?\s*(ok|wrong|after)\b\s*\|?\s*(.*)$""", RegexOption.IGNORE_CASE).find(l.trim()); if (m == null) { rest.add(l); continue }; val n = m.groupValues[1].toInt() - 1; if (n !in rows.indices) continue
+    fun marks(rows: List<Tex.Row>, p: Bitmap?, hard: Boolean): String = Ai.talk(c, head(rows, p != null) + "\n" + MARKS + FORMULAS, listOfNotNull(p), hard = hard, brisk = hard, tool = true, care = true).text
+    /** Takes the verdicts on single lines out of an answer; what is left is the rest of it. */
+    fun marks(rows: List<Tex.Row>, t: String): Pair<List<Mark>, Reply> {
+        val out = ArrayList<Mark>(); val rest = ArrayList<String>()
+        for (l in t.lines()) { val m = Regex("""^\W*L(\d+)\s*[:|]?\s*(ok|wrong|after)\b\s*\|?\s*(.*)$""", RegexOption.IGNORE_CASE).find(l.trim()); if (m == null) { rest.add(l); continue }; val n = m.groupValues[1].toInt() - 1; if (n !in rows.indices) continue
             val f = m.groupValues[3].split(" | "); out.add(Mark(n, when (m.groupValues[2].lowercase()) { "ok" -> Mark.FINE; "wrong" -> Mark.WRONG; else -> Mark.AFTER }, Maths.tidy(f[0].trim()), f.getOrElse(1) { "" }.trim().removePrefix("\\(").removeSuffix("\\)").trim())) }
-        return out.filter { !rows[it.line].words || it.state == Mark.WRONG } to Reply(tidy(rest.joinToString("\n")), a.text, a.model)
+        return out.filter { !rows[it.line].words || it.state == Mark.WRONG } to reply(rest.joinToString("\n"))
     }
+    fun reply(t: String) = Reply(tidy(t), t, "")
+
+    /** Describes what can be drawn, in a form the tablet works out itself. */
+    fun graph(rows: List<Tex.Row>, p: Bitmap?, wish: String): String = Ai.talk(c, head(rows, p != null) + "\n" + GRAPH + (if (wish.isEmpty()) "" else "\nThe student wants: $wish"), listOfNotNull(p), care = true).text
+
+    /** A new problem like this one, with its solution. */
+    fun practice(rows: List<Tex.Row>, level: String, past: List<String>): String = Ai.talk(c, head(rows, false) + "\n" + PRACTICE.replace("[LEVEL]", when (level) { "easier" -> "clearly easier than the last one"; "harder" -> "clearly harder than the last one: one more idea or one more step"; else -> "about as hard as this one" }) + (if (past.isEmpty()) "" else "\nThese were given already, so make a different one:\n" + past.takeLast(4).joinToString("\n---\n")) + FORMULAS, care = true).text
+    /** The problem and its solution, apart. */
+    fun practice(t: String): Pair<List<Tex.Row>, Reply>? { val k = Regex("""(?m)^\W*SOLUTION\W*$""").find(t) ?: return null
+        val rows = tidy(t.substring(0, k.range.first).lines().filter { !Regex("""^\W*PROBLEM\W*$""").matches(it) && it.isNotBlank() }.joinToString("\n")).map { l -> Tex.Row(intArrayOf(0, 0, 1000, 1000), l.text, emptyMap(), l.kind != Lesson.Kind.MATHS) }
+        val r = reply(t.substring(k.range.last + 1)); return if (rows.isEmpty() || r.lines.isEmpty()) null else rows to r }
 
     /** "Answer: x^2" keeps its word in front. */
     private fun bare(t: String): String { val k = Regex("""^[A-Z][a-z]+: """).find(t)?.value ?: ""; val x = t.removePrefix(k).trim(); return k + if (k.isNotEmpty() && Tex.bare(x)) "\\(${x.trimEnd('.')}\\)" else Tex.mark(x) }
@@ -90,6 +105,15 @@ class Solver(private val c: Context) {
             "Copy exactly what is there, mistakes too. Never solve, continue or correct anything.\n" +
             "Look twice at symbols that are easily mixed up, such as a sum and an integral sign, x and a times sign, l and 1, nu and v, partial and d. When you are really not sure of one, add under that line: ? the symbol as you wrote it | what else it could be | another possibility\n" +
             "If there is nothing of the kind on the page, answer only NONE. No other words."
+        private const val GRAPH = "Make the most useful graph for this. The program that draws it works everything out itself, so describe it exactly in these lines and write nothing else:\n" +
+            "TITLE: a few words\nX: name and unit of the horizontal axis | from | to\nY: name and unit of the vertical axis | from | to   (leave the range out unless it matters)\n" +
+            "SLIDER: a = 1 | smallest | largest | what it is\nCURVE: short name | formula in x\nIMPLICIT: short name | left side = right side, in x and y\nPARAMETRIC: short name | x in t | y in t | t from | t to\nPOINT: short name | x | y\n" +
+            "Write formulas in plain text, never LaTeX: * for every multiplication, / ^ ( ), sqrt, exp, ln, log (base 10), sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, abs, min(a,b), max(a,b), if(c,a,b) for a when c > 0 and otherwise b, gamma, phi (the normal distribution function), normal(x,mean,sd), sum(k,1,n,term), ! and the constants pi and e.\n" +
+            "The variable on the horizontal axis is always called x in the formulas, whatever it is in the problem, and the vertical one y. Every other letter needs a SLIDER with a sensible starting value and range; a slider's name is letters and digits only, such as m1. Numbers that the problem gives become the starting values, so that the student can play with them; at most 5 sliders.\n" +
+            "For an equation to be solved, draw both sides as two curves, or one side minus the other if the right side is 0, and mark the solutions as POINTs only if they stay right when a slider moves. For an integral draw the function and its limits. For a law draw how the result depends on the most interesting quantity. Choose the range so that what matters is in view.\n" +
+            "If there is nothing sensible to draw, answer only NONE: and why, in one short sentence."
+        private const val PRACTICE = "Make one new problem that trains the same idea, [LEVEL]. Change the numbers and the setting, and make sure that it comes out cleanly. Work it out fully before you write it down.\n" +
+            "Answer like this:\nPROBLEM\nthe problem as a student would get it: lines starting with \"= \" for sentences and \"$ \" for a formula alone on its line\nSOLUTION\n! Answer: the result\nthen the steps, each line starting with \"- \" for a reason in a few words or \"$ \" for a formula alone on its line.\n"
         private const val VERIFY = "Find out with a Python program whether this result is right. Do not trust it.\n" +
             "Write the program so that it computes: solve the problem again with sympy, or put the result back into the original problem, or compare both sides at several random points with mpmath to 15 digits, whichever tests it best. For something said to be proven, test the statement itself, both symbolically and at random points inside its conditions; for something said to be false, compute the counterexample. Use the units and numbers of the problem. Compare within a sensible rounding of the result that is given. Check that no solution is missing and none is extra.\n" +
             "The program must decide by a comparison and print as its last line VERDICT: TRUE if the result holds, VERDICT: FALSE if it does not, or VERDICT: UNKNOWN if it could not be computed. Never print a verdict that was not computed.\n" +

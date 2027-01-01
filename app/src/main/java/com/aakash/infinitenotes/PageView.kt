@@ -174,7 +174,7 @@ class PageView(context: Context, private val store: Store) :
      */
     fun open(id: String) {
         if (id == note) return
-        finishText(); unpick(); closePad(); opening?.end(); neat.close(); neat.calm(); maths.close(); maths.kept = null; glides.clear()
+        finishText(); unpick(); closePad(); opening?.end(); neat.close(); neat.calm(); maths.forget(); glides.clear()
         stopMotion(); removeCallbacks(sharpen); removeCallbacks(advance); removeCallbacks(held)
         wet.cancelUnfinishedStrokes(); pending.clear()
         inkId = null; erasing = false; penTap = -1; fingers = 0; pull = 0f
@@ -440,7 +440,7 @@ class PageView(context: Context, private val store: Store) :
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (neat.sweep != null && neat.touch(ev)) return true
-        if (maths.state != MathsFind.State.OFF && maths.touch(ev)) return true
+        if (maths.touch(ev)) return true
         val type = ev.getToolType(ev.actionIndex)
         val stylus = !reading && (type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER)
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -919,6 +919,8 @@ class PageView(context: Context, private val store: Store) :
 
     /** Whether notes put there are still in this note. */
     fun holds(p: Store.Placing) = if (p.pages.isNotEmpty()) stack?.pages?.any { it.id == p.pages[0] } == true else scene.items.any { it.id in p.items }
+    /** Moves the page by so many pixels, as far as there is page. */
+    fun nudge(dy: Float) { val to = Camera(camera.x, camera.y + Big.of(dy / camera.scale), camera.scale); flyTo(stack?.bound(to, width.toDouble(), usable.toDouble()) ?: to, keep = false) }
     fun goTo(p: Store.Placing) {
         val f = p.spot.split('|'); val st = stack
         if (st == null) { if (f.size == 3) flyTo(Camera(Big.parse(f[0]) + Big.of(-width * .07 / f[2].toDouble()), Big.parse(f[1]) + Big.of(-height * .06 / f[2].toDouble()), f[2].toDouble())); return }
