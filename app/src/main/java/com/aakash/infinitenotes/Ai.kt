@@ -93,10 +93,12 @@ object Ai {
         val quick = if (brisk) plain.put("generationConfig", level("low")).toString().toByteArray() else plain.toString().toByteArray()
         var offline = false
         val all = try { Ladder.order(models(c), hard) } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { throw Trouble("The server isn't answering") }
+        // Somebody who is waiting shouldn't wait for one slow model after the other.
+        var hurry = false
         // When every model is only out of breath for this minute, one short wait is enough.
         for (turn in 0..1) {
             for (m in all) {
-                if (!room(c, m, slow)) continue
+                if (hurry && "lite" !in m || !room(c, m, slow)) continue
                 val began = System.currentTimeMillis(); count(c, m)
                 try {
                     val h = open(c, "gemini/models/$m:generateContent", if ("lite" in m) 60_000 else most); val body = if (m.startsWith("gemini-") && "lite" !in m) quick else easy
@@ -109,7 +111,7 @@ object Ai {
                     if (tool && code == 400) { Log.i("AI", "$m runs no programs"); continue }
                     // One that is too slow today would be too slow for the next part as well.
                     rest(c, m, if (brisk && code in 502..504) 900 else Ladder.rest(code, t))
-                } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { Log.i("AI", "$m ${e.javaClass.simpleName}"); offline = true; rest(c, m, if (brisk && e is java.net.SocketTimeoutException) 900 else 20) }
+                } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { Log.i("AI", "$m ${e.javaClass.simpleName}"); offline = true; if (most < 145_000 && e is java.net.SocketTimeoutException) hurry = true; rest(c, m, if (brisk && e is java.net.SocketTimeoutException) 900 else 20) }
             }
             if (turn == 0 && all.isNotEmpty()) Thread.sleep(21_000)
         }
