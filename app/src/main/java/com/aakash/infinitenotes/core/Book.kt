@@ -70,7 +70,7 @@ object Book {
     data class Src(val page: Int = 0, val talk: Int = 0, val at: Long = 0) { val own get() = page == 0 && talk == 0 }
     class Row(val line: Lesson.Line, val from: List<Src>)
 
-    private val TAIL = Regex("""\s*\{\s*((?:\+|p\s*\d+|L\s*\d+(?:\s+[\d:]+)?)(?:\s*[,;]\s*(?:\+|p?\s*\d+|L\s*\d+(?:\s+[\d:]+)?))*)\s*}\s*""", RegexOption.IGNORE_CASE)
+    private val TAIL = Regex("""\s*\{\s*((?:\+|p\s*\d+|L\s*\d+(?:\s+[\d:]+)?)(?:\s*[,;]\s*(?:\+|p?\s*\d+|L\s*\d+(?:\s+[\d:]+)?))*)\s*\}\s*""", RegexOption.IGNORE_CASE)
     private fun ms(t: String) = t.split(':').fold(0L) { a, x -> a * 60 + (x.toLongOrNull() ?: 0) } * 1000
 
     fun row(line: String): Row? {
