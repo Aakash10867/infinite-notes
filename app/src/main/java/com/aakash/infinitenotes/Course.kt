@@ -57,8 +57,10 @@ object Course {
     // ---- starting and stopping
 
     /** Makes AI notes for [note] now, and from then on by themselves. */
-    fun make(app: Context, note: String, done: (Store.Course) -> Unit = {}) { val store = Store.get(app); store.background { val c = store.wantNow(note, true, true, first(app, store, note)); main.post { done(c); catchUp(app); tell() } } }
-    fun stop(app: Context, note: String) { val store = Store.get(app); store.background { store.courseNow(note)?.let { store.wantNow(note, false, false, Page("")) }; main.post { tell() } } }
+    fun make(app: Context, note: String, done: (Store.Course) -> Unit = {}) { val store = Store.get(app); store.background { val c = store.wantNow(note, true, true, first(app, store, note)); main.post { if (halted) { halted = false; if (busy) CourseService.start(app.applicationContext) }; done(c); catchUp(app); tell() } } }
+    /** Stops at once. An answer that is still on its way is thrown away when it comes. */
+    fun stop(app: Context, note: String) { val store = Store.get(app); store.background { store.courseNow(note)?.let { store.wantNow(note, false, false, Page("")) }; main.post { if (now?.note == note) { halted = true; now = null }; tell() } } }
+    @Volatile var halted = false; private set
     fun auto(app: Context, note: String, on: Boolean) { val store = Store.get(app); store.background { store.courseNow(note)?.let { store.wantNow(note, on, it.run && on, Page("")) }; main.post { tell(); if (on) catchUp(app) } } }
     /** A lecture of this note has its finished notes: they belong into the AI notes. */
     fun spoken(app: Context, note: String) { if (Prefs.get(app).lectureHere) return; val store = Store.get(app); store.background { val c = store.courseNow(note); if (store.kind(note) == PAGED && (c == null || c.auto)) { store.wantNow(note, true, true, first(app, store, note)); main.post { catchUp(app) } } } }
@@ -74,7 +76,7 @@ object Course {
                 try { val store = Store.get(c); while (true) { val next = next(store) ?: break; trouble = null; main.post { CourseService.start(c) }; val fresh = run(c, store, next); store.ranCourse(next.note); now = null; tell(); if (fresh) CourseService.ready(c, next, store) } }
                 catch (e: Halt) { }
                 catch (e: Exception) { Log.e("AI", "course", e); trouble = (e as? Trouble)?.message ?: "Something went wrong. Trying again later"; failed = true }
-                now = null; again = synchronized(this) { (more && !failed).also { more = false; busy = it } }; if (failed) later(c)
+                now = null; halted = false; again = synchronized(this) { (more && !failed).also { more = false; busy = it } }; if (failed) later(c)
                 if (!again && !failed) { planned = 0; CourseJob.done(c) }
             } while (again)
             tell() } }
@@ -100,7 +102,7 @@ object Course {
     private fun ask(app: Context, store: Store, note: String, prompt: String, pics: List<Bitmap> = emptyList(), hard: Boolean = false, care: Boolean = false): String { var turn = 0
         while (true) { val wait = asked + pace - System.currentTimeMillis(); if (wait > 0) Thread.sleep(wait); check(store, note); asked = System.currentTimeMillis()
             if (asked - planned > 5 * 60_000) { planned = asked; CourseJob.plan(app, 15 * 60_000L) }
-            try { return Ai.talk(app, prompt, pics, hard = hard, brisk = hard, care = care, slow = true).text.also { trouble = null } }
+            try { return Ai.talk(app, prompt, pics, hard = hard, brisk = hard, care = care, slow = true).text.also { trouble = null; check(store, note) } }
             catch (e: Trouble) { trouble = e.message; tell(); if (turn++ >= 3) throw e; Log.i("AI", "course waits: ${e.message}"); for (k in 0 until 9 * turn) { Thread.sleep(pace / 3 + 1000); check(store, note) } } } }
 
     private fun prompt(app: Context, name: String) = app.assets.open(name).use { it.readBytes().toString(Charsets.UTF_8) }
@@ -182,7 +184,7 @@ object Course {
         val figs = ArrayList<Shown>(); for ((sh, l) in w.sheets) for (f in l.figs) if (figs.size < 45) figs.add(Shown(sh, f, null, "p${sh.number}: ${f.what}"))
         val lectures = w.talks.map { (k, sound, t) -> val no = HashMap<Int, Int>(); for (x in store.shots(sound.id)) { figs.add(Shown(null, null, x.file, "L$k ${Talk.clock(x.at)}: photo from the class")); no[x.n] = figs.size }
             "LECTURE L$k \"${sound.title.ifEmpty { t.title }}\"\n" + t.lines.filter { !it.gap }.joinToString("\n") { Lesson.write(Lesson.Line(it.at, it.kind, it.text, no[it.photo] ?: 0)) } }
-        val outline = store.leaves(note).values.filter { it.text.startsWith("kind: outline") }.joinToString("\n") { it.text }.let { o -> Regex("(?i)(?:^|\\n)(?:\\W*${s.n}\\b|[^\\n]*session ${s.n}\\b)[^\\n]*").findAll(o).take(4).joinToString("") { it.value }.take(900) }
+        val outline = store.leaves(note).values.filter { it.text.startsWith("kind: outline") }.joinToString("\n") { it.text }.let { o -> Regex("(?i)(?:^|\\n)\\W*(?:session\\s*)?${s.n}\\b[^\\n]*").findAll(o).take(4).joinToString("") { it.value }.take(900) }
         val pages = w.sheets.map { (sh, l) -> "PAGE p${sh.number} (${when { l.kind == "writing" -> "his handwriting"; l.kind == "photo" -> "photo"; sh.pdf != null -> "slide"; else -> l.kind }}) ${l.title}\n${l.text}" }
         val parts = ArrayList<List<String>>(); var at = ArrayList<String>(); for (p in lectures + pages) { if (at.isNotEmpty() && at.sumOf { it.length } + p.length > 60_000) { parts.add(at); at = ArrayList() }; at.add(p) }; if (at.isNotEmpty()) parts.add(at)
         val out = ArrayList<Book.Row>()
@@ -257,7 +259,7 @@ object Course {
 /** Keeps the app alive while AI notes are made, with one silent line among the notifications. */
 class CourseService : android.app.Service() {
     private var lock: PowerManager.WakeLock? = null
-    private val change: () -> Unit = { if (!Course.going) end() else getSystemService(NotificationManager::class.java).notify(ID, line()) }
+    private val change: () -> Unit = { if (!Course.going || Course.halted) end() else getSystemService(NotificationManager::class.java).notify(ID, line()) }
     private fun end() { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(i: Intent?, flags: Int, start: Int): Int {
