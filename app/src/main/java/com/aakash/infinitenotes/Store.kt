@@ -41,7 +41,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
  * Saves each change the moment it happens, off the main thread and in order.
  * Nothing is really removed, only marked as deleted: undo stays cheap and sync can pass deletions on.
  */
-class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 15) {
+class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 16) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     init { Photos.app = context }
@@ -53,7 +53,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY, note TEXT, x TEXT, y TEXT, scale REAL, z REAL," +
             " kind INTEGER, color INTEGER, width REAL, pts BLOB, deleted INTEGER, updated INTEGER)")
         db.execSQL("CREATE INDEX item_note ON item(note, deleted, z)")
-        onUpgrade(db, 1, 15)
+        onUpgrade(db, 1, 16)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -111,6 +111,10 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             db.execSQL("CREATE TABLE leaf(page TEXT PRIMARY KEY, note TEXT, made INTEGER, text TEXT, ses INTEGER)"); db.execSQL("CREATE INDEX leaf_note ON leaf(note)")
             db.execSQL("CREATE TABLE ses(note TEXT, n INTEGER, title TEXT, text TEXT, sum TEXT, made INTEGER, pages TEXT, items TEXT, links TEXT, leaves TEXT, PRIMARY KEY(note,n))")
             db.execSQL("CREATE TABLE file(id TEXT PRIMARY KEY, name TEXT)")
+        }
+        if (old < 16) {
+            // Quizzes and exams as they were left or handed in (state 0, 1), and checked assignments (2). Old papers and other files that guide the questions.
+            db.execSQL("CREATE TABLE IF NOT EXISTS paper(id TEXT PRIMARY KEY, note TEXT, made INTEGER, state INTEGER, text TEXT)"); db.execSQL("CREATE TABLE IF NOT EXISTS guide(id TEXT PRIMARY KEY, note TEXT, name TEXT, made INTEGER, text TEXT)")
         }
         if (old < 15) {
             // Sessions stand in the order of [rank]. mark: 1 a guest's, 2 only a guess, 4 settled by hand. What the outline plans is null until it has been looked for.
@@ -317,6 +321,19 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     /** A PDF that is only being read: a note nobody sees until it is added to the others. */
     fun draft(title: String, pages: List<Page>, view: Int): String { val id = create(PAGED, title, null, pages, view = view); run("UPDATE note SET deleted=$DRAFT WHERE id=?", id); return id }
     fun isDraft(id: String, done: (Boolean) -> Unit) = ask({ db -> db.rawQuery("SELECT 1 FROM note WHERE id=? AND deleted=$DRAFT", arrayOf(id)).use { it.moveToFirst() } }, done)
+    /** Empty pages to answer a question on, never listed. */
+    fun answerSheet(): String { val id = create(PAGED, "Answer", null, listOf(Page(UUID.randomUUID().toString(), paper = Papers.LINED))); run("UPDATE note SET deleted=$ANSWER WHERE id=?", id); return id }
+    fun isSheet(id: String, done: (Boolean) -> Unit) = ask({ db -> db.rawQuery("SELECT 1 FROM note WHERE id=? AND deleted=$ANSWER", arrayOf(id)).use { it.moveToFirst() } }, done)
+    fun dropSheet(id: String) { purge(id); run("DELETE FROM note WHERE id=? AND deleted=2", id) }
+    class Paper(val id: String, val made: Long, val state: Int, val text: String)
+    fun putPaper(note: String, p: Paper) = run("INSERT OR REPLACE INTO paper VALUES(?,?,?,?,?)", p.id, note, p.made, p.state, p.text)
+    fun dropPaper(id: String) = run("DELETE FROM paper WHERE id=?", id)
+    /** The newest first. */
+    fun papers(note: String) = writableDatabase.rawQuery("SELECT id,made,state,text FROM paper WHERE note=? ORDER BY made DESC", arrayOf(note)).all { Paper(it.getString(0), it.getLong(1), it.getInt(2), it.getString(3)) }
+    class Guide(val id: String, val name: String, val text: String)
+    fun putGuide(note: String, g: Guide) = run("INSERT OR REPLACE INTO guide VALUES(?,?,?,?,?)", g.id, note, g.name, System.currentTimeMillis(), g.text)
+    fun dropGuide(id: String) = run("DELETE FROM guide WHERE id=?", id)
+    fun guides(note: String) = writableDatabase.rawQuery("SELECT id,name,text FROM guide WHERE note=? ORDER BY made", arrayOf(note)).all { Guide(it.getString(0), it.getString(1), it.getString(2)) }
     /** Makes it a note like any other. */
     fun adopt(id: String) = System.currentTimeMillis().let { now -> run("UPDATE note SET deleted=0, imported=?, created=?, updated=? WHERE id=?", now, now, now, id) }
     /** Throws away what was only read, except [but]. */
@@ -369,6 +386,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         for (a in db.rawQuery("SELECT id FROM note WHERE host=?", arrayOf(id)).all { it.getString(0) }) purge(a)
         for (t in listOf("course", "leaf", "ses")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
         db.execSQL("DELETE FROM reply WHERE ask IN (SELECT id FROM ask WHERE note=?)", arrayOf(id)); db.execSQL("DELETE FROM ask WHERE note=?", arrayOf(id))
+        for (t in db.rawQuery("SELECT text FROM paper WHERE note=?", arrayOf(id)).all { it.getString(0) }) Regex("\"sheet\":\"([^\"]+)\"").findAll(t).forEach { dropSheet(it.groupValues[1]) }
+        for (t in listOf("paper", "guide")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
         val pdfs = db.rawQuery("SELECT DISTINCT pdf FROM page WHERE note=? AND pdf IS NOT NULL", arrayOf(id)).all { it.getString(0) }
         val shots = (db.rawQuery("SELECT DISTINCT text FROM item WHERE note=? AND (kind&15)=$IMAGE", arrayOf(id)).all { it.getString(0).substringBefore('|') } + db.rawQuery("SELECT file FROM shot WHERE sound IN (SELECT id FROM sound WHERE note=?)", arrayOf(id)).all { it.getString(0) }).toSet()
         context.getSharedPreferences("asked", Context.MODE_PRIVATE).edit().remove(id).apply()
@@ -566,6 +585,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
 
     companion object {
         const val DRAFT = 3
+        /** Sheets an answer is written on. */
+        const val ANSWER = 4
         @Volatile private var one: Store? = null
         fun get(c: Context) = one ?: synchronized(this) { one ?: Store(c.applicationContext).also { one = it } }
     }

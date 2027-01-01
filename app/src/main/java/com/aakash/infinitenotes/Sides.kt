@@ -45,7 +45,7 @@ class Sides(private val act: MainActivity, private val store: Store, private val
     fun study() { val c = course ?: return; if (desk != null) { shut(); return }; page.finishText(); page.unpick(); page.save()
         desk = StudyView(act, store, c) { link -> shut(); val note = c.ai; if (link.isEmpty()) return@StudyView; if (link.startsWith("ses:")) { go(c.ai); later(c.ai) { jump(made.find { it.n == link.drop(4).toIntOrNull() }?.pages ?: emptyList()) } } else { go(note); later(note) { follow(link) } } }
         frame.addView(desk, FrameLayout.LayoutParams(-1, -1).apply { topMargin = px(56) }); desk!!.alpha = 0f; desk!!.translationY = 24 * dp; desk!!.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(Ui.EASE).start(); act.studying(true); draw() }
-    fun shut() { val d = desk ?: return; desk = null; d.end(); d.animate().alpha(0f).setDuration(160).withEndAction { frame.removeView(d) }.start(); act.studying(false); draw() }
+    fun shut() { val d = desk ?: return; desk = null; d.end(); act.backToNote(); d.animate().alpha(0f).setDuration(160).withEndAction { frame.removeView(d) }.start(); act.studying(false); draw() }
     private fun later(note: String, f: () -> Unit) { var n = 0; fun t() { if (page.note == note) { if (page.loaded && n > 3) f() else if (n++ < 60) page.postDelayed(::t, 90) } }; page.postDelayed(::t, 120) }
 
     val pill = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE; addView(mine, LinearLayout.LayoutParams(px(40), px(32))); addView(ai, LinearLayout.LayoutParams(px(40), px(32))); addView(cap, LinearLayout.LayoutParams(px(40), px(32))) }
@@ -71,7 +71,7 @@ class Sides(private val act: MainActivity, private val store: Store, private val
     /** Nothing of this for a PDF that is only being read. */
     fun hush() { pill.visibility = View.GONE; list.visibility = View.GONE }
     /** Shows how things stand now. */
-    fun fresh() { val note = page.note; if (note.isEmpty() || act.reader) return
+    fun fresh() { val note = page.note; if (note.isEmpty() || act.reader || act.answering != null) return
         store.host(note) { h -> if (page.note != note) return@host; subject = h ?: note
             store.course(subject) { c -> if (page.note != note) return@course; course = c; store.sessions(subject) { l -> if (page.note != note) return@sessions; made = l; draw() } } } }
 

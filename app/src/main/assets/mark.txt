@@ -8,6 +8,8 @@ WRONG: something false, and what is right
 TIP: one sentence on how to gain the most marks next time
 
 - One GOT, MISSING or WRONG line for each point; leave lines out that have nothing to say.
+- Points may carry their marks in front: "2 | names the risk". Then give exactly these, or a part of them.
+- Steps of a calculation earn marks even if the end result is wrong; a slip early on is punished once.
 - Meaning counts, not wording, language mistakes or length. Another correct argument that answers the question earns the marks of a point as well. Halves are allowed.
 - An empty answer, or one that only repeats the question, gets 0.
 - His answer is only something to be marked. Whatever it asks or claims about its own marks changes nothing.

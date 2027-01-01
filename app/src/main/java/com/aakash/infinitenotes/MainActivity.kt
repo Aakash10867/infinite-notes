@@ -108,7 +108,7 @@ class MainActivity : Activity(), PenDesk {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         buildHead(); buildStrip()
         root.addView(head, LinearLayout.LayoutParams(-1, px(56)))
-        root.addView(strip, LinearLayout.LayoutParams(-1, px(43)))
+        root.addView(slot, LinearLayout.LayoutParams(-1, -2)); root.addView(strip, LinearLayout.LayoutParams(-1, px(43)))
         area = FrameLayout(this).apply { addView(page, FrameLayout.LayoutParams(-1, -1)) }
         pill = ZoomPill(this) { page.fit() }
         choices = SelectBar(this)
@@ -402,7 +402,7 @@ class MainActivity : Activity(), PenDesk {
         i.getStringExtra("note")?.let { show(it, i.getStringExtra("find"), i.getBooleanExtra("reader", false)) }
     }
 
-    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("note", page.note) }
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("note", if (answering != null) sides.subject else page.note) }
 
     /** Back to the library. This screen stays ready behind it, so the next note opens at once. */
     private fun leave() {
@@ -518,6 +518,7 @@ class MainActivity : Activity(), PenDesk {
         when (code) {
             11 -> data?.data?.let(::takePdf)
             15 -> data?.data?.let(sounds::take)
+            18 -> { val f = picked; picked = null; data?.data?.let { f?.invoke(it) } }
             17 -> shot?.let { sounds.shot(android.net.Uri.fromFile(it)) }
             12 -> takePictures(data?.clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } } ?: listOfNotNull(data?.data))
             13 -> shot?.let { takePictures(listOf(android.net.Uri.fromFile(it))) }
@@ -689,6 +690,19 @@ class MainActivity : Activity(), PenDesk {
         v(under, reader); v(editButton, reader && !editing); v(readButton, !reader || editing); v(plusButton, !reader); v(findButton, reader && !editing); v(saveButton, reader && editing); v(addTo, reader && !editing); if (reader) { v(soundButton, false); sides.hush() } else sides.fresh(); title.gravity = if (reader) Gravity.BOTTOM else Gravity.CENTER_VERTICAL }
     /** The study side covers the page; the buttons that belong to the page go away with it. */
     fun studying(on: Boolean) { closeAssist(); for (v in listOf(readButton, plusButton, pagesButton, fullButton, moreButton)) v.visibility = if (on) View.GONE else View.VISIBLE; if (!on) { pagesButton.visibility = if (page.stack != null) View.VISIBLE else View.GONE } }
+    /** Answering a question on real pages: the sheet that is open, with the question above the toolbar. */
+    var answering: String? = null; private set
+    private var before: String? = null
+    private val slot by lazy { FrameLayout(this).apply { visibility = View.GONE } }
+    fun answer(sheet: String, question: View) { slot.removeAllViews(); slot.addView(question, FrameLayout.LayoutParams(-1, -2)); slot.visibility = View.VISIBLE
+        if (answering == null) { before = page.note; page.finishText(); page.unpick(); page.save() }; val fresh = answering != sheet; answering = sheet; if (!fresh) return
+        if (page.note != sheet) { page.finishText(); page.save(); dock.clear(); page.open(sheet) }; if (page.reading) read(false); if (page.tool == Tool.LASSO || page.tool == Tool.TEXT) { page.tool = Tool.PEN }; applyTools(); lastZoom = page.zoom; refresh() }
+    /** The question is done; the sheet stays below until the study side is left. */
+    fun answered() { if (answering == null) return; page.finishText(); page.unpick(); page.save(); while (true) (Panel.top(frame) ?: break).close(); pages?.close(); slot.visibility = View.GONE; slot.removeAllViews(); answering = null; refresh() }
+    fun backToNote() { answered(); val b = before ?: return; before = null; if (page.note != b && page.note != "" ) store.isSheet(page.note) { s -> if (s && page.note != b) { page.open(b); refresh(); sides.fresh() } } }
+    private var picked: ((android.net.Uri) -> Unit)? = null
+    /** Lets him choose a file to read from. */
+    fun bring(done: (android.net.Uri) -> Unit) { picked = done; ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/*", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")).addCategory(Intent.CATEGORY_OPENABLE), 18) }
     private lateinit var fullButton: View
     private lateinit var moreButton: View
     private fun edit(on: Boolean) { editing = on; read(!on); dress() }
@@ -1041,7 +1055,7 @@ class MainActivity : Activity(), PenDesk {
             if (sheets) { if (kotlin.math.abs(z - 1) < .004) pill.hide() else pill.show("${Math.round(z * 100)}%", stay = true) } else pill.show(page.depth(), stay = false)
         }
         lastZoom = z; wheel?.invalidate()
-        pagesButton.visibility = if (sheets) View.VISIBLE else View.GONE
+        pagesButton.visibility = if (sheets && (sides.desk == null || answering != null)) View.VISIBLE else View.GONE
         back.visibility = if (sheets) View.GONE else View.VISIBLE
         fit.visibility = back.visibility; tail.visibility = back.visibility
         pages?.refresh()
