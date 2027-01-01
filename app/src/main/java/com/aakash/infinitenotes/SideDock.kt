@@ -12,6 +12,8 @@ import android.widget.LinearLayout
 interface Side { val sideName: String; val sideIcon: Int; val sideWide: Int
     /** Closed for good by the user or because the note changed. */
     fun sideGone()
+    /** Opened, for the first time or again. */
+    fun sideShown() {}
     /** True when Back was used up inside. */
     fun sideBack() = false }
 
@@ -28,7 +30,7 @@ class SideDock(private val act: MainActivity, private val area: FrameLayout, pri
     fun show(v: View) {
         if (open === v) return; open?.let { tuck(it) }; open = v; val wide = v.side().sideWide; small.remove(v)?.let { rail.removeView(it) }
         if (v.parent == null) { area.addView(v, FrameLayout.LayoutParams(wide, -1, Gravity.END)); v.translationX = wide.toFloat() }
-        v.visibility = View.VISIBLE; v.animate().cancel(); v.animate().translationX(0f).setDuration(320).setInterpolator(Ui.EASE).withEndAction(null).start(); rail.animate().translationX(-wide.toFloat()).setDuration(320).setInterpolator(Ui.EASE).start(); changed()
+        v.visibility = View.VISIBLE; v.animate().cancel(); v.animate().translationX(0f).setDuration(320).setInterpolator(Ui.EASE).withEndAction(null).start(); rail.animate().translationX(-wide.toFloat()).setDuration(320).setInterpolator(Ui.EASE).start(); v.side().sideShown(); changed()
     }
     /** Makes a window small. What it is working on goes on. */
     fun tuck(v: View) {

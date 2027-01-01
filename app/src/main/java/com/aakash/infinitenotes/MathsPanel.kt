@@ -46,6 +46,8 @@ class MathsPanel(private val act: MainActivity, private val host: FrameLayout, p
         if (Build.VERSION.SDK_INT >= 30) viewTreeObserver.addOnGlobalLayoutListener { val i = host.rootWindowInsets ?: return@addOnGlobalLayoutListener; val k = (i.getInsets(WindowInsets.Type.ime()).bottom - i.getInsets(WindowInsets.Type.systemBars()).bottom).coerceAtLeast(0); if (paddingBottom != k) setPadding(0, 0, 0, k) }
     }
     override fun sideGone() { queue.clear(); page.maths.leave(); closed() }
+    /** Its own problems are outlined again, even if another page was looked at meanwhile. */
+    override fun sideShown() { now?.let { page.maths.focus(it.sum) }; refresh() }
     override fun sideBack() = now?.back() == true
 
     private fun view(s: Sum) = views.getOrPut(s) { SumView(act, host, page, s, sideWide) { idle(s) }.also { stage.addView(it, FrameLayout.LayoutParams(-1, -1)); it.visibility = View.GONE } }
@@ -56,7 +58,7 @@ class MathsPanel(private val act: MainActivity, private val host: FrameLayout, p
         v.begin(); page.maths.reveal(s, 0f); refresh()
     }
     private fun step(by: Int) { val l = page.maths.sums; val n = l.indexOf(now?.sum); if (l.size > 1 && n >= 0) page.maths.choose(l[(n + by + l.size) % l.size]) }
-    fun refresh() { val l = page.maths.sums; val n = l.indexOf(now?.sum); count.text = "${n + 1} of ${l.size}"; count.contentDescription = count.text; pager.visibility = if (l.size > 1) View.VISIBLE else View.GONE
+    fun refresh() { val l = page.maths.sums; val n = l.indexOf(now?.sum); count.text = "${n + 1} of ${l.size}"; count.contentDescription = count.text; pager.visibility = if (l.size > 1 && n >= 0) View.VISIBLE else View.GONE
         val left = l.count { !it.solved && !it.busy }; all.visibility = if (queue.isNotEmpty() || l.size > 1 && left > 1) View.VISIBLE else View.GONE; all.text = if (queue.isEmpty()) "Solve all" else "Stop" }
 
     /** One after the other, so that a page full of them does not use up the minute's share at once. */

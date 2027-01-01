@@ -117,6 +117,7 @@ class MathsFind(private val v: PageView) {
     /** The window is closed: the outlines go, the answers stay. */
     fun leave() { on = null; sheet = null; close(); v.redraw() }
     fun forget() { leave(); for (t in waiting) save(t); waiting.clear(); sheets.clear() }
+    fun focus(s: Sum) { val t = sheets.values.find { s in it.sums } ?: return; if (on === s && sheet === t) return; turn++; state = State.OFF; sheet = t; on = s; onState(); v.redraw() }
     fun add() { state = State.ADDING; onState(); v.redraw() }
 
     fun choose(s: Sum) { turn++; state = State.OFF; on = s; loop.reset(); drawing = false; onState(); v.redraw(); onChosen(s) }
