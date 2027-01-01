@@ -57,6 +57,6 @@ object Near {
     fun word(hit: Int, l: List<Rows.Mark>): Set<Int> { val out = hashSetOf(hit); var a = l[hit].l; var b = l[hit].r; var t = l[hit].t; var f = l[hit].b; var grew = true
         val tall = l.map { it.b - it.t }.sorted().let { it[it.size / 2] }.coerceAtLeast((f - t) * .5f)
         while (grew) { grew = false; for (n in l.indices) if (n !in out) { val m = l[n]; val gap = maxOf(m.l - b, a - m.r); val over = minOf(m.b, f) - maxOf(m.t, t); val near = m.b > t - tall * .35f && m.t < f + tall * .1f
-            if (gap < tall * .42f && (over > minOf(m.b - m.t, f - t) * .25f || near && gap < 0 && m.b - m.t < tall * .5f)) { out.add(n); a = minOf(a, m.l); b = maxOf(b, m.r); if (m.b - m.t < tall * 1.8f) { t = minOf(t, m.t); f = maxOf(f, m.b) }; grew = true } } }
+            if (gap < tall * .42f && (over > minOf(m.b - m.t, f - t) * .25f || near && gap < tall * .12f && m.b - m.t < tall * .5f)) { out.add(n); a = minOf(a, m.l); b = maxOf(b, m.r); if (m.b - m.t < tall * 1.8f) { t = minOf(t, m.t); f = maxOf(f, m.b) }; grew = true } } }
         return out }
 }
