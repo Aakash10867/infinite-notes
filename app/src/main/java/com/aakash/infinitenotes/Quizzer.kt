@@ -50,14 +50,14 @@ object Quizzer {
         return t to names.entries.associate { it.value to it.key } }
     private fun place(a: Quiz.Ask, topics: Collection<Topic>, back: Map<String, String>): Quiz.Ask { val near = topics.filter { it.ses.n == a.ses }.ifEmpty { topics.toList() }; val t = Quiz.topic(a.topic, near.map { it.name }).let { n -> near.find { it.name == n } } ?: near.first()
         return a.at(t.ses.n, t.name, a.from.mapNotNull { back["p${it.page}"] }.distinct().take(3)) }
-    private fun proved(app: Context, l: List<Quiz.Ask>, notes: String): List<Quiz.Ask> {
+    private fun proved(app: Context, l: List<Quiz.Ask>, notes: String, exam: Boolean = false): List<Quiz.Ask> {
         // Somebody else answers them without seeing the key. What he gets differently is thrown away.
         val test = l.mapIndexed { n, a -> "${n + 1}. ${a.q}" + if (a.kind == Quiz.Kind.MCQ) a.choices().first.mapIndexed { k, c -> "\n${'A' + k}) $c" }.joinToString("") else if (a.kind == Quiz.Kind.SUM) "\n(a number)" else "\n(written; model answer: ${a.right})" }.joinToString("\n\n")
-        fun ask(tool: Boolean) = Ai.talk(app, prompt(app, "check.txt") + "\n\nTHE QUESTIONS\n$test\n\nTHE NOTES\n$notes", care = true, tool = tool).text
+        fun ask(tool: Boolean) = Ai.talk(app, prompt(app, "check.txt") + (if (exam) "\n\nThis is an exam. Its written questions may bring their own case and ask him to apply, judge and recommend beyond the notes; that is no reason for BAD." else "") + "\n\nTHE QUESTIONS\n$test\n\nTHE NOTES\n$notes", care = true, tool = tool).text
         var said = Quiz.checked(ask(l.any { it.kind == Quiz.Kind.SUM || Regex("\\d.*\\d").containsMatchIn(it.right) }))
         // With a program to run it sometimes forgets to write its answers down.
         if (said.size * 2 < l.size) said = Quiz.checked(ask(false))
-        return l.filterIndexed { n, a -> Quiz.agrees(a, said[n + 1]).also { if (!it) Log.i("AI", "quiz drops: ${a.q.take(90)} | ${a.kind} ${a.right.take(40)} | ${said[n + 1]?.take(80)}") } } }
+        return l.filterIndexed { n, a -> (Quiz.agrees(a, said[n + 1]) || exam && a.kind == Quiz.Kind.WRITE && Regex("(?i)^BAD.*\\b(notes|support)").containsMatchIn(said[n + 1] ?: "")).also { if (!it) Log.i("AI", "quiz drops: ${a.q.take(90)} | ${a.kind} ${a.right.take(40)} | ${said[n + 1]?.take(80)}") } } }
 
     /** What an exam should be like; 0 minutes or marks: as usual for it. [papers] are old ones, for their style. */
     class Exam(val title: String, val about: String, val ses: Set<Int>, val minutes: Int, val marks: Int, val open: Boolean, val papers: List<Store.Guide>)
@@ -72,9 +72,9 @@ object Quizzer {
         fun write(more: String) = Ai.talk(app, b.toString() + more, hard = true, brisk = true).text
         fun read(t: String) = Quiz.read(t) { UUID.randomUUID().toString() }.map { place(it, all, back) }
         var t = write(""); var l = read(t); if (l.isEmpty()) { Log.i("AI", "no exam in: ${t.take(400)}"); t = write(""); l = read(t) }; if (l.isEmpty()) throw Trouble("The exam couldn't be written. Try again"); val head = com.aakash.infinitenotes.core.Exam.head(t)
-        val good = proved(app, l, notes).toMutableList(); val bad = l.filter { x -> good.none { it === x } }; Log.i("AI", "exam: ${l.size} questions, ${l.sumOf { it.marks }} marks, ${bad.size} thrown out")
+        val good = proved(app, l, notes, true).toMutableList(); val bad = l.filter { x -> good.none { it === x } }; Log.i("AI", "exam: ${l.size} questions, ${l.sumOf { it.marks }} marks, ${bad.size} thrown out")
         // What was thrown out is written again once, with the same marks.
-        if (bad.isNotEmpty()) good += runCatching { val n = read(write("\n\nThe rest of this exam is written already. Write only these ${bad.size} questions, without a heading, new ones with other content:\n" + bad.joinToString("\n") { "${it.marks} marks, ${it.kind.name.lowercase()}, about ${it.topic}" } + "\n\nAlready in the exam:\n" + good.joinToString("\n") { "- " + it.q.take(200) })); proved(app, n, notes).take(bad.size) }.getOrDefault(emptyList())
+        if (bad.isNotEmpty()) good += runCatching { val n = read(write("\n\nThe rest of this exam is written already. Write only these ${bad.size} questions, without a heading, new ones with other content:\n" + bad.joinToString("\n") { "${it.marks} marks, ${it.kind.name.lowercase()}, about ${it.topic}" } + "\n\nAlready in the exam:\n" + good.joinToString("\n") { "- " + it.q.take(200) })); proved(app, n, notes, true).take(bad.size) }.getOrDefault(emptyList())
         if (good.isEmpty()) throw Trouble("No good questions came out. Try again")
         val order = l.map { it.id }; val out = good.sortedBy { order.indexOf(it.id).let { i -> if (i < 0) 999 else i } }; for (a in out) store.putAsk(note, a); return head to out }
 
