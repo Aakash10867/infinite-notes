@@ -11,8 +11,9 @@ object Ladder {
     private val spare = listOf("gemma-4-31b", "gemma-4-26b")
 
     /** Models to try, in order. Hard work starts at the strongest; everyday work keeps those for later. */
-    fun order(have: List<String>, hard: Boolean): List<String> =
-        (if (hard) strong + quick + spare else quick + strong.reversed() + spare).mapNotNull { find(have, it) }.distinct()
+    fun order(have: List<String>, hard: Boolean, pictures: Boolean = false): List<String> =
+        // The spare ones take minutes over pictures and mostly fail.
+        (if (hard) strong + quick + (if (pictures) emptyList() else spare) else quick + strong.reversed() + if (pictures) emptyList() else spare).mapNotNull { find(have, it) }.distinct()
 
     /** The name in use today: the plain one, or a preview of it. "flash" never finds "flash-lite". */
     private fun find(have: List<String>, name: String): String? =
@@ -26,6 +27,9 @@ object Ladder {
 
     /** Google starts a new day at midnight in California. */
     fun day(now: Long): String { val c = Calendar.getInstance(TimeZone.getTimeZone("America/Los_Angeles")).apply { timeInMillis = now }; return "${c.get(Calendar.YEAR)}-${c.get(Calendar.DAY_OF_YEAR)}" }
+
+    /** When that new day starts. */
+    fun midnight(now: Long): Long = Calendar.getInstance(TimeZone.getTimeZone("America/Los_Angeles")).apply { timeInMillis = now; add(Calendar.DAY_OF_YEAR, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 2); set(Calendar.SECOND, 0) }.timeInMillis
 
     /** What went wrong, from the answer's number and text, and for how many seconds to leave that model alone. */
     fun rest(code: Int, text: String): Int = when {

@@ -9,7 +9,7 @@ object Book {
     /** A picture worth keeping on a page, in thousandths of its width and height. */
     class Fig(val l: Int, val t: Int, val r: Int, val b: Int, val what: String)
     /** What one page says, as the service wrote it down. */
-    class Leaf(val kind: String, val session: Int, val title: String, val figs: List<Fig>, val text: String)
+    class Leaf(val kind: String, val session: Int, val title: String, val figs: List<Fig>, val text: String, val chapter: String = "")
 
     private val HEAD = Regex("""(?m)^\s*={2,}\s*(\d+)\s*=*\s*$""")
     /** Cuts an answer about several pages, each under its "=== 12", into pages. */
@@ -22,15 +22,15 @@ object Book {
     fun leaves(answer: String, asked: List<Int>): Map<Int, String> { val m = leaves(answer); return if (m.keys.any { it in asked } || m.size != asked.size) m.filterKeys { it in asked } else asked.zip(m.values).toMap() }
 
     fun leaf(t: String): Leaf {
-        var kind = "page"; var session = 0; var title = ""; val figs = ArrayList<Fig>(); val rows = t.split('\n'); var n = 0
+        var kind = "page"; var session = 0; var title = ""; var chapter = ""; val figs = ArrayList<Fig>(); val rows = t.split('\n'); var n = 0
         while (n < rows.size) { val r = rows[n].trim(); val key = r.substringBefore(':').trim().lowercase(); val v = r.substringAfter(':', "").trim()
             when { r.isEmpty() -> Unit
-                key == "kind" -> kind = v.lowercase().substringBefore(' ').ifEmpty { "page" }; key == "session" -> session = Regex("\\d+").find(v)?.value?.toIntOrNull()?.takeIf { it in 1..200 } ?: 0
-                key == "title" -> title = v; key == "figure" -> fig(v)?.let(figs::add)
-                key == "text" -> { val rest = (listOf(v) + rows.drop(n + 1)).joinToString("\n").trim(); return Leaf(kind, session, title, figs, rest) }
-                else -> return Leaf(kind, session, title, figs, rows.drop(n).joinToString("\n").trim()) }
+                key == "kind" -> kind = v.lowercase().substringBefore(' ').ifEmpty { "page" }.let { if (it == "unread") "empty" else it }; key == "session" -> session = Regex("\\d+").find(v)?.value?.toIntOrNull()?.takeIf { it in 1..200 } ?: 0
+                key == "title" -> title = v; key == "chapter" -> chapter = v; key == "figure" -> fig(v)?.let(figs::add)
+                key == "text" -> { val rest = (listOf(v) + rows.drop(n + 1)).joinToString("\n").trim(); return Leaf(kind, session, title, figs, rest, chapter) }
+                else -> return Leaf(kind, session, title, figs, rows.drop(n).joinToString("\n").trim(), chapter) }
             n++ }
-        return Leaf(kind, session, title, figs, "")
+        return Leaf(kind, session, title, figs, "", chapter)
     }
 
     private fun fig(v: String): Fig? {
@@ -61,6 +61,14 @@ object Book {
 
     /** The session or lecture number in a file's name: "AoFS L7", "Session-12 slides", "lec_03". Null when there is none to be sure of. */
     fun numbered(name: String): Int? = Regex("(?i)(?<![a-z])(?:session|sess|lecture|lect|lec|class|s|l)[ _.#-]*0*(\\d{1,2})(?![\\d.])(?!\\s*[-–&+]\\s*\\d)").findAll(name).map { it.groupValues[1].toInt() }.toList().singleOrNull()?.takeIf { it in 1..60 }
+
+    /** A chapter of a book: its number, 0 for none, and the page it begins on. */
+    class Chapter(val n: Int, val title: String, val from: Int)
+    /** "CHAPTER 3 | The rule of three | page 23" and "OTHER | pages 1-4". The second is what belongs to no chapter. */
+    fun chapters(t: String): Pair<List<Chapter>, Set<Int>> { val out = ArrayList<Chapter>(); val rest = HashSet<Int>()
+        for (row in t.split('\n')) { val f = row.replace("**", "").trim().trimStart('-', '*', ' ').split('|').map { it.trim() }; if (f.size < 2) continue; if (f[0].startsWith("OTHER", true)) { rest += numbers(f.drop(1).joinToString(", ")); continue }
+            if (!f[0].startsWith("CHAPTER", true) || f.size < 3) continue; val at = numbers(f.last()).minOrNull() ?: continue; out.add(Chapter(Regex("\\d+").find(f[0])?.value?.toIntOrNull() ?: 0, f.subList(1, f.size - 1).joinToString(" | ").replace(Regex("(?i)^chapter\\s+\\w+\\s*[:.–-]\\s*"), ""), at)) }
+        return out.distinctBy { it.from }.sortedBy { it.from } to rest }
 
     /** What the outline plans: its sessions, and how the course is examined. */
     class Plan(val sessions: List<Planned>, val tests: List<Test>) { fun of(n: Int) = sessions.find { it.n == n } }

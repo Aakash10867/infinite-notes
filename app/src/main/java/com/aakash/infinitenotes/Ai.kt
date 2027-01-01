@@ -22,7 +22,9 @@ enum class Service(val label: String, val job: String, val path: String) {
 }
 
 /** Something the person should be told, in words they can act on. */
-class Trouble(message: String) : IOException(message)
+open class Trouble(message: String) : IOException(message)
+/** Google would not give out this answer, because it looks like copied text or because of its subject. Asking again in the same way doesn't help. */
+class Blocked(val why: String) : Trouble("Google doesn't give out this text")
 
 /** Asks Gemini: the best free model that still has room today, then the next one, until one answers. Never called on the main thread. */
 object Ai {
@@ -69,6 +71,10 @@ object Ai {
     private fun last(m: String): ArrayDeque<Long> { val q = minute.getOrPut(m) { ArrayDeque() }; val now = System.currentTimeMillis(); while (q.isNotEmpty() && now - q.first() > 60_000) q.removeFirst(); return q }
     /** With [slow], only part of what a model gives in a minute and a day is used, so that there is always room for what is asked by hand. */
     @Synchronized private fun room(c: Context, m: String, slow: Boolean = false): Boolean { val (rpm, rpd) = Ladder.limits(m).let { if (slow) maxOf(1, it.first * 2 / 5) to it.second * 3 / 5 else it }; return System.currentTimeMillis() > prefs(c).getLong("rest $m", 0) && last(m).size < rpm && today(c).optInt(m) < rpd }
+    /** When a model may be asked again. */
+    @Synchronized private fun free(c: Context, m: String, slow: Boolean): Long { val now = System.currentTimeMillis(); val rest = prefs(c).getLong("rest $m", 0); val day = Ladder.limits(m).second.let { if (slow) it * 3 / 5 else it }; val full = if (today(c).optInt(m) >= day) Ladder.midnight(now) else 0; return maxOf(now, rest, full) }
+    /** Lets every model try again that only had to catch its breath. */
+    fun wake(c: Context) { val p = prefs(c); val now = System.currentTimeMillis(); p.edit().apply { for ((k, v) in p.all) if (k.startsWith("rest ") && v is Long && v - now < 3600_000) remove(k) }.apply() }
     @Synchronized private fun count(c: Context, m: String) { last(m).addLast(System.currentTimeMillis()); val j = today(c); j.put(m, j.optInt(m) + 1); prefs(c).edit().putString("used", j.toString()).apply() }
     private fun rest(c: Context, m: String, secs: Int) = prefs(c).edit().putLong("rest $m", System.currentTimeMillis() + secs * 1000L).apply()
 
@@ -92,30 +98,33 @@ object Ai {
         // Long pieces of writing must be ready before the server gives up, so there the strong models think less.
         val quick = if (brisk) plain.put("generationConfig", level("low")).toString().toByteArray() else plain.toString().toByteArray()
         var offline = false
-        val all = try { Ladder.order(models(c), hard) } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { throw Trouble("The server isn't answering") }
+        val all = try { Ladder.order(models(c), hard, pictures.isNotEmpty()) } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { throw Trouble("The server isn't answering") }
         // Somebody who is waiting shouldn't wait for one slow model after the other.
-        var hurry = false
+        var hurry = false; var blocked = 0
         // When every model is only out of breath for this minute, one short wait is enough.
         for (turn in 0..1) {
             for (m in all) {
                 if (hurry && "lite" !in m || !room(c, m, slow)) continue
                 val began = System.currentTimeMillis(); count(c, m)
                 try {
-                    val h = open(c, "gemini/models/$m:generateContent", if ("lite" in m) 60_000 else most); val body = if (m.startsWith("gemini-") && "lite" !in m) quick else easy
+                    val h = open(c, "gemini/models/$m:generateContent", if ("lite" in m) 60_000 else if (m.startsWith("gemma")) minOf(most, 90_000) else most); val body = if (m.startsWith("gemini-") && "lite" !in m) quick else easy
                     h.requestMethod = "POST"; h.doOutput = true; h.setRequestProperty("Content-Type", "application/json"); h.setFixedLengthStreamingMode(body.size)
                     h.outputStream.use { it.write(body) }
                     val t = h.text(); val code = h.responseCode; refused(h)
                     Log.i("AI", "$m $code ${System.currentTimeMillis() - began} ms")
-                    if (code == 200) { val said = said(t); if (said != null) return Answer(said, ran(t), m); rest(c, m, 20); continue }
+                    if (code == 200) { val said = said(t); if (said != null) return Answer(said, ran(t), m); val j = JSONObject(t); val why = j.optJSONObject("promptFeedback")?.optString("blockReason") ?: j.optJSONArray("candidates")?.optJSONObject(0)?.optString("finishReason") ?: ""; Log.i("AI", "$m gave nothing: $why")
+                        // A second model may see it differently; after that it is the question that has to change.
+                        if (why in setOf("RECITATION", "PROHIBITED_CONTENT", "SAFETY", "BLOCKLIST", "OTHER")) { if (++blocked >= 2) throw Blocked(why) } else rest(c, m, 20); continue }
                     if (code == 400 && "API_KEY" in t || code == 401 || code == 403) throw Trouble("Google doesn't accept the Gemini key in Supabase")
                     if (tool && code == 400) { Log.i("AI", "$m runs no programs"); continue }
                     // One that is too slow today would be too slow for the next part as well.
                     rest(c, m, if (brisk && (code in 502..504 || code == 546)) 900 else Ladder.rest(code, t))
                 } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { Log.i("AI", "$m ${e.javaClass.simpleName}"); offline = true; if (most < 145_000 && e is java.net.SocketTimeoutException) hurry = true; rest(c, m, if (brisk && e is java.net.SocketTimeoutException) 900 else 20) }
             }
+            if (blocked > 0) throw Blocked("blocked")
             if (turn == 0 && all.isNotEmpty()) Thread.sleep(21_000)
         }
-        throw Trouble(if (offline) "Gemini isn't answering. Try again in a moment" else "Gemini's free models are busy or used up. Try again later")
+        throw Trouble(if (offline) "Gemini isn't answering. Try again in a moment" else { val free = all.minOfOrNull { free(c, it, slow) } ?: 0; if (free - System.currentTimeMillis() > 40 * 60_000) "Today's free limit is reached. It is free again at ${java.text.SimpleDateFormat("h:mm a", java.util.Locale.ENGLISH).format(free)}" else "Google's free models are busy just now" })
     }
 
     // ---- speaking
