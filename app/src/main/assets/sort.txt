@@ -10,6 +10,7 @@ OTHER | pages 1-8
 THE NUMBER
 - A number is proven only if the outline plans this topic for that session, or the pages, their file's name or the lecture say the number themselves. Then write it.
 - Otherwise write ? in its place. Never number by the order of the files, by dates, or by what would come next.
+- If a session of the outline has the same topic, that is the proof: give its number.
 - If a printed number and the outline disagree about the topic, or the topic could just as well be another planned session, choose the likeliest and add | unsure at the end of the line.
 - Numbers from 1001 on belong to sessions that exist already and have no number. Use them for pages that belong there.
 - A talk by somebody who is not one of the course's teachers is a GUEST line. It gets a number only if the outline has a guest session it fits. It never takes the number of a planned topic.

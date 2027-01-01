@@ -64,6 +64,9 @@ object Book {
 
     /** What the outline plans: its sessions, and how the course is examined. */
     class Plan(val sessions: List<Planned>, val tests: List<Test>) { fun of(n: Int) = sessions.find { it.n == n } }
+    /** The planned session with practically this title, if only one has it. Sometimes a topic is taken from the plan, but not its number. */
+    fun meant(title: String, l: List<Planned>): Planned? { fun words(t: String) = t.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 2 }.toSet(); val w = words(title); if (w.isEmpty()) return null
+        return l.filter { p -> val o = words(p.title); o.isNotEmpty() && o.intersect(w).size >= .7 * o.union(w).size }.singleOrNull() }
     class Planned(val n: Int, val title: String, val guest: Boolean)
     /** [from] and [to] are the sessions it covers, 0 when that isn't said. */
     class Test(val name: String, val weight: String, val from: Int, val to: Int, val minutes: Int, val about: String)

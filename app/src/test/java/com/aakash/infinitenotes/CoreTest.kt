@@ -420,6 +420,9 @@ class LassoTest {
         eq(null, Z.level(emptyList())); eq(com.aakash.infinitenotes.core.Quiz.Tone.FAIR, Z.tone(Z.level(listOf(1.0)))); eq(com.aakash.infinitenotes.core.Quiz.Tone.GOOD, Z.tone(Z.level(listOf(0.0, 1.0, 1.0, 1.0)))); eq(com.aakash.infinitenotes.core.Quiz.Tone.WEAK, Z.tone(Z.level(listOf(1.0, 0.0, 0.0)))); eq("Fees and who earns", Z.topic("Fees", listOf("Rails", "Fees and who earns"))) }
 
     @Test fun answersOfTheCheckAreFound() = assertEquals(mapOf(1 to "B", 2 to "15000", 3 to "BAD two", 4 to "C"), Quiz.checked("1: B\n**2:** 15000\n3. BAD two\n4 - C"))
+    @Test fun aTitleFromThePlanBringsItsNumber() { val l = com.aakash.infinitenotes.core.Book.plan("SESSION 3 | Instant payments and their rails\nSESSION 4 | Digital currencies: crypto, stablecoins, CBDC\nSESSION 5 | Lending\nSESSION 6 | Lending").sessions
+        fun m(t: String) = com.aakash.infinitenotes.core.Book.meant(t, l)?.n
+        assertEquals(4, m("Digital currencies: crypto, stablecoins, CBDC")); assertEquals(3, m("Instant payments and rails")); assertEquals(null, m("Digital lending")); assertEquals(null, m("Lending")); assertEquals(null, m("Payments")) }
     @Test fun sourcesSurviveMovedPages() {
         val l = com.aakash.infinitenotes.core.Book.rows("# Fees {p12}\n- A shop pays {p12, L1 1:05}\n- Own {+}"); val t = com.aakash.infinitenotes.core.Book.pack(l) + com.aakash.infinitenotes.core.Book.where(l) { if (it.page > 0) "aa" else "bb" }
         val s = com.aakash.infinitenotes.core.Book.sourced("$t\n- Later {p3}") { "now${it.page}" }
