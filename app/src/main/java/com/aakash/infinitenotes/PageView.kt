@@ -1685,7 +1685,8 @@ class PageView(context: Context, private val store: Store) :
         for (r in l.getLineForOffset(a)..l.getLineForOffset(b)) { val p = if (r == l.getLineForOffset(a)) l.getPrimaryHorizontal(a) else l.getLineLeft(r); val q = if (r == l.getLineForOffset(b)) l.getPrimaryHorizontal(b) else l.getLineRight(r); if (abs(q - p) < 2) continue
             val base = l.getLineBaseline(r).toFloat(); val tall = i.width; val top = if (c.from == 0 && c.to >= n && Maths.has(i.text ?: "")) l.getLineTop(r).toFloat() else base - tall * .92f; val foot = if (c.from == 0 && c.to >= n && Maths.has(i.text ?: "")) l.getLineBottom(r).toFloat() else base + tall * .28f
             out.add(RectF(x + (min(p, q) - tall * .1f) * k, y + top * k, x + (max(p, q) + tall * .1f) * k, y + foot * k)) }; return out }
-    private fun drawCovers(canvas: Canvas) { if (coverAt.isEmpty()) return; for (i in scene.items) { val l = coverAt[i.id] ?: continue; if (!i.typed) continue; val top = scene.oy(i) + i.top * scene.k(i); val foot = scene.oy(i) + i.bottom * scene.k(i); if (foot < 0 || top > height) continue
+    private val coverPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private fun drawCovers(canvas: Canvas) { if (coverAt.isEmpty()) return; val fill = coverPaint; for (i in scene.items) { val l = coverAt[i.id] ?: continue; if (!i.typed) continue; val top = scene.oy(i) + i.top * scene.k(i); val foot = scene.oy(i) + i.bottom * scene.k(i); if (foot < 0 || top > height) continue
         for (c in l) for (b in boxes(c, i)) { val r = b.height() * .22f; when (c.state) { 0 -> { fill.color = 0xFFBFD0F7.toInt(); canvas.drawRoundRect(b, r, r, fill) }; else -> { fill.color = when (c.state) { 2 -> 0xFF3FA65B.toInt(); 3 -> 0xFFE5534B.toInt(); else -> 0xFF3E7BFA.toInt() }; fill.alpha = 48; canvas.drawRoundRect(b, r, r, fill); fill.alpha = 255 } } } } }
 
     private fun tap(x: Float, y: Float) {

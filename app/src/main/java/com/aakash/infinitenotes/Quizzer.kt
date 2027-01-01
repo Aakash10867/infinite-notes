@@ -3,6 +3,7 @@ package com.aakash.infinitenotes
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
+import com.aakash.infinitenotes.core.Big
 import com.aakash.infinitenotes.core.Book
 import com.aakash.infinitenotes.core.Lesson
 import com.aakash.infinitenotes.core.Quiz
@@ -152,7 +153,7 @@ object Quizzer {
     class Veil(val item: String, val topic: String, val from: Int, val to: Int, val words: String)
     /** The words to cover on the pages of a session. They are chosen once and kept until the pages change. */
     fun veils(app: Context, store: Store, c: Store.Course, ses: Int): List<Veil> { val s = store.sessionsNow(c.note).find { it.n == ses } ?: return emptyList(); val order = s.pages.withIndex().associate { it.value to it.index }; val names = topics(store, c.note).filter { it.ses.n == ses }.map { it.name }.toSet(); val first = names.firstOrNull() ?: s.title
-        val typed = store.part(c.ai, s.pages.toSet()).items.filter { it.typed && it.id in s.items && it.id !in s.links && !it.text.isNullOrBlank() && it.text != "AI" }.sortedWith(compareBy({ order[it.page] ?: 0 }, { it.y }, { it.x })); var at = first
+        val typed = store.part(c.ai, s.pages.toSet()).items.filter { it.typed && it.id in s.items && it.id !in s.links && !it.text.isNullOrBlank() && it.text != "AI" }.sortedWith(compareBy({ order[it.page] ?: 0 }, { it.y - Big.ZERO }, { it.x - Big.ZERO })); var at = first
         val lines = typed.map { if (it.text in names) at = it.text!!; it to at }.filter { (i, _) -> i.text!! !in names && i.text != s.title && i.text!!.length > 2 }; if (lines.isEmpty()) return emptyList(); val sum = Book.sum(lines.map { it.first.id + it.first.text })
         val said = store.veil(c.note, ses, sum) ?: run { val b = StringBuilder(); for ((k, part) in lines.withIndex().toList().chunked(120).withIndex()) { val t = Ai.talk(app, prompt(app, "hide.txt") + "\n\nTHE LINES\n" + part.joinToString("\n") { (n, x) -> "${n + 1}: " + x.first.text!!.replace('\n', ' ') }, care = true).text; b.append(t).append('\n'); Log.i("AI", "cover part $k") }; b.toString().also { store.putVeil(c.note, ses, sum, it) } }
         return Recall.veils(said, lines.map { it.first.text!!.replace('\n', ' ') }).flatMap { (n, l) -> val (i, topic) = lines[n]; l.map { Veil(i.id, topic, it.first, it.last + 1, i.text!!.substring(it)) } } }
