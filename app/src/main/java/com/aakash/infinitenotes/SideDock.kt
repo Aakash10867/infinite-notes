@@ -37,7 +37,7 @@ class SideDock(private val act: MainActivity, private val area: FrameLayout, pri
         val b = FrameLayout(act).apply { contentDescription = "Open ${s.sideName}"; tooltipText = s.sideName; background = Ui.ripple(android.graphics.drawable.GradientDrawable().apply { setColor(0xF52A2A2D.toInt()); cornerRadii = floatArrayOf(18 * dp, 18 * dp, 0f, 0f, 0f, 0f, 18 * dp, 18 * dp) }, 18 * dp); elevation = 6 * dp
             addView(ImageView(act).apply { setImageResource(s.sideIcon); imageTintList = android.content.res.ColorStateList.valueOf(0xFF8DB1FF.toInt()) }, FrameLayout.LayoutParams(px(22), px(22), Gravity.CENTER)); addView(View(act).apply { tag = "dot"; background = Ui.oval(0xFF5CC46B.toInt()); visibility = View.GONE }, FrameLayout.LayoutParams(px(9), px(9), Gravity.TOP or Gravity.START).apply { setMargins(px(7), px(7), 0, 0) })
             setOnClickListener { show(v) }; setOnLongClickListener { Panel.menu(area, this, listOf(Choice("Open", s.sideIcon) { show(v) }, Choice("Close", R.drawable.ic_close) { drop(v) })); true }; translationX = 60 * dp; animate().translationX(0f).setStartDelay(90).setDuration(260).setInterpolator(Ui.EASE).start() }
-        small[v] = b; rail.addView(b, LinearLayout.LayoutParams(act.px(48), act.px(54)).apply { topMargin = act.px(4); bottomMargin = act.px(4) }); rest(); changed()
+        small[v] = b; rail.addView(b, LinearLayout.LayoutParams(area.px(48), area.px(54)).apply { topMargin = area.px(4); bottomMargin = area.px(4) }); rest(); changed()
         // More than a handful would be in the way.
         if (small.size > 5) drop(small.keys.first())
     }
