@@ -33,7 +33,7 @@ object Exam {
         val s = all("SCORE").firstNotNullOfOrNull { mark.find(it) }?.let { it.groupValues[1].toDouble() to it.groupValues[2].toDouble() }
         // The parts are the real marks: a sum that doesn't fit is made anew.
         val (got, of) = if (parts.size > 1) parts.sumOf { it.got } to parts.sumOf { it.of } else s ?: return null; if (of <= 0) return null
-        return Review(got.coerceIn(0.0, of), of, parts, all("GOOD"), all("FIX").map { cut(it).let { f -> Fix(f[0], if (f.size > 2) f[1] else "", if (f.size > 1) f.last() else "") } }, all("MISSING"), all("WRONG").map { cut(it).let { f -> f[0] to f.drop(1).joinToString(" ") } }, all("TIP").firstOrNull() ?: "") }
+        return Review(got.coerceIn(0.0, of), of, parts, all("GOOD"), all("FIX").map { cut(it).let { f -> Fix(f[0], if (f.size > 2 && !f[1].startsWith("[")) f[1] else "", if (f.size > 1) f.last() else "") } }, all("MISSING"), all("WRONG").map { cut(it).let { f -> f[0] to f.drop(1).joinToString(" ") } }, all("TIP").firstOrNull() ?: "") }
 
     // ---- office files
 

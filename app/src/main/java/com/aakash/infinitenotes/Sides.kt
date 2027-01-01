@@ -83,7 +83,7 @@ class Sides(private val act: MainActivity, private val store: Store, private val
         val s = desk != null; cap.visibility = if (c != null && made.any { it.n > 0 && it.text.isNotEmpty() }) View.VISIBLE else View.GONE; cap.show(s, -1f, false, false)
         mine.show(c != null && !onAi && !s, -1f, false, false); ai.show(onAi && !s, busy?.part ?: -1f, news, c == null)
         list.visibility = if (onAi && !s) View.VISIBLE else View.GONE; act.soundButton.visibility = if (onAi || s) View.GONE else View.VISIBLE
-        if (onAi) { page.links = made.fold(HashMap<String, String>()) { m, s -> m.apply { putAll(s.links) } }; if (made.none { it.n > 0 && it.pages.isNotEmpty() }) status(c!!, busy) else hide() } else hide()
+        if (onAi) { page.links = made.fold(HashMap<String, String>()) { m, s -> m.apply { putAll(s.links) } }; if (desk == null && made.none { it.n > 0 && it.pages.isNotEmpty() }) status(c!!, busy) else hide() } else hide()
         refill?.invoke() }
 
     private fun go(note: String) { if (note == page.note) return; if (Lock.passed == page.note) Lock.passed = note; act.visit(note, 0) }
