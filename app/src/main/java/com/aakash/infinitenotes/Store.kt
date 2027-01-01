@@ -184,6 +184,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun unread(note: String? = null): String? { val mine = if (note == null) "" else " AND note=?"; return writableDatabase.rawQuery("SELECT pdf||'#'||pdfpage AS src, updated AS at FROM page WHERE deleted=0$mine AND pdf IS NOT NULL AND pdf NOT LIKE '${Styles.MARK}%' AND pdf||'#'||pdfpage NOT IN (SELECT src FROM seen)" +
         " UNION ALL SELECT $shot, updated FROM item WHERE deleted=0$mine AND (kind&15)=$IMAGE AND $shot NOT IN (SELECT src FROM seen) ORDER BY at DESC, src LIMIT 1", if (note == null) null else arrayOf(note, note)).use { if (it.moveToFirst()) it.getString(0) else null } }
 
+    /** What was read on a page before, line by line. */
+    fun print(src: String): List<Line>? = writableDatabase.rawQuery("SELECT spots FROM seen WHERE src=?", arrayOf(src)).use { if (it.moveToFirst()) it.getString(0) else null }?.split('\n')?.mapNotNull { l -> val (at, t) = l.split('\t', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null; val r = at.split(',').mapNotNull { it.toFloatOrNull() }; if (r.size == 4) Line(t, android.graphics.RectF(r[0], r[1], r[2], r[3])) else null }
     fun read(src: String, lines: List<Line>, made: Long = 0) = writableDatabase.execSQL("INSERT OR REPLACE INTO seen(src,text,spots,made) VALUES(?,?,?,?)", arrayOf<Any>(src, lines.joinToString(" ") { it.text }.lowercase(),
         lines.joinToString("\n") { l -> (if (l.ink.isEmpty()) "${l.at.left},${l.at.top},${l.at.right},${l.at.bottom}" else "#" + l.ink.joinToString(",")) + "\t" + l.text.replace('\n', ' ') }, made))
 

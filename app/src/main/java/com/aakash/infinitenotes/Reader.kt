@@ -37,13 +37,13 @@ object Reader {
         return Tasks.await(eyes.process(InputImage.fromBitmap(b, 0))).textBlocks.map { k -> k.lines.map { l -> val r = l.boundingBox; Line(l.text, if (r == null) RectF() else RectF(r.left / w, r.top / h, r.right / w, r.bottom / h)) } }
     }
 
-    /** The text of a page that is nothing but print, or null when its look matters: pictures, tables, formulas, handwriting, or little text. [b] is the page. */
-    fun plain(b: Bitmap): String? { val k = runCatching { lines(b) }.getOrNull() ?: return null; val t = k.joinToString("\n\n") { p -> p.joinToString("\n") { it.text } }; if (t.length < 700) return null
+    /** The text of a page that is nothing but print, or null when its look matters: pictures, tables, formulas, handwriting, or little text. [b] is the page and [k] its lines. */
+    fun plain(b: Bitmap, k: List<Line>): String? { val t = k.joinToString("\n") { it.text }; if (t.length < 700) return null
         // Many signs and digits: a table or mathematics, which has to be seen.
         if (t.count { it in "=+∑∫√≤≥±×^|<>%{}[]" || it.isDigit() } > t.length * .09) return null
         val w = 240; val h = (w * b.height / b.width).coerceIn(60, 900); val s = Bitmap.createScaledBitmap(b, w, h, true); val p = IntArray(w * h); s.getPixels(p, 0, w, 0, 0, w, h); if (s !== b) s.recycle(); fun gray(c: Int) = (android.graphics.Color.red(c) * 3 + android.graphics.Color.green(c) * 6 + android.graphics.Color.blue(c)) / 10
         val count = IntArray(26); p.forEach { count[gray(it) / 10]++ }; val ground = count.indices.maxByOrNull { count[it] }!! * 10 + 5; val text = BooleanArray(w * h)
-        for (l in k.flatten()) { val x0 = (l.at.left * w - 3).toInt().coerceAtLeast(0); val x1 = (l.at.right * w + 3).toInt().coerceAtMost(w - 1); val y0 = (l.at.top * h - 3).toInt().coerceAtLeast(0); val y1 = (l.at.bottom * h + 3).toInt().coerceAtMost(h - 1); for (y in y0..y1) for (x in x0..x1) text[y * w + x] = true }
+        for (l in k) { val x0 = (l.at.left * w - 3).toInt().coerceAtLeast(0); val x1 = (l.at.right * w + 3).toInt().coerceAtMost(w - 1); val y0 = (l.at.top * h - 3).toInt().coerceAtLeast(0); val y1 = (l.at.bottom * h + 3).toInt().coerceAtMost(h - 1); for (y in y0..y1) for (x in x0..x1) text[y * w + x] = true }
         // Something dark away from the text, more than a rule or a page number, is a picture. The outermost edge may be the scanner's shadow.
         var dark = 0; for (y in h / 30 until h - h / 30) for (x in w / 25 until w - w / 25) if (!text[y * w + x] && kotlin.math.abs(gray(p[y * w + x]) - ground) > 45) dark++
         return if (dark > w * h * .012) null else t }
