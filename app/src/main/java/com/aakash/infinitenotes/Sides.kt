@@ -66,7 +66,7 @@ class Sides(private val act: MainActivity, private val store: Store, private val
     }
 
     /** Another note, or the other side, has been opened. */
-    fun at(note: String) { shut(); val c = course; if (c == null || c.ai != note && c.note != note) { subject = note; course = null; made = emptyList(); pill.visibility = View.GONE }; hide(); if (::list.isInitialized) { list.visibility = View.GONE; act.soundButton.visibility = View.VISIBLE }; fresh() }
+    fun at(note: String) { shut(); val c = course; if (c == null || c.ai != note && c.note != note) { subject = note; course = null; made = emptyList(); pill.visibility = View.GONE }; hide(); if (::list.isInitialized) { list.visibility = View.GONE; if (!act.reader) act.soundButton.visibility = View.VISIBLE }; fresh() }
 
     /** Nothing of this for a PDF that is only being read. */
     fun hush() { pill.visibility = View.GONE; list.visibility = View.GONE }

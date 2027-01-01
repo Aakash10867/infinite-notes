@@ -1827,9 +1827,9 @@ class PageView(context: Context, private val store: Store) :
                 // Beside it is the plus that adds a page after this one. An infinite page has neither: it has no end.
                 if (!magnified && part == 1f && p.grow != GROWS && view != ENDLESS && foot > y + 34 * dp && end > x + 62 * dp) {
                     small.color = GREY; canvas.drawText("${n + 1}/${st.pages.size}", end - 20 * dp, foot, small)
-                    val px = end - 5.5f * dp; val py = foot - 5.5f * dp; val q = 5.5f * dp
-                    ring.color = GREY; ring.strokeCap = Paint.Cap.ROUND; ring.strokeWidth = 1.6f * dp
-                    canvas.drawLine(px - q, py, px + q, py, ring); canvas.drawLine(px, py - q, px, py + q, ring); ring.strokeWidth = 1.5f * dp
+                    if (!reading) { val px = end - 5.5f * dp; val py = foot - 5.5f * dp; val q = 5.5f * dp
+                        ring.color = GREY; ring.strokeCap = Paint.Cap.ROUND; ring.strokeWidth = 1.6f * dp
+                        canvas.drawLine(px - q, py, px + q, py, ring); canvas.drawLine(px, py - q, px, py + q, ring); ring.strokeWidth = 1.5f * dp }
                 }
                 canvas.restore(); slipX = 0f; slipY = 0f
             }
