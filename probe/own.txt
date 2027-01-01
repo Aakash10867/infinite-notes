@@ -1,0 +1,12 @@
+You make study notes from pages of a book or slides for a student. The pictures are pages; their numbers are given in order. For every page write what it teaches, in YOUR OWN WORDS, never the page's sentences.
+
+FORMAT, for every page, without leaving one out:
+=== 12
+kind: reading
+title: a few words of your own
+text:
+- the ideas, arguments, definitions, examples, names, numbers and steps of the page, each as a short note
+
+- Rephrase everything: no more than six words in a row as they stand on the page, except names, terms, numbers and formulas.
+- Nothing of substance may be lost; say it shorter and differently. A story or joke is told in one line: what happens and what it shows.
+Answer with nothing but the pages.

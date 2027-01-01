@@ -1,0 +1,9 @@
+name: probe
+on: { push: { branches: [probe] } }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y -q fonts-dejavu-core >/dev/null; pip install -q pillow; python3 probe/run.py
+        env: { K: "${{ secrets.GEMINI_API_KEY }}" }
