@@ -37,13 +37,13 @@ object Quizzer {
         fun fits(a: Quiz.Ask) = a.ses in want.ses && (want.topic == null || a.topic == want.topic) && (if (want.kind == null) a.kind != Quiz.Kind.WRITE else a.kind == want.kind) && (want.level == 0 || a.level == want.level)
         // Questions that were made but never seen come first: they are there at once.
         val ready = asked.filter { it.scores.isEmpty() && fits(it.ask) && all.any { t -> t.ses.n == it.ask.ses && t.name == it.ask.topic } }.map { it.ask }.shuffled().take(want.count); if (ready.isNotEmpty()) got(ready)
-        var left = want.count - ready.size; val told = asked.map { it.ask }.toMutableList(); var tries = 0
+        var left = want.count - ready.size; val told = asked.map { it.ask }.toMutableList(); val first = told.size; var tries = 0
         while (left > 0 && !stop() && tries++ < want.count / 10 + 3) { val n = left.coerceAtMost(if (want.kind == Quiz.Kind.WRITE) 6 else 10); val began = System.currentTimeMillis()
-            val made = batch(app, store, note, share(all, n + if (n > 4) 1 else 0), want, told, stop).take(left); told += made; left -= made.size; Log.i("AI", "quiz: ${made.size} of $n questions in ${(System.currentTimeMillis() - began) / 1000} s")
+            val made = batch(app, store, note, share(all, n + if (n > 4) 1 else 0), want, told, first, stop).take(left); told += made; left -= made.size; Log.i("AI", "quiz: ${made.size} of $n questions in ${(System.currentTimeMillis() - began) / 1000} s")
             if (made.isNotEmpty() && !stop()) got(made) }
         if (left == want.count) throw Trouble("No good questions came out. Try again") }
 
-    private fun batch(app: Context, store: Store, note: String, share: Map<Topic, Int>, want: Want, told: List<Quiz.Ask>, stop: () -> Boolean): List<Quiz.Ask> {
+    private fun batch(app: Context, store: Store, note: String, share: Map<Topic, Int>, want: Want, told: List<Quiz.Ask>, first: Int, stop: () -> Boolean): List<Quiz.Ask> {
         // Every source gets a short name of its own, so an answer can't point to a page that isn't there.
         val names = LinkedHashMap<String, String>(); fun name(l: String) = names.getOrPut(l) { "p${names.size + 1}" }
         val notes = share.keys.groupBy { it.ses }.map { (s, l) -> "SESSION ${s.n}: ${s.title}\n" + l.joinToString("\n") { t -> t.rows.joinToString("\n") { (r, f) -> Lesson.write(r.line).substringAfter(" | ") + if (r.from.any { it.own } && f.isEmpty()) " {+}" else if (f.isEmpty()) "" else f.joinToString(", ", " {", "}") { name(it) } }.take(24_000) } }.joinToString("\n\n")
@@ -53,7 +53,7 @@ object Quizzer {
         val old = told.filter { a -> share.keys.any { it.ses.n == a.ses && it.name == a.topic } }.takeLast(40); if (old.isNotEmpty()) b.append("\n\nASKED BEFORE, don't repeat or reword\n").append(old.joinToString("\n") { "- " + it.q.take(160) })
         b.append("\n\nTHE NOTES\n").append(notes)
         val back = names.entries.associate { it.value to it.key }; val topics = share.keys
-        val l = Quiz.read(Ai.talk(app, b.toString(), hard = true, brisk = true).text) { UUID.randomUUID().toString() }.filter { if (want.kind == null) it.kind != Quiz.Kind.WRITE else it.kind == want.kind }.filter { a -> told.none { it.q.equals(a.q, true) } }.map { a ->
+        val l = Quiz.read(Ai.talk(app, b.toString(), hard = true, brisk = true, most = if (told.size == first) 35_000 else 60_000).text) { UUID.randomUUID().toString() }.filter { if (want.kind == null) it.kind != Quiz.Kind.WRITE else it.kind == want.kind }.filter { a -> told.none { it.q.equals(a.q, true) } }.map { a ->
             val near = topics.filter { it.ses.n == a.ses }.ifEmpty { topics.toList() }; val t = Quiz.topic(a.topic, near.map { it.name }).let { n -> near.find { it.name == n } } ?: near.first()
             a.at(t.ses.n, t.name, a.from.mapNotNull { back["p${it.page}"] }.distinct().take(3)) }
         if (l.isEmpty() || stop()) return emptyList()
@@ -65,7 +65,7 @@ object Quizzer {
 
     /** Marks a written answer, typed or as a picture of handwriting. */
     fun mark(app: Context, a: Quiz.Ask, typed: String, pic: Bitmap?): Quiz.Mark { val p = prompt(app, "mark.txt") + "\n\nQUESTION (${a.marks} marks)\n${a.q}\n\nPOINTS\n" + a.points.joinToString("\n") { "- $it" } + "\n\nMODEL ANSWER\n${a.right}\n\nHIS ANSWER\n" + (if (pic != null) "See the picture." else typed.take(8000))
-        return Quiz.mark(Ai.talk(app, p, listOfNotNull(pic), hard = true, brisk = true).text, a.marks) ?: throw Trouble("The answer couldn't be marked. Try again") }
+        return Quiz.mark(Ai.talk(app, p, listOfNotNull(pic), hard = true, brisk = true, most = 40_000).text, a.marks) ?: throw Trouble("The answer couldn't be marked. Try again") }
 
     /** A question explained from the ground up, for somebody who still doesn't see it. */
     fun explain(app: Context, a: Quiz.Ask, his: String): String = Ai.talk(app, "A student got stuck on this question. Explain it to him simply, in at most 120 words: first the idea behind it with a small everyday example, then why the right answer follows" + (if (his.isNotEmpty()) ", and what was wrong about his own" else "") + ". Plain sentences, no headings, no lists, no markdown; formulas in LaTeX between \\( and \\). No greeting.\n\nQUESTION\n${a.q}\n\nRIGHT\n${a.right}\n\nWHY\n${a.why}" + if (his.isNotEmpty()) "\n\nHIS ANSWER\n$his" else "", care = true).text.replace("**", "").trim()

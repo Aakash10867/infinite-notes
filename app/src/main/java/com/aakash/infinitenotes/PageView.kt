@@ -1590,6 +1590,7 @@ class PageView(context: Context, private val store: Store) :
     }
     /** The middle of the plus after page [k]: right beside its number, on the page itself. Null where the number isn't shown. */
     private fun plus(k: Int): android.graphics.PointF? {
+        if (reading) return null
         val st = stack!!; val p = st.pages[k]; if (p.grow == GROWS) return null; val s = camera.scale
         val x = ((st.lefts[k] - wx) * s).toFloat(); val y = ((st.tops[k] - wy) * s).toFloat()
         val end = min(x + (PAGE_W * s).toFloat(), width.toFloat()); val foot = min(y + (p.h * s).toFloat(), usable)
