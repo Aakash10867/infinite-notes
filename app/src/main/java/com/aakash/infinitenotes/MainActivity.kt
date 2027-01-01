@@ -80,7 +80,7 @@ class MainActivity : Activity(), PenDesk {
     /** A PDF from another app that is only being read, and whether it is being written on. */
     var reader = false
         private set
-    private var editing = false
+    var editing = false; private set
     private var keptAt = 0
     private var left = false
     private lateinit var under: TextView
