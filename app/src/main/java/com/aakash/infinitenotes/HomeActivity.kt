@@ -53,7 +53,10 @@ class HomeActivity : Activity() {
     private val decoder = java.util.concurrent.Executors.newFixedThreadPool(2)
     private var sort = Sort.MODIFIED
     private var favFirst = false
-    private var small = false
+    /** How notes are shown: 0 large pictures, 1 small ones, 2 a list. */
+    private var looks = 0
+    private val small get() = looks == 1
+    private val listed get() = looks == 2
 
     private lateinit var root: FrameLayout
     private lateinit var body: FrameLayout
@@ -72,7 +75,7 @@ class HomeActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        sort = Sort.entries[prefs.getInt("sort", 0)]; favFirst = prefs.getBoolean("fav", false); small = prefs.getBoolean("small", false)
+        sort = Sort.entries[prefs.getInt("sort", 0)]; favFirst = prefs.getBoolean("fav", false); looks = prefs.getInt("looks", if (prefs.getBoolean("small", false)) 1 else 0)
         home = if (prefs.getBoolean("homeFolders", false)) Where.Folders else Where.All; where = home
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); keepClearOfBars() }
         body = FrameLayout(this)
@@ -116,7 +119,7 @@ class HomeActivity : Activity() {
     private fun incoming(i: Intent) {
         @Suppress("DEPRECATION")
         val uri = if (i.action == Intent.ACTION_SEND) i.getParcelableExtra(Intent.EXTRA_STREAM) else if (i.action == Intent.ACTION_VIEW) i.data else null
-        if (uri != null) import(uri)
+        if (uri != null) look(uri)
     }
 
     /** All notes or Folders, whichever was opened last. The app opens here, and Back leaves from here. */
@@ -152,7 +155,7 @@ class HomeActivity : Activity() {
         // which left the cards sitting underneath the rail.
         body.layoutParams = FrameLayout.LayoutParams(-1, -1).apply { setMargins(left, 0, 0, 0) }
         val room = (width - left - px(36)) / dp
-        val perRow = max(2, Math.round(room / (if (small) 142f else 212f)))
+        val perRow = if (listed) 1 else max(2, Math.round(room / (if (small) 142f else 212f)))
         val tiles = max(3, (room / 92).toInt())
         layout.spanCount = perRow * tiles
         layout.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
@@ -283,8 +286,8 @@ class HomeActivity : Activity() {
         if (items.any { it is NoteInfo }) row("Select") { select(true) }
         if (w is Where.Trash) { if (items.isNotEmpty()) row("Empty") { confirm("Delete everything in the recycle bin?") { items.forEach { store.purge((it as NoteInfo).id) }; refresh() } } }
         else {
-            row("View") { Panel.menu(root, anchor, listOf(false to "Large pictures", true to "Small pictures").map { (s, n) ->
-                Choice(n, checked = small == s) { small = s; prefs.edit().putBoolean("small", s).apply(); arrange(root.width - root.paddingLeft - root.paddingRight) } }) }
+            row("View") { Panel.menu(root, anchor, listOf("Large pictures", "Small pictures", "List").mapIndexed { s, n ->
+                Choice(n, checked = looks == s) { looks = s; prefs.edit().putInt("looks", s).apply(); arrange(root.width - root.paddingLeft - root.paddingRight) } }) }
             row("Sort") { Panel.menu(root, anchor, Sort.entries.map { s -> Choice(s.label, checked = sort == s) { sort = s; prefs.edit().putInt("sort", s.ordinal).apply(); refresh() } }) }
             row("Create folder") { newFolder((w as? Where.In)?.folder?.id) }
             row("Manage folders") { rail.manage() }
@@ -454,6 +457,15 @@ class HomeActivity : Activity() {
         if (code == 1 && result == RESULT_OK) data?.data?.let(::import)
     }
 
+    /** A PDF from another app is only shown. It becomes a note when the person says so. */
+    private fun look(uri: Uri) { val id = UUID.randomUUID().toString(); val own = getSystemService(android.app.ActivityManager::class.java).appTasks.any { runCatching { it.taskInfo.taskId == taskId }.getOrDefault(false) }
+        store.background {
+            val note = runCatching { val file = Pdfs.file(this, id)
+                try { contentResolver.openInputStream(uri)!!.use { a -> file.outputStream().use { a.copyTo(it) } }; val name = fileName(uri)?.removeSuffix(".pdf") ?: "PDF"; store.fileName(id, name); store.draft(name, Pdfs.sheets(this, id), Prefs.get(this).view) } catch (e: Throwable) { file.delete(); throw e } }.getOrNull()
+            runOnUiThread { if (note == null) Toast.makeText(this, "This PDF can't be opened. It may be locked with a password.", Toast.LENGTH_LONG).show()
+                else { store.dropDrafts(note); startActivity(Intent(this, MainActivity::class.java).putExtra("note", note).putExtra("reader", true).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or if (own) 0 else Intent.FLAG_ACTIVITY_NEW_TASK)); if (!own) finish() } } } }
+    private fun fileName(uri: Uri) = runCatching { contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+
     private fun import(uri: Uri) {
         val id = UUID.randomUUID().toString(); val folder = (where as? Where.In)?.folder?.id
         store.background {
@@ -569,13 +581,15 @@ class HomeActivity : Activity() {
         }
 
         fun show(n: NoteInfo) {
-            val side = cardW - px(20)
-            picture.layoutParams = LayoutParams(-1, side)
-            val z = side * 17 / 100; seal.layoutParams = LayoutParams(z, z, Gravity.CENTER_HORIZONTAL).apply { topMargin = (side - z) / 2 }
+            val row = listed; val side = if (row) px(56) else cardW - px(20)
+            setPadding(px(10), px(if (row) 6 else 3), px(10), px(if (row) 6 else 22))
+            picture.layoutParams = if (row) LayoutParams(side, side) else LayoutParams(-1, side)
+            val z = side * (if (row) 34 else 17) / 100; seal.layoutParams = if (row) LayoutParams(z, z).apply { leftMargin = (side - z) / 2; topMargin = (side - z) / 2 } else LayoutParams(z, z, Gravity.CENTER_HORIZONTAL).apply { topMargin = (side - z) / 2 }
             if (n.locked != (seal.visibility == VISIBLE)) picture.background = if (n.locked) android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF3B3B3D.toInt(), 0xFF323234.toInt(), 0xFF242426.toInt())).apply { cornerRadius = 12 * dp } else Ui.round(Color.WHITE, 12 * dp)
            ; seal.visibility = if (n.locked) VISIBLE else GONE
-            name.layoutParams = LayoutParams(-1, -2).apply { topMargin = side + px(11) }
-            date.layoutParams = LayoutParams(-1, -2).apply { topMargin = side + px(33) }
+            name.gravity = if (row) Gravity.START else Gravity.CENTER; date.gravity = name.gravity; name.textSize = if (row) 16f else 14.5f
+            name.layoutParams = LayoutParams(-1, -2).apply { topMargin = if (row) px(8) else side + px(11); if (row) { leftMargin = side + px(16); rightMargin = px(44) } }
+            date.layoutParams = LayoutParams(-1, -2).apply { topMargin = if (row) px(31) else side + px(33); if (row) leftMargin = side + px(16) }
             contentDescription = n.title; name.text = n.title.ifEmpty { "Untitled" }
             val at = if (sort == Sort.CREATED) n.created else n.updated
             date.text = SimpleDateFormat(if (android.text.format.DateUtils.isToday(at)) "h:mm a" else "d MMM", Locale.getDefault()).format(Date(at)).lowercase().let { t -> if (t[0].isDigit() && ":" in t) t else SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(at)) }

@@ -402,4 +402,26 @@ class LassoTest {
         // A chart, its years 20 below, a legend 15 above, and a paragraph 30 further up that is not part of it.
         val dark = { x: Int, y: Int -> if (x in 300..700 && (y in 400..700 || y in 720..745 || y in 360..385 || y in 200..330)) 200 else 0 }
         val s = P.snap(com.aakash.infinitenotes.core.Book.Fig(310, 395, 690, 702, ""), 1000, 1000, dark = dark); org.junit.Assert.assertTrue("top ${s.t}", s.t in 350..361); org.junit.Assert.assertTrue("foot ${s.b}", s.b in 745..756) }
+    @org.junit.Test fun aNumberNeedsProof() { val eq = { a: Any?, b: Any? -> org.junit.Assert.assertEquals(a, b) }
+        val s = B.sorted("SESSION ? | Digital lending | pages 3-9 | unsure\nGUEST 10 | pages 20\nGUEST ? | A banker's view | L4\nSESSION 5 | L2, L3"); eq(listOf(-1, 10, -1, 5), s.map { it.n }); eq(listOf(false, true, true, false), s.map { it.guest }); eq(true, s[0].doubt); eq("Digital lending", s[0].title); eq("", s[1].title); eq(setOf(4), s[2].talks); eq(setOf(2, 3), s[3].talks)
+        for ((n, t) in listOf(7 to "AoFS L7", 12 to "Session-12 slides", 3 to "lec_03", 4 to "FinTech Lecture 4 final", null to "PPT_final_v2", null to "Sessions 3-4", null to "DOC-20270101-WA0003", null to "Chapter 5", null to "HSL 20", 5 to "S5", null to "slides2")) eq("$t ${n}", "$t ${B.numbered(t)}") }
+    @org.junit.Test fun theOutlineGivesAPlan() { val eq = { a: Any?, b: Any? -> org.junit.Assert.assertEquals(a, b) }
+        val p = B.plan("SESSION 1 | Introduction\nGUEST 10 | Guest session\nTEST Quiz 1 | 15% | sessions 1-10 | MCQ | 30 minutes\nTEST | End term | 40% | all sessions | 120 min | closed book"); eq(listOf(1, 10), p.sessions.map { it.n }); eq(true, p.sessions[1].guest)
+        eq(2, p.tests.size); eq("End term", p.tests[1].name); eq(120, p.tests[1].minutes); eq(mapOf(1001 to 5), B.matched("1001 = 5\n1002 = ?")) }
+    private val Z = com.aakash.infinitenotes.core.Quiz
+    @org.junit.Test fun questionsAreRead() { val eq = { a: Any?, b: Any? -> org.junit.Assert.assertEquals(a, b) }; var n = 0
+        val l = Z.read("=== 1\nsession: 3\ntopic: Fees\ntype: mcq\nlevel: 2\nq: What does a shop pay?\nIt sells for Rs 10 lakh.\na: Rs 15,000\nx: Rs 1,500\nx: Nothing\nx: Rs 1,50,000\nwhy: 1.5% of 10 lakh\nfrom: p7, L1 14:10\n=== 2\ntype: sum\nq: \\(2 \\neq 3\\) Fee?\na: 15000\nwhy: w\n=== 3\ntype: mcq\nq: broken\na: x", { "q${n++}" })
+        eq(2, l.size); eq("What does a shop pay?\nIt sells for Rs 10 lakh.", l[0].q); eq(3, l[0].wrong.size); eq(2, l[0].from.size); val (c, r) = l[0].choices(); eq("Rs 15,000", c[r]); val again = Z.one(l[0].id, l[0].pack())!!; eq(l[0].q, again.q); eq(l[0].choices(), again.choices()); eq("\\(2 \\neq 3\\) Fee?", Z.one("k", l[1].pack())!!.q)
+        eq(true, Z.agrees(l[0], "${'A' + r}) because")); eq(false, Z.agrees(l[0], "${'A' + (r + 1) % 4}")); eq(false, Z.agrees(l[0], "BAD two are right")); eq(true, Z.agrees(l[1], "1.5% x 10 lakh = 15,000")); eq(mapOf(1 to "B", 2 to "15000"), Z.checked("1: B\n**2: 15000**")) }
+    @org.junit.Test fun answersAreMarked() { val eq = { a: Any?, b: Any? -> org.junit.Assert.assertEquals(a, b) }
+        eq(150000.0, Z.number("Rs 1,50,000")); eq(30000.0, Z.number("3 \\times 10^{4}")); eq(1e6, Z.number("10 lakh")); eq(-2.5, Z.number("−2.5%")); eq(true, Z.same("0.67", "0.6667")); eq(true, Z.same("15000", "Rs 15,000")); eq(false, Z.same("0.6", "0.6667")); eq(false, Z.same("abc", "4")); eq(true, Z.same("0.125", "12.5%"))
+        val m = Z.mark("SCORE: 3/5\nGOT: names the run\nMISSING: says why bonds fall\nMISSING: example\nWRONG: none\nTIP: give one number", 5)!!; eq(.6, m.score); eq(2, m.miss.size); eq(0, m.wrong.size); eq("give one number", m.tip)
+        eq(null, Z.level(emptyList())); eq(com.aakash.infinitenotes.core.Quiz.Tone.FAIR, Z.tone(Z.level(listOf(1.0)))); eq(com.aakash.infinitenotes.core.Quiz.Tone.GOOD, Z.tone(Z.level(listOf(0.0, 1.0, 1.0, 1.0)))); eq(com.aakash.infinitenotes.core.Quiz.Tone.WEAK, Z.tone(Z.level(listOf(1.0, 0.0, 0.0)))); eq("Fees and who earns", Z.topic("Fees", listOf("Rails", "Fees and who earns"))) }
+
+    @Test fun sourcesSurviveMovedPages() {
+        val l = com.aakash.infinitenotes.core.Book.rows("# Fees {p12}\n- A shop pays {p12, L1 1:05}\n- Own {+}"); val t = com.aakash.infinitenotes.core.Book.pack(l) + com.aakash.infinitenotes.core.Book.where(l) { if (it.page > 0) "aa" else "bb" }
+        val s = com.aakash.infinitenotes.core.Book.sourced("$t\n- Later {p3}") { "now${it.page}" }
+        assertEquals(listOf(listOf("p:aa"), listOf("p:aa", "s:bb:65000"), emptyList(), listOf("p:now3")), s.map { it.second }); assertEquals(4, com.aakash.infinitenotes.core.Book.rows("$t\n- Later {p3}").size)
+        val a = Quiz.one("x", "session: 1\ntopic: Fees\ntype: mcq\nq: Who?\na: A\nx: B\nx: C\nwhy: so\nfrom: p1")!!.at(1001, "Costs", listOf("p:aa", "s:bb:5")); val b = Quiz.one("x", a.pack())!!; assertEquals(a.links, b.links); assertEquals(1001, b.ses); assertEquals("Costs", b.topic)
+    }
 }

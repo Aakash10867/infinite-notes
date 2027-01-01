@@ -108,7 +108,14 @@ object Export {
         fun draw(c: Canvas, tint: Int, s: Float) { c.drawColor(tint); ink(c, seen, s, { (scene.ox(it) - l).toFloat() }, { (scene.oy(it) - t).toFloat() }, { scene.k(it).toFloat() }) }
     }
 
+    /** The file itself when nothing was changed in an imported PDF: its text stays text. */
+    private fun original(app: Context, n: Note): File? { val id = n.pages.firstOrNull()?.pdf ?: return null; if (n.kind == INFINITE || Styles.own(id) || n.items.isNotEmpty() || n.pages.withIndex().any { (k, p) -> p.pdf != id || p.pdfPage != k }) return null
+        val f = Pdfs.file(app, id); val all = runCatching { PdfRenderer(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)).use { it.pageCount } }.getOrDefault(0); return if (all == n.pages.size) f.copyTo(File(folder(app), clean(n.title) + ".pdf"), true) else null }
+    /** Only some of a note's pages. */
+    fun only(n: Note, page: String, title: String) = Note(title, n.kind, n.tint, n.pages.filter { it.id == page }, n.items.filter { it.page == page })
+
     fun pdf(app: Context, note: Note, print: Boolean = false): File {
+        original(app, note)?.let { return it }
         val n = ready(note, print)
         val out = File(folder(app), clean(n.title) + ".pdf"); val doc = PdfDocument()
         fun page(w: Float, h: Float, at: Int, size: Int = 595, f: (Canvas) -> Unit) {
@@ -198,6 +205,8 @@ object Export {
     }
 
     private var waiting: File? = null
+    /** Told once when the file has been saved. */
+    var kept: () -> Unit = {}
     /** Asks where to put a PDF; [placed] finishes the job when the answer comes back. */
     @Suppress("DEPRECATION")
     fun saveAs(act: Activity, f: File) {
@@ -209,8 +218,8 @@ object Export {
         val f = waiting; val to = data?.data; if (code != PLACE || f == null || to == null) return
         waiting = null
         work.execute {
-            val ok = runCatching { act.contentResolver.openOutputStream(to)!!.use { o -> f.inputStream().use { it.copyTo(o) } } }.isSuccess
-            act.runOnUiThread { android.widget.Toast.makeText(act, if (ok) "Saved" else "This couldn't be saved there", android.widget.Toast.LENGTH_SHORT).show() }
+            val ok = runCatching { act.contentResolver.openOutputStream(to, "wt")!!.use { o -> f.inputStream().use { it.copyTo(o) } } }.isSuccess
+            act.runOnUiThread { android.widget.Toast.makeText(act, if (ok) "Saved" else "This couldn't be saved there", android.widget.Toast.LENGTH_SHORT).show(); if (ok) kept(); kept = {} }
         }
     }
 

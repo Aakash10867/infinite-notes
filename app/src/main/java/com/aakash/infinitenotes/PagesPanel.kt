@@ -21,7 +21,7 @@ import com.aakash.infinitenotes.core.*
 
 /** All pages down the left side. Tap to jump, hold and drag to reorder, dots for more, last tile to add. */
 @SuppressLint("ViewConstructor")
-class PagesPanel(private val host: FrameLayout, private val page: PageView) : LinearLayout(host.context) {
+class PagesPanel(private val host: FrameLayout, private val page: PageView, private val out: (View, Int, Boolean) -> Unit) : LinearLayout(host.context) {
     private var pages = page.stack!!.pages.toMutableList()
     private var current = page.current
     private val count = context.label("", 17f, bold = true)
@@ -38,10 +38,11 @@ class PagesPanel(private val host: FrameLayout, private val page: PageView) : Li
     }
 
     init {
-        orientation = VERTICAL; setBackgroundColor(0xFF171717.toInt()); isClickable = true
+        orientation = VERTICAL; setBackgroundColor(0xFF171717.toInt()); isClickable = true; contentDescription = "Pages panel"
         addView(FrameLayout(context).apply {
             addView(count, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL).apply { marginStart = px(20) })
-            addView(context.iconButton(R.drawable.ic_close, "Close pages", Ui.TEXT, 40, 11) { close() }, FrameLayout.LayoutParams(px(40), px(40), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = px(8) })
+            addView(context.iconButton(R.drawable.ic_more, "Pages options", Ui.TEXT, 40, 11) { v -> val at = page.current; Panel.menu(host, v, listOfNotNull(Choice("Add page") { page.addPage(at + 1) }, if (page.canPasteSheet) Choice("Paste page") { page.pasteSheet(at + 1) } else null,
+                Choice("First page") { page.goTo(0); follow() }, Choice("Last page") { page.goTo(pages.size - 1); follow() }, Choice("Close") { close() })) }, FrameLayout.LayoutParams(px(40), px(40), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = px(8) })
         }, LayoutParams(-1, px(60)))
         list.layoutManager = LinearLayoutManager(context); list.adapter = tiles
         list.clipToPadding = false; list.setPadding(0, 0, 0, px(30)); list.isVerticalScrollBarEnabled = false
@@ -101,8 +102,9 @@ class PagesPanel(private val host: FrameLayout, private val page: PageView) : Li
             post { tiles.notifyItemRangeChanged(0, tiles.itemCount, "n") }
         } else if (at != current) { tiles.notifyItemChanged(current, "n"); tiles.notifyItemChanged(at, "n") }
         current = at
-        count.text = "${at + 1}/${now.size}"
+        count.text = android.text.SpannableString("${at + 1}/${now.size}").apply { setSpan(android.text.style.ForegroundColorSpan(0xFF8A8A8E.toInt()), "${at + 1}".length, length, 0) }
     }
+    private fun follow() = postDelayed({ (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(page.current, px(20)) }, 350)
 
     fun redraw() { for (i in 0 until list.childCount) (list.getChildAt(i) as? Sheet)?.fresh() }
 
@@ -113,9 +115,14 @@ class PagesPanel(private val host: FrameLayout, private val page: PageView) : Li
         private var ink: List<Item> = emptyList()
         private val more = context.iconButton(R.drawable.ic_more, "Page options", Color.WHITE, 26, 5) { v ->
             Panel.menu(host, v, buildList {
-                add(Choice("Add page below") { page.addPage(n + 1) })
+                // Samsung's order.
+                add(Choice("Add page") { page.addPage(n + 1) })
+                add(Choice("Copy") { page.copySheet(n) })
+                if (pages.size > 1) add(Choice("Cut") { page.copySheet(n); page.removePage(n) })
+                if (page.canPasteSheet) add(Choice("Paste below") { page.pasteSheet(n + 1) })
                 add(Choice("Duplicate") { page.copyPage(n) })
                 if (pages.size > 1) add(Choice("Delete") { page.removePage(n) })
+                add(Choice("Share") { out(v, n, false) }); add(Choice("Save as") { out(v, n, true) })
             })
         }.apply { background = Ui.ripple(Ui.oval(0x99606064.toInt()), 13 * dp) }
 

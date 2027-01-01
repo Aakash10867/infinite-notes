@@ -1,0 +1,4 @@
+A course outline arrived after some notes were made. For each session that has no number yet, say which planned session it is. Judge by the topic only. Answer one line each:
+1001 = 5
+1002 = ?
+Write ? when no planned session is clearly about the same topic, when two fit equally well, or for a guest's talk that the plan has no guest session for. Every planned number at most once. Nothing but these lines.

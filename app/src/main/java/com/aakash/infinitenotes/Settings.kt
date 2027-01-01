@@ -53,6 +53,8 @@ class Prefs private constructor(c: Context) {
     var lecture get() = p.getBoolean("lecture", true); set(v) = put { putBoolean("lecture", v) }
     var language: String get() = p.getString("language", "Hindi")!!; set(v) = put { putString("language", v) }
     /** The paper that lecture notes are set on; -1 for the same as the note. */
+    /** One finger writes, two move the page. */
+    var fingers get() = p.getBoolean("fingers", false); set(v) = put { putBoolean("fingers", v) }
     /** Lecture notes go onto the note's own pages, not into its AI notes. */
     var lectureHere get() = p.getBoolean("lectureHere", false); set(v) = put { putBoolean("lectureHere", v) }
     var lecturePaper get() = p.getInt("lecturePaper", -1); set(v) = put { putInt("lecturePaper", v) }

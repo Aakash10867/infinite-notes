@@ -37,9 +37,18 @@ class Sides(private val act: MainActivity, private val store: Store, private val
     private var card: LinearLayout? = null
     private val seen = act.getSharedPreferences("sides", Context.MODE_PRIVATE)
 
-    private val mine = Tab(R.drawable.ic_pen, "My notes") { go(subject) }
-    private val ai = Tab(R.drawable.ic_stars, "AI notes") { val c = course; if (c == null) invite() else if (onAi) sessions(list) else go(c.ai) }
-    val pill = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE; addView(mine, LinearLayout.LayoutParams(px(40), px(32))); addView(ai, LinearLayout.LayoutParams(px(40), px(32))) }
+    private val mine = Tab(R.drawable.ic_pen, "My notes") { shut(); go(subject) }
+    private val ai = Tab(R.drawable.ic_stars, "AI notes") { val c = course; val was = desk != null; shut(); if (was && onAi) return@Tab; if (c == null) invite() else if (onAi) sessions(list) else go(c.ai) }
+    private val cap = Tab(R.drawable.ic_study, "Study") { study() }
+    var desk: StudyView? = null; private set
+    /** Opens the questions and the map of the course over the note, or closes them. */
+    fun study() { val c = course ?: return; if (desk != null) { shut(); return }; page.finishText(); page.unpick(); page.save()
+        desk = StudyView(act, store, c) { link -> shut(); val note = c.ai; if (link.isEmpty()) return@StudyView; if (link.startsWith("ses:")) { go(c.ai); later(c.ai) { jump(made.find { it.n == link.drop(4).toIntOrNull() }?.pages ?: emptyList()) } } else { go(note); later(note) { follow(link) } } }
+        frame.addView(desk, FrameLayout.LayoutParams(-1, -1).apply { topMargin = px(56) }); desk!!.alpha = 0f; desk!!.translationY = 24 * dp; desk!!.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(Ui.EASE).start(); act.studying(true); draw() }
+    fun shut() { val d = desk ?: return; desk = null; d.end(); d.animate().alpha(0f).setDuration(160).withEndAction { frame.removeView(d) }.start(); act.studying(false); draw() }
+    private fun later(note: String, f: () -> Unit) { var n = 0; fun t() { if (page.note == note) { if (page.loaded && n > 3) f() else if (n++ < 60) page.postDelayed(::t, 90) } }; page.postDelayed(::t, 120) }
+
+    val pill = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE; addView(mine, LinearLayout.LayoutParams(px(40), px(32))); addView(ai, LinearLayout.LayoutParams(px(40), px(32))); addView(cap, LinearLayout.LayoutParams(px(40), px(32))) }
     private val watching: () -> Unit = { fresh() }
     init { Course.watch.add(watching) }
     fun end() { Course.watch.remove(watching) }
@@ -57,20 +66,23 @@ class Sides(private val act: MainActivity, private val store: Store, private val
     }
 
     /** Another note, or the other side, has been opened. */
-    fun at(note: String) { val c = course; if (c == null || c.ai != note && c.note != note) { subject = note; course = null; made = emptyList(); pill.visibility = View.GONE }; hide(); if (::list.isInitialized) { list.visibility = View.GONE; act.soundButton.visibility = View.VISIBLE }; fresh() }
+    fun at(note: String) { shut(); val c = course; if (c == null || c.ai != note && c.note != note) { subject = note; course = null; made = emptyList(); pill.visibility = View.GONE }; hide(); if (::list.isInitialized) { list.visibility = View.GONE; act.soundButton.visibility = View.VISIBLE }; fresh() }
 
+    /** Nothing of this for a PDF that is only being read. */
+    fun hush() { pill.visibility = View.GONE; list.visibility = View.GONE }
     /** Shows how things stand now. */
-    fun fresh() { val note = page.note; if (note.isEmpty()) return
+    fun fresh() { val note = page.note; if (note.isEmpty() || act.reader) return
         store.host(note) { h -> if (page.note != note) return@host; subject = h ?: note
             store.course(subject) { c -> if (page.note != note) return@course; course = c; store.sessions(subject) { l -> if (page.note != note) return@sessions; made = l; draw() } } } }
 
-    private fun draw() { val c = course; val busy = Course.now?.takeIf { it.note == subject }; val sheets = page.stack != null || !page.loaded
+    private fun draw() { if (act.reader) return; val c = course; val busy = Course.now?.takeIf { it.note == subject }; val sheets = page.stack != null || !page.loaded
         pill.visibility = if (c != null || sheets) View.VISIBLE else View.GONE; if (!page.loaded && c == null) { pill.postDelayed({ if (page.loaded) draw() }, 400); pill.visibility = View.GONE }
         mine.visibility = if (c == null) View.GONE else View.VISIBLE; pill.background = if (c == null) null else Ui.round(0xFFE8E8EB.toInt(), 13 * dp); pill.setPadding(if (c == null) 0 else px(2), 0, if (c == null) 0 else px(2), 0)
         if (c != null && onAi && c.done > 0) seen.edit().putLong(c.note, c.done).apply()
         val news = c != null && c.done > 0 && !onAi && made.any { it.n > 0 && it.made > seen.getLong(c.note, 0) }
-        mine.show(c != null && !onAi, -1f, false, false); ai.show(onAi, busy?.part ?: -1f, news, c == null)
-        list.visibility = if (onAi) View.VISIBLE else View.GONE; act.soundButton.visibility = if (onAi) View.GONE else View.VISIBLE
+        val s = desk != null; cap.visibility = if (c != null && made.any { it.n > 0 && it.text.isNotEmpty() }) View.VISIBLE else View.GONE; cap.show(s, -1f, false, false)
+        mine.show(c != null && !onAi && !s, -1f, false, false); ai.show(onAi && !s, busy?.part ?: -1f, news, c == null)
+        list.visibility = if (onAi && !s) View.VISIBLE else View.GONE; act.soundButton.visibility = if (onAi || s) View.GONE else View.VISIBLE
         if (onAi) { page.links = made.fold(HashMap<String, String>()) { m, s -> m.apply { putAll(s.links) } }; if (made.none { it.n > 0 && it.pages.isNotEmpty() }) status(c!!, busy) else hide() } else hide()
         refill?.invoke() }
 
@@ -130,17 +142,27 @@ class Sides(private val act: MainActivity, private val store: Store, private val
             val say = if (c.run && Course.trouble != null) "Waiting for the free limit" else if (n != null) when (n.step) { Course.Step.READ -> "Reading ${n.done} / ${n.total}"; Course.Step.SORT -> "Finding the sessions"; else -> "Writing ${n.done + 1} / ${n.total}" } else if (c.run) "Starting…" else if (c.auto) "Up to date by itself" else "Stopped"
             head.addView(LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; addView(act.label("AI notes", 18f, bold = true)); addView(act.label(say, 13.5f, if (c.run) PALE else Ui.SOFT).apply { contentDescription = "AI notes state" }) }, LinearLayout.LayoutParams(0, -2, 1f))
             head.addView(if (c.run || c.auto) button("Stop", false) { Course.stop(app, c.note) } else button("Start", true) { Course.make(app, c.note) }, LinearLayout.LayoutParams(-2, px(38))); box.addView(head)
-            for (s in made.filter { it.n > 0 }) box.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Session ${s.n}"; background = Ui.ripple(null, 14 * dp); setPadding(px(10), 0, 0, 0); val there = s.pages.isNotEmpty(); val busy = n?.step == Course.Step.WRITE && n.title == s.title
-                addView(act.label("${s.n}", 13.5f, if (there) -1 else Ui.SOFT, true).apply { gravity = Gravity.CENTER; background = Ui.oval(if (busy) 0xFFB77A20.toInt() else if (there) AZURE else 0xFF444448.toInt()) }, LinearLayout.LayoutParams(px(30), px(30)).apply { marginEnd = px(12) })
+            val plan = Course.planOf(c).sessions; val shown = made.filter { it.n > 0 }.map { it.rank to it as Any } + plan.filter { q -> made.none { it.n == q.n } }.map { it.n.toDouble() to it as Any }
+            for ((_, x) in shown.sortedBy { it.first }) if (x is Book.Planned) box.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "No notes for session ${x.n}"; setPadding(px(10), 0, px(14), 0)
+                addView(act.label("${x.n}", 12.5f, 0xFF6E6E74.toInt(), true).apply { gravity = Gravity.CENTER; background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setStroke(px(1.2f), 0xFF4A4A4F.toInt(), 3 * dp, 3 * dp) } }, LinearLayout.LayoutParams(px(30), px(30)).apply { marginEnd = px(12) })
+                addView(act.label(x.title, 14.5f, 0xFF77777C.toInt()).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f)) }, LinearLayout.LayoutParams(-1, px(42)))
+            else (x as Store.Ses).let { s -> box.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = if (s.loose) "Session ${s.title}" else "Session ${s.n}"; background = Ui.ripple(null, 14 * dp); setPadding(px(10), 0, 0, 0); val there = s.pages.isNotEmpty(); val busy = n?.step == Course.Step.WRITE && n.title == s.title
+                addView(act.label(Course.badge(s), 13.5f, if (there) -1 else Ui.SOFT, true).apply { gravity = Gravity.CENTER; contentDescription = "Number of ${s.title}"; background = Ui.ripple(Ui.oval(if (busy) 0xFFB77A20.toInt() else if (s.doubt) 0xFFD9730D.toInt() else if (!there) 0xFF444448.toInt() else if (s.loose) 0xFF6B57D6.toInt() else AZURE), 15 * dp); setOnClickListener { number(it, s) } }, LinearLayout.LayoutParams(px(30), px(30)).apply { marginEnd = px(12) })
                 addView(act.label(s.title, 15.5f, if (there) Ui.TEXT else Ui.SOFT).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(act.iconButton(R.drawable.ic_more, "Options for session ${s.n}", Ui.SOFT, 40, 10) { options(it, s) })
-                setOnClickListener { if (there) { p.close(); jump(s.pages) } } }, LinearLayout.LayoutParams(-1, px(50)))
+                addView(act.iconButton(R.drawable.ic_more, if (s.loose) "Options for ${s.title}" else "Options for session ${s.n}", Ui.SOFT, 40, 10) { options(it, s) })
+                setOnClickListener { if (there) { p.close(); jump(s.pages) } } }, LinearLayout.LayoutParams(-1, px(50))) }
             sleepy()?.let { (t, f) -> box.addView(button(t, false) { f() }, LinearLayout.LayoutParams(-1, px(42)).apply { topMargin = px(10) }) } }
         fill(); refill = ::fill; p = Panel.at(frame, from, ScrollView(act).apply { isVerticalScrollBarEnabled = false; addView(box) }, 360, color = Ui.MENU) { refill = null } }
 
     private fun jump(pages: List<String>) { val n = page.stack?.pages?.indexOfFirst { it.id in pages } ?: -1; if (n >= 0) page.goTo(n) }
     private fun options(v: View, s: Store.Ses) { val app = act.applicationContext
-        Panel.menu(frame, v, listOf(Choice("Made from", R.drawable.ic_pages) { sources(v, s) }, Choice("Write again", R.drawable.ic_redo2) { Course.again(app, subject, s.n) })) }
+        Panel.menu(frame, v, listOf(Choice("Rename", R.drawable.ic_rename) { Panel.ask(frame, "Rename", s.title) { t, _ -> Course.settle(app, subject, s.n, null, title = t) } }, Choice(if (s.loose) "Give it a number" else "Change the number", R.drawable.ic_list) { number(v, s) },
+            Choice("Guest lecture", R.drawable.ic_speech, checked = s.guest) { Course.settle(app, subject, s.n, null, guest = !s.guest) }, Choice("Made from", R.drawable.ic_pages) { sources(v, s) }, Choice("Write again", R.drawable.ic_redo2) { Course.again(app, subject, s.n) })) }
+
+    /** Which session it is: one of the plan's that has no notes yet, another number, or none. What is chosen here stays. */
+    private fun number(v: View, s: Store.Ses) { val app = act.applicationContext; val c = course ?: return; fun set(n: Int) = Course.settle(app, subject, s.n, n) { ok -> if (!ok) act.say("Session $n has notes already") }
+        Panel.menu(frame, v, listOfNotNull(if (s.doubt) Choice("Yes, session ${s.n}", R.drawable.ic_check) { set(s.n) } else null) + Course.planOf(c).sessions.filter { q -> made.none { it.n == q.n } }.map { q -> Choice("${q.n}.  ${q.title.take(38)}") { set(q.n) } } +
+            listOfNotNull(Choice("Another number") { Panel.ask(frame, "Session number", if (s.loose) "" else "${s.n}") { t, _ -> t.trim().toIntOrNull()?.takeIf { it in 1..200 }?.let(::set) ?: act.say("A number from 1 to 200") } }, if (!s.loose) Choice("No number") { set(0) } else null)) }
 
     /** What a session was made from, file by file, and a way to put it elsewhere. */
     private fun sources(v: View, s: Store.Ses) { val note = subject
@@ -148,8 +170,8 @@ class Sides(private val act: MainActivity, private val store: Store, private val
             val rows = ArrayList<Triple<String, Int, List<String>>>(); for ((f, g) in l.groupBy { it.pdf }) rows.add(Triple(if (f == null) "My notes: page ${Book.ranges(g.map { it.number })}" else "${g[0].file ?: "Slides"}: ${Book.ranges(g.map { it.pdfPage + 1 })}", if (f == null) R.drawable.ic_pen else R.drawable.ic_pdf, g.map { it.id }))
             for ((x, t) in talks) rows.add(Triple(x.title.ifEmpty { t.title.ifEmpty { "Lecture" } }, R.drawable.ic_mic, listOf("sound:${x.id}")))
             act.runOnUiThread { if (subject == note) Panel.menu(frame, v, if (rows.isEmpty()) listOf(Choice("Nothing") {}) else rows.map { (t, i, ids) -> Choice(t.take(60), i) { to(v, s, ids) } }) } } }
-    private fun to(v: View, s: Store.Ses, ids: List<String>) { val app = act.applicationContext; val next = (made.maxOfOrNull { it.n } ?: 0) + 1
-        Panel.menu(frame, v, made.filter { it.n > 0 && it.n != s.n }.map { o -> Choice("Move to ${o.n}. ${o.title.take(34)}") { Course.move(app, subject, ids, o.n) } } + Choice("Move to a new session") { Course.move(app, subject, ids, next) } + Choice("Leave out") { Course.move(app, subject, ids, 0) }) }
+    private fun to(v: View, s: Store.Ses, ids: List<String>) { val app = act.applicationContext
+        Panel.menu(frame, v, made.filter { it.n > 0 && it.n != s.n }.map { o -> Choice("Move to " + (if (o.loose) "" else "${o.n}. ") + o.title.take(34)) { Course.move(app, subject, ids, o.n) } } + Choice("Move to a new session") { Course.move(app, subject, ids, -1) } + Choice("Leave out") { Course.move(app, subject, ids, 0) }) }
 
     // ---- following a label to where it comes from
 

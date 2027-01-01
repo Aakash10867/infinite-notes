@@ -351,6 +351,17 @@ class PageView(context: Context, private val store: Store) :
         setPages(st.pages.toMutableList().apply { add(at + 1, new) }, added = ink)
     }
 
+    /** A page with everything on it, kept for pasting into this or another note. */
+    val canPasteSheet get() = sheetClip != null
+    fun copySheet(at: Int) { val p = stack?.pages?.getOrNull(at) ?: return; finishText(); sheetClip = p to inkOn(p.id) }
+    fun pasteSheet(at: Int) { val st = stack ?: return; val (p, ink) = sheetClip ?: return; val new = Page(UUID.randomUUID().toString(), p.h, p.paper, p.tint, p.pdf, p.pdfPage, p.mm, if (p.grow == 0) 0 else ENDED)
+        setPages(st.pages.toMutableList().apply { add(at.coerceIn(0, size), new) }, added = ink.map { it.with(z = nextZ++, page = new.id).also(Ink::shape) }); goTo(whereIs(new)) }
+    /** Whole pages with what is on them, at the end: a PDF that was only being read. */
+    fun take(sheets: List<Page>, ink: List<Item>) { val st = stack ?: return; if (sheets.isEmpty()) return; val n = nextZ; setPages(st.pages + sheets, added = ink.map { it.with(z = it.z + n).also(Ink::shape) }); nextZ = (scene.items.maxOfOrNull { it.z } ?: 0.0) + 1; goTo(whereIs(sheets[0])) }
+    /** One finger writes and two move the page. */
+    var fingerDraw = false
+    private var byFinger = false
+    private var stylusAt = 0L
     fun removePage(at: Int) {
         val st = stack ?: return
         if (st.pages.size < 2) return
@@ -403,6 +414,8 @@ class PageView(context: Context, private val store: Store) :
     private val undos = ArrayDeque<Edit>()
     private val redos = ArrayDeque<Edit>()
     val canUndo get() = undos.isNotEmpty()
+    /** Grows with every change: tells whether anything was done since. */
+    var edits = 0; private set
     val canRedo get() = redos.isNotEmpty()
 
     private fun swap(removed: List<Item>, added: List<Item>, pages: List<Page>?) {
@@ -428,14 +441,14 @@ class PageView(context: Context, private val store: Store) :
         return typed(t, s.x, s.y, s.scale, s.size, s.wide, s.line, s.page?.id, Type.tall(t, s.size, s.wide, s.line)) }
 
     private fun remember(e: Edit) {
-        undos.addLast(e)
+        edits++; undos.addLast(e)
         if (undos.size > 300) undos.removeFirst()
         redos.clear(); grow()
         onChange()
     }
 
-    fun undo() { finishText(); unpick(); neat.close(); neat.calm(); glides.clear(); val e = undos.removeLastOrNull() ?: return; redos.addLast(e); swap(e.added, e.removed, e.before) }
-    fun redo() { finishText(); unpick(); neat.close(); neat.calm(); glides.clear(); val e = redos.removeLastOrNull() ?: return; undos.addLast(e); swap(e.removed, e.added, e.after) }
+    fun undo() { finishText(); unpick(); neat.close(); neat.calm(); glides.clear(); val e = undos.removeLastOrNull() ?: return; edits++; redos.addLast(e); swap(e.added, e.removed, e.before) }
+    fun redo() { finishText(); unpick(); neat.close(); neat.calm(); glides.clear(); val e = redos.removeLastOrNull() ?: return; edits++; undos.addLast(e); swap(e.removed, e.added, e.after) }
 
     // ---------------------------------------------------------------- touch routing
 
@@ -450,7 +463,11 @@ class PageView(context: Context, private val store: Store) :
         if (neat.sweep != null && neat.touch(ev)) return true
         if (maths.touch(ev)) return true
         val type = ev.getToolType(ev.actionIndex)
-        val stylus = !reading && (type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER)
+        val real = type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER; if (real) stylusAt = ev.eventTime
+        // A finger writes only while it is alone, and never just after the pen: that is the hand.
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) byFinger = fingerDraw && !real && ev.eventTime - stylusAt > 1000
+        else if (byFinger && ev.pointerCount > 1) { byFinger = false; if (!eaten && !barring && boxing == NONE && !choosing) { MotionEvent.obtain(ev).let { c -> c.action = MotionEvent.ACTION_CANCEL; pen(c); c.recycle() }; penUpAt = 0; MotionEvent.obtain(ev).let { c -> c.action = MotionEvent.ACTION_DOWN; finger(c); c.recycle() } } }
+        val stylus = !reading && (real || byFinger)
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             opening?.end()
             padding = false; eaten = false; boxing = NONE; barring = false
@@ -2040,6 +2057,7 @@ class PageView(context: Context, private val store: Store) :
         const val GAP = 21.4
         const val GREY = 0xFF9A9AA0.toInt()
         private var clip: Clip? = null
+        private var sheetClip: Pair<Page, List<Item>>? = null
         private var clipAt = 0L
     }
 }

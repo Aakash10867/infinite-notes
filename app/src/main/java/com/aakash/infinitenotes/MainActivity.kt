@@ -77,6 +77,18 @@ class MainActivity : Activity(), PenDesk {
     private var fav = false
     private var sealed = false
     private var full = false
+    /** A PDF from another app that is only being read, and whether it is being written on. */
+    var reader = false
+        private set
+    private var editing = false
+    private var keptAt = 0
+    private var left = false
+    private lateinit var under: TextView
+    private lateinit var plusButton: View
+    private lateinit var editButton: View
+    private lateinit var findButton: View
+    private lateinit var saveButton: View
+    private lateinit var addTo: View
     private lateinit var kit: Tools
     lateinit var sounds: SoundDesk
         private set
@@ -104,6 +116,8 @@ class MainActivity : Activity(), PenDesk {
         area.addView(padHead, FrameLayout.LayoutParams(-1, px(44)))
         area.addView(choices, FrameLayout.LayoutParams(-2, px(42)))
         area.addView(pill, FrameLayout.LayoutParams(px(95), px(44), Gravity.TOP or Gravity.END).apply { setMargins(0, px(10), px(12), 0) })
+        addTo = label("Add to note", 15.5f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; contentDescription = "Add to note"; setPadding(px(24), 0, px(24), 0); background = Ui.ripple(Ui.round(0xFF3A3A3C.toInt(), 27 * dp), 27 * dp); elevation = 6 * dp; visibility = View.GONE; springy(.95f); setOnClickListener { addToNote(it) } }
+        area.addView(addTo, FrameLayout.LayoutParams(-2, px(54), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(14) })
         val neat = NeatBar(this, page.neat) { t -> if (t.isNotEmpty()) say(t) else snack("Done", "Undo") { page.undo() } }
         sides.area = area
         area.addView(neat, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(22) }); page.neat.onSweep = { neat.refresh(); if (::strip.isInitialized && ::toText.isInitialized) applyTools() }
@@ -135,7 +149,7 @@ class MainActivity : Activity(), PenDesk {
         page.isFocusableInTouchMode = true; page.defaultFocusHighlightEnabled = false
         page.onPicture = { pages?.redraw() }
         page.onLink = { sides.follow(it) }; Course.desk = this
-        show(state?.getString("note") ?: intent.getStringExtra("note") ?: "", if (state == null) intent.getStringExtra("find") else null)
+        show(state?.getString("note") ?: intent.getStringExtra("note") ?: "", if (state == null) intent.getStringExtra("find") else null, intent.getBooleanExtra("reader", false))
     }
 
     /** Tells the page how much of it the keyboard hides. */
@@ -146,13 +160,14 @@ class MainActivity : Activity(), PenDesk {
         if (keys.coerceAtLeast(0) != page.covered) page.covered = keys.coerceAtLeast(0)
     }
 
-    private fun show(note: String, find: String? = null) {
+    private fun show(note: String, find: String? = null, pdf: Boolean = false) {
+        left = false; reading(pdf); store.isDraft(note) { d -> if (page.note == note && d != reader) { reading(d); read(d) } }
         if (finder != null) closeFinder(); if (::dock.isInitialized) dock.clear()
         page.open(note); sides.at(note); if (!find.isNullOrBlank()) store.hits(note, find) { if (page.note == note) { if (it.isEmpty()) sides.search(find) else page.show(it) } };  lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
         sheet?.close()
         store.locked(note) { on -> if (page.note == note) sealed = on; if (on && page.note == note && Lock.passed != note) leave() }
         store.host(note) { h -> if (page.note == note) store.title(h ?: note) { t, f, d -> if (page.note == note) { named(t); fav = f; folder = d } } }
-        read(false); if (::sounds.isInitialized) sounds.open(note)
+        read(pdf); if (::sounds.isInitialized) sounds.open(note)
         refresh()
     }
 
@@ -384,13 +399,14 @@ class MainActivity : Activity(), PenDesk {
         wheel?.close(); wheel = null
         pages?.let { area.removeView(it); pages = null; pagesButton.isSelected = false }
         if (full) fullScreen(false)
-        i.getStringExtra("note")?.let { show(it, i.getStringExtra("find")) }
+        i.getStringExtra("note")?.let { show(it, i.getStringExtra("find"), i.getBooleanExtra("reader", false)) }
     }
 
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("note", page.note) }
 
     /** Back to the library. This screen stays ready behind it, so the next note opens at once. */
     private fun leave() {
+        if (reader) { leaveReader(); return }
         startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         @Suppress("DEPRECATION") overridePendingTransition(R.anim.home_in, R.anim.note_out)
     }
@@ -415,6 +431,7 @@ class MainActivity : Activity(), PenDesk {
             top != null -> if (!SettingsSheet.back(top)) top.close()
             dropper != null -> dropper!!.cancel()
             sheet != null -> sheet!!.close()
+            sides.desk != null -> if (!sides.desk!!.back()) sides.shut()
             finder != null -> closeFinder()
             page.maths.state != MathsFind.State.OFF -> page.maths.close()
             dock.back() -> Unit
@@ -425,6 +442,8 @@ class MainActivity : Activity(), PenDesk {
             page.picked.isNotEmpty() || choices.visibility == View.VISIBLE -> { page.unpick(); choices.hide() }
             page.padOpen -> page.closePad()
             pages != null -> pages!!.close()
+            reader && editing && !changed() -> edit(false)
+            reader -> leave()
             page.reading -> read(false)
             full -> fullScreen(false)
             set.blockBack -> say("Back is off while editing. Use the arrow at the top")
@@ -442,15 +461,19 @@ class MainActivity : Activity(), PenDesk {
             setOnClickListener { openTitle() }
         }
         sides = Sides(this, store, page, frame)
-        head.addView(LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setOnClickListener { openTitle() }; addView(title, LinearLayout.LayoutParams(-2, -1)); addView(sides.pill, LinearLayout.LayoutParams(-2, px(36)).apply { marginStart = px(4) })
+        head.addView(LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setOnClickListener { openTitle() }; under = label("PDF reader", 12.5f, 0xFF55555A.toInt()).apply { visibility = View.GONE; setPadding(px(4), 0, 0, px(5)) }
+            addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; addView(title, LinearLayout.LayoutParams(-2, 0, 1f)); addView(under) }, LinearLayout.LayoutParams(-2, -1)); addView(sides.pill, LinearLayout.LayoutParams(-2, px(36)).apply { marginStart = px(4) })
             addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ -> val w = r - l - px(96); if (w > 0 && title.maxWidth != w) title.post { title.maxWidth = w } } }, LinearLayout.LayoutParams(0, -1, 1f))
-        readButton = iconButton(R.drawable.ic_read, "Reading mode", INK) { read(!page.reading) }.also { head.addView(it) }
-        head.addView(iconButton(R.drawable.ic_plus, "Insert", INK) { insert(it) })
+        editButton = iconButton(R.drawable.ic_compose, "Write on it", INK) { edit(true) }.also { it.visibility = View.GONE; head.addView(it) }
+        readButton = iconButton(R.drawable.ic_read, "Reading mode", INK) { if (reader) edit(false) else read(!page.reading) }.also { head.addView(it) }
+        plusButton = iconButton(R.drawable.ic_plus, "Insert", INK) { insert(it) }.also { head.addView(it) }
         soundButton = iconButton(R.drawable.ic_mic, "Recordings", INK) { sounds.list(it) }.also { head.addView(it) }
         sides.list = iconButton(R.drawable.ic_list, "Sessions", INK) { sides.sessions(it) }.also { it.visibility = View.GONE; head.addView(it) }
         pagesButton = iconButton(R.drawable.ic_page_panel, "Pages", INK) { togglePages() }.also { head.addView(it) }
-        head.addView(iconButton(R.drawable.ic_full, "Full screen", INK) { fullScreen(true) })
-        head.addView(iconButton(R.drawable.ic_more, "More options", INK, 40) { more(it) })
+        fullButton = iconButton(R.drawable.ic_full, "Full screen", INK) { fullScreen(true) }.also { head.addView(it) }
+        findButton = iconButton(R.drawable.ic_search, "Find", INK) { openFinder() }.also { it.visibility = View.GONE; head.addView(it) }
+        saveButton = label("Save", 16f, INK, true).apply { gravity = Gravity.CENTER; contentDescription = "Save the PDF"; setPadding(px(12), 0, px(12), 0); background = Ui.ripple(null, 18 * dp, false); visibility = View.GONE; setOnClickListener { saveReader {} } }; head.addView(saveButton, LinearLayout.LayoutParams(-2, px(40)))
+        moreButton = iconButton(R.drawable.ic_more, "More options", INK, 40) { if (reader) readerMenu(it) else more(it) }.also { head.addView(it) }
     }
 
     private fun camera(code: Int) {
@@ -554,10 +577,10 @@ class MainActivity : Activity(), PenDesk {
     private fun more(anchor: View) = Panel.menu(frame, anchor, listOfNotNull(
         Choice("Search") { openFinder() }, if (page.anyLocked) Choice("Unlock all on this page") { page.unlockAll() } else null,
         Choice("Share") { forms(anchor, { Export.share(this, it) }, { Export.share(this, it) }) },
-        Choice("Save as file") { forms(anchor, { Export.saveAs(this, it[0]) }, { Export.gallery(this, it) }) },
+        Choice("Save as") { forms(anchor, { Export.saveAs(this, it[0]) }, { Export.gallery(this, it) }) },
         Choice("Print") { export({ listOf(Export.pdf(this, it, print = true)) }) { Export.print(this, it[0]) } },
         if (page.canEnd) Choice("End page here") { page.endPage(); snack("Page ended", "Undo") { page.undo() } } else if (page.canContinue) Choice("Make infinite again") { page.makeInfinite() } else null,
-        Choice("Note style") { openStyle(anchor) }, Choice("Page settings") { pageSettings(anchor) }, Choice("Settings") { settings(SettingsSheet.HOME) },
+        Choice("Page view") { pageView(anchor) }, Choice("Note style") { openStyle(anchor) }, Choice("Page settings") { pageSettings(anchor) }, fingers(), Choice("Settings") { settings(SettingsSheet.HOME) },
         Choice(if (fav) "Remove from favourites" else "Add to favourites") { fav = !fav; store.favourite(sides.subject, fav) },
         Choice(if (sealed) "Unlock note" else "Lock note") { val on = !sealed; Lock.set(this, store, listOf(sides.subject), on) { sealed = on; Lock.passed = page.note } },
         Choice("Move to recycle bin") { store.trash(sides.subject, true); leave() }))
@@ -594,7 +617,9 @@ class MainActivity : Activity(), PenDesk {
         val p = pages
         if (p != null) { p.close(); return }
         if (page.stack == null) return
-        pages = PagesPanel(frame, page).also {
+        pages = PagesPanel(frame, page) { v, n, save -> val id = page.stack?.pages?.getOrNull(n)?.id ?: return@PagesPanel; val name = "$savedTitle page ${n + 1}"
+            Panel.menu(frame, v, listOf(Choice("PDF", R.drawable.ic_pdf) { export({ listOf(Export.pdf(this, Export.only(it, id, name))) }) { if (save) Export.saveAs(this, it[0]) else Export.share(this, it) } },
+                Choice("Image", R.drawable.ic_image) { export({ Export.pictures(this, Export.only(it, id, name)) }) { if (save) Export.gallery(this, it) else Export.share(this, it) } })) }.also {
             it.closed = { pages = null; mark(false) }
             it.open(area)
         }
@@ -656,7 +681,42 @@ class MainActivity : Activity(), PenDesk {
     private lateinit var custom: View
     private fun applySettings() { page.hideStrip = set.hideStrip; page.hideBar = set.hideBar; arrange() }
     private fun settings(at: Int) { page.finishText(); page.unpick(); page.closePad(); SettingsSheet(this, frame, at) { applySettings() } }
-    override fun onResume() { super.onResume(); if (::custom.isInitialized) applySettings(); if (::sounds.isInitialized) sounds.come(); Speech.catchUp(applicationContext); Lecture.catchUp(applicationContext); if (::sides.isInitialized) sides.fresh(); Course.catchUp(applicationContext) }
+    // ---------------------------------------------------------------- a PDF that is only read
+
+    /** The title bar of Samsung's PDF reader, or the usual one. */
+    private fun reading(on: Boolean) { reader = on; editing = false; keptAt = 0; if (!::addTo.isInitialized) return; dress() }
+    private fun dress() { fun v(x: View, on: Boolean) { x.visibility = if (on) View.VISIBLE else View.GONE }
+        v(under, reader); v(editButton, reader && !editing); v(readButton, !reader || editing); v(plusButton, !reader); v(findButton, reader && !editing); v(saveButton, reader && editing); v(addTo, reader && !editing); if (reader) { v(soundButton, false); sides.hush() } else sides.fresh(); title.gravity = if (reader) Gravity.BOTTOM else Gravity.CENTER_VERTICAL }
+    /** The study side covers the page; the buttons that belong to the page go away with it. */
+    fun studying(on: Boolean) { closeAssist(); for (v in listOf(readButton, plusButton, pagesButton, fullButton, moreButton)) v.visibility = if (on) View.GONE else View.VISIBLE; if (!on) { pagesButton.visibility = if (page.stack != null) View.VISIBLE else View.GONE } }
+    private lateinit var fullButton: View
+    private lateinit var moreButton: View
+    private fun edit(on: Boolean) { editing = on; read(!on); dress() }
+    private fun changed() = reader && page.canUndo && page.edits != keptAt
+    private fun saveReader(then: () -> Unit) { val n = page.edits; Export.kept = { keptAt = n; then() }; export({ listOf(Export.pdf(this, it)) }) { Export.saveAs(this, it[0]) } }
+    private fun readerMenu(v: View) = Panel.menu(frame, v, listOfNotNull(if (editing) Choice("Insert") { insert(v) } else null, Choice("Page view") { pageView(v) }, Choice("Add to note") { addToNote(v) }, Choice("Save as") { saveReader {} }, if (editing) fingers() else null,
+        Choice("Share") { export({ listOf(Export.pdf(this, it)) }) { Export.share(this, it) } }, if (!editing) Choice("Print") { export({ listOf(Export.pdf(this, it, print = true)) }) { Export.print(this, it[0]) } } else null))
+    private fun pageView(v: View) = Panel.menu(frame, v, listOf(DOWN to "Vertical", SIDE to "Horizontal", PAIR to "2 pages").map { (k, n) -> Choice(n, checked = page.view == k) { page.setView(k) } })
+    private fun fingers() = Choice(if (set.fingers) "Turn off finger drawing" else "Turn on finger drawing") { set.fingers = !set.fingers; page.fingerDraw = set.fingers; say(if (set.fingers) "One finger writes, two fingers scroll" else "Fingers only scroll now") }
+
+    /** As a note of its own, like in Samsung Notes, or behind the pages of a subject that is there already. */
+    private fun addToNote(v: View) { page.finishText(); page.save(); val id = page.note
+        store.targets { l -> if (page.note != id) return@targets
+            Panel.menu(frame, v, listOf(Choice("New note", R.drawable.ic_plus) { store.adopt(id); reading(false); read(false); snack("Added to your notes", "OK") {} }) + l.map { (n, t) -> Choice(t.ifEmpty { "Untitled" }.take(44), R.drawable.ic_notes) { addTo(n, id) } }, above = v === addTo) } }
+    private fun addTo(target: String, draft: String) { kotlin.concurrent.thread { val n = store.part(draft, store.allPages(draft).toSet()); runOnUiThread { if (page.note != draft) return@runOnUiThread; page.save(); show(target); var tries = 0
+        fun go() { if (page.note != target || tries++ > 100) return; if (!page.loaded) { page.postDelayed(::go, 80); return }
+            // New names, so that throwing the draft away leaves these alone.
+            val names = n.pages.associate { it.id to java.util.UUID.randomUUID().toString() }; page.take(n.pages.map { Page(names.getValue(it.id), it.h, it.paper, it.tint, it.pdf, it.pdfPage, it.mm, it.grow) }, n.items.map { it.with(page = names[it.page]) }); page.save(); store.dropDrafts(); snack("${n.pages.size} ${if (n.pages.size == 1) "page" else "pages"} added", "Undo") { page.undo() } }
+        page.postDelayed(::go, 120) } } }
+
+    /** Goes back to the app the PDF came from. What was written and not saved is asked about first. */
+    private fun leaveReader() { page.finishText(); if (!changed()) { gone(); return }
+        lateinit var p: Panel; val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(24), px(22), px(24), px(14)) }; box.addView(label("Keep what you wrote?", 19f, bold = true), LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = px(12) })
+        for ((t, f) in listOf<Pair<String, () -> Unit>>("Add to note" to { addToNote(title) }, "Save as file" to { saveReader { gone() } }, "Don't keep it" to { gone() })) box.addView(label(t, 16f, if (t[0] == 'D') 0xFFFF7D73.toInt() else Ui.TEXT, true).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = t; setPadding(px(10), 0, px(10), 0); background = Ui.ripple(null, 14 * dp); setOnClickListener { p.close(); f() } }, LinearLayout.LayoutParams(-1, px(48)))
+        p = Panel.middle(frame, box, 340) }
+    private fun gone() { left = true; store.dropDrafts(); if (!moveTaskToBack(true)) finish() }
+
+    override fun onResume() { super.onResume(); page.fingerDraw = set.fingers; if (left) { left = false; reader = false; leave() }; if (::custom.isInitialized) applySettings(); if (::sounds.isInitialized) sounds.come(); Speech.catchUp(applicationContext); Lecture.catchUp(applicationContext); if (::sides.isInitialized) sides.fresh(); Course.catchUp(applicationContext) }
     /** Whether this note is open to be written on. */
     fun writingIn(note: String) = hasWindowFocus() && page.note == note
 

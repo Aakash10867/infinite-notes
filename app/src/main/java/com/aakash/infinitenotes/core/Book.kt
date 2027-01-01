@@ -44,19 +44,42 @@ object Book {
         while (n < s.size) { var m = n; while (m + 1 < s.size && s[m + 1] == s[m] + 1) m++; out.add(if (m == n) "${s[n]}" else "${s[n]}-${s[m]}"); n = m + 1 }; return out.joinToString(", ") }
     fun numbers(t: String): Set<Int> = Regex("(\\d+)(?:\\s*[-–—]\\s*(\\d+))?").findAll(t).flatMap { m -> val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toIntOrNull() ?: a; if (b - a in 0..3000) a..b else a..a }.toSet()
 
-    class Session(val n: Int, val title: String, val pages: Set<Int>, val talks: Set<Int>)
-    /** "SESSION 3 | Digital payments | pages 12-46 | L2, L3" and "OTHER | pages 1-8". */
+    /** Sessions whose number nobody knows are counted from here on; the number is never shown. */
+    const val LOOSE = 1000
+    /** Session [n] of the course, 0 for what belongs to none, or -1 for one without a number. [doubt]: the place is only a guess. */
+    class Session(val n: Int, val title: String, val pages: Set<Int>, val talks: Set<Int>, val guest: Boolean = false, val doubt: Boolean = false)
+    /** "SESSION 3 | Digital payments | pages 12-46 | L2, L3", "SESSION ? | Lending | pages 50-60", "GUEST ? | A banker's view | L4 | unsure" and "OTHER | pages 1-8". */
     fun sorted(answer: String): List<Session> = answer.split('\n').mapNotNull { row ->
-        val f = row.replace("**", "").trim().trimStart('-', '*', ' ').split('|').map { it.trim() }; val head = f[0].uppercase()
-        val n = if (head.startsWith("OTHER")) 0 else Regex("^SESSION\\s+(\\d+)").find(head)?.groupValues?.get(1)?.toInt() ?: return@mapNotNull null
-        val rest = f.drop(1); val title = if (n == 0) "" else rest.firstOrNull()?.takeIf { !it.startsWith("pages", true) } ?: ""
+        val f = row.replace("**", "").trim().trimStart('-', '*', ' ').split('|').map { it.trim() }; val head = f[0].uppercase(); val guest = head.startsWith("GUEST")
+        val n = if (head.startsWith("OTHER")) 0 else if (!guest && !head.startsWith("SESSION")) return@mapNotNull null else Regex("^\\w+\\s+(\\d+)").find(head)?.groupValues?.get(1)?.toInt()?.takeIf { it > 0 } ?: -1
+        val rest = f.drop(1)
+        fun data(t: String) = t.startsWith("page", true) || Regex("^(L\\d+[ ,]*)+$").matches(t) || t.equals("unsure", true)
+        val title = if (n == 0) "" else rest.firstOrNull()?.takeIf { !data(it) } ?: ""
         val pages = HashSet<Int>(); val talks = HashSet<Int>()
         for (p in rest.drop(if (title.isEmpty()) 0 else 1)) { if (p.startsWith("page", true)) pages += numbers(p); else Regex("L(\\d+)").findAll(p).forEach { talks += it.groupValues[1].toInt() } }
-        Session(n, title, pages, talks) }
+        Session(n, title, pages, talks, guest, rest.any { it.equals("unsure", true) }) }
+
+    /** The session or lecture number in a file's name: "AoFS L7", "Session-12 slides", "lec_03". Null when there is none to be sure of. */
+    fun numbered(name: String): Int? = Regex("(?i)(?<![a-z])(?:session|sess|lecture|lect|lec|class|s|l)[ _.#-]*0*(\\d{1,2})(?![\\d.])(?!\\s*[-–&+]\\s*\\d)").findAll(name).map { it.groupValues[1].toInt() }.toList().singleOrNull()?.takeIf { it in 1..60 }
+
+    /** What the outline plans: its sessions, and how the course is examined. */
+    class Plan(val sessions: List<Planned>, val tests: List<Test>) { fun of(n: Int) = sessions.find { it.n == n } }
+    class Planned(val n: Int, val title: String, val guest: Boolean)
+    /** [from] and [to] are the sessions it covers, 0 when that isn't said. */
+    class Test(val name: String, val weight: String, val from: Int, val to: Int, val minutes: Int, val about: String)
+    fun plan(t: String): Plan { val s = ArrayList<Planned>(); val x = ArrayList<Test>()
+        for (row in t.split('\n')) { val f = row.replace("**", "").trim().split('|').map { it.trim() }; val n = Regex("\\d+").find(f[0])?.value?.toIntOrNull()
+            if (f[0].startsWith("SESSION", true) || f[0].startsWith("GUEST", true)) { if (n != null && n in 1..200 && f.size > 1 && f[1].isNotEmpty()) s.add(Planned(n, f[1], f[0].startsWith("GUEST", true))) }
+            else if (f[0].startsWith("TEST", true) && f.size > 1) { val r = Regex("sessions?\\s*(\\d+)(?:\\s*(?:-|–|to)\\s*(\\d+))?", RegexOption.IGNORE_CASE).find(f.drop(2).joinToString(" | ")); val a = r?.groupValues?.get(1)?.toInt() ?: 0
+                x.add(Test(f[1], f.getOrElse(2) { "" }.takeIf { Regex("\\d").containsMatchIn(it) } ?: "", a, r?.groupValues?.get(2)?.toIntOrNull() ?: a, f.firstNotNullOfOrNull { Regex("(\\d+)\\s*min", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.toInt() } ?: 0, f.getOrElse(5) { "" })) } }
+        return Plan(s.distinctBy { it.n }.sortedBy { it.n }, x) }
+
+    /** Lines "1002 = 5": sessions without a number that turned out to be planned ones. */
+    fun matched(t: String): Map<Int, Int> = Regex("(?m)^\\W*(\\d{4,})\\s*=\\s*(\\d+)\\b").findAll(t).associate { it.groupValues[1].toInt() to it.groupValues[2].toInt() }
 
     /**
      * Gives every page a session: what was decided before stays, then what the answer says, and a page nobody mentioned goes with the one before it in the same [deck].
-     * [had] is null for a page that is new.
+     * [had] is null for a page that is new. The numbers in [said] must be settled before.
      */
     fun settle(had: List<Int?>, deck: List<String>, said: List<Session>): List<Int> {
         val by = HashMap<Int, Int>(); for (s in said) for (p in s.pages) by.putIfAbsent(p, s.n); val out = ArrayList<Int>()
@@ -81,9 +104,17 @@ object Book {
                 else -> Regex("\\d+").find(q)?.let { from.add(Src(page = it.value.toInt())) } } }
             if (m.range.last >= line.length - 1) "" else " " }.trimEnd()
         // The mark may stand inside a flow's bracket or after it; both are taken out above.
-        if (bare.isBlank() || bare.trim().startsWith("```") || bare.trim() == "---") return null
+        if (bare.isBlank() || bare.startsWith("@@") || bare.trim().startsWith("```") || bare.trim() == "---") return null
         val l = Lesson.loose(bare).firstOrNull() ?: return null; return Row(l, from.toList())
     }
+    /** Page numbers move when pages are added, so behind the notes stands which page each number meant: "@@ p12=id, L1=id". */
+    fun where(l: List<Row>, id: (Src) -> String?): String = l.flatMap { it.from }.filter { !it.own }.map { Src(it.page, it.talk) }.distinct().mapNotNull { s -> id(s)?.let { "${name(s)}=$it" } }.let { if (it.isEmpty()) "" else "\n@@ " + it.joinToString(", ") }
+    private fun name(s: Src) = if (s.page > 0) "p${s.page}" else "L${s.talk}"
+    /** The notes, each line with the ids of the pages and lectures it came from: "p:id" or "s:id:ms". Notes without that list ask [now]. */
+    fun sourced(t: String, now: (Src) -> String?): List<Pair<Row, List<String>>> { val out = ArrayList<Pair<Row, List<String>>>(); val wait = ArrayList<Row>()
+        fun flush(m: Map<String, String>?) { for (r in wait) out.add(r to r.from.filter { !it.own }.mapNotNull { s -> (if (m != null) m[name(s)] else now(s))?.let { if (s.page > 0) "p:$it" else "s:$it:${s.at}" } }); wait.clear() }
+        for (x in t.split('\n')) if (x.startsWith("@@")) flush(x.drop(2).split(',').mapNotNull { p -> p.trim().split('=').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()) else row(x)?.let(wait::add)
+        flush(null); return out }
     fun rows(t: String): List<Row> = t.split('\n').mapNotNull(::row)
     fun pack(l: List<Row>) = l.joinToString("\n") { r -> Lesson.write(r.line).substringAfter(" | ") + mark(r.from) }
     private fun mark(l: List<Src>) = if (l.isEmpty()) "" else l.joinToString(", ", " {", "}") { if (it.page > 0) "p${it.page}" else if (it.talk > 0) "L${it.talk} ${Talk.clock(it.at)}" else "+" }

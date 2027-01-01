@@ -41,7 +41,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
  * Saves each change the moment it happens, off the main thread and in order.
  * Nothing is really removed, only marked as deleted: undo stays cheap and sync can pass deletions on.
  */
-class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 14) {
+class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 15) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     init { Photos.app = context }
@@ -53,7 +53,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY, note TEXT, x TEXT, y TEXT, scale REAL, z REAL," +
             " kind INTEGER, color INTEGER, width REAL, pts BLOB, deleted INTEGER, updated INTEGER)")
         db.execSQL("CREATE INDEX item_note ON item(note, deleted, z)")
-        onUpgrade(db, 1, 14)
+        onUpgrade(db, 1, 15)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -111,6 +111,13 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             db.execSQL("CREATE TABLE leaf(page TEXT PRIMARY KEY, note TEXT, made INTEGER, text TEXT, ses INTEGER)"); db.execSQL("CREATE INDEX leaf_note ON leaf(note)")
             db.execSQL("CREATE TABLE ses(note TEXT, n INTEGER, title TEXT, text TEXT, sum TEXT, made INTEGER, pages TEXT, items TEXT, links TEXT, leaves TEXT, PRIMARY KEY(note,n))")
             db.execSQL("CREATE TABLE file(id TEXT PRIMARY KEY, name TEXT)")
+        }
+        if (old < 15) {
+            // Sessions stand in the order of [rank]. mark: 1 a guest's, 2 only a guess, 4 settled by hand. What the outline plans is null until it has been looked for.
+            db.execSQL("ALTER TABLE ses ADD COLUMN rank REAL"); db.execSQL("UPDATE ses SET rank=n"); db.execSQL("ALTER TABLE ses ADD COLUMN mark INTEGER NOT NULL DEFAULT 0"); db.execSQL("ALTER TABLE course ADD COLUMN plan TEXT")
+            // Questions about a course, and how each was answered, 0 to 1.
+            db.execSQL("CREATE TABLE ask(id TEXT PRIMARY KEY, note TEXT, ses INTEGER, topic TEXT, text TEXT, made INTEGER, off INTEGER NOT NULL DEFAULT 0)"); db.execSQL("CREATE INDEX ask_note ON ask(note)")
+            db.execSQL("CREATE TABLE reply(ask TEXT, at INTEGER, score REAL)"); db.execSQL("CREATE INDEX reply_ask ON reply(ask)")
         }
     }
 
@@ -307,6 +314,16 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         return id
     }
 
+    /** A PDF that is only being read: a note nobody sees until it is added to the others. */
+    fun draft(title: String, pages: List<Page>, view: Int): String { val id = create(PAGED, title, null, pages, view = view); run("UPDATE note SET deleted=$DRAFT WHERE id=?", id); return id }
+    fun isDraft(id: String, done: (Boolean) -> Unit) = ask({ db -> db.rawQuery("SELECT 1 FROM note WHERE id=? AND deleted=$DRAFT", arrayOf(id)).use { it.moveToFirst() } }, done)
+    /** Makes it a note like any other. */
+    fun adopt(id: String) = System.currentTimeMillis().let { now -> run("UPDATE note SET deleted=0, imported=?, created=?, updated=? WHERE id=?", now, now, now, id) }
+    /** Throws away what was only read, except [but]. */
+    fun dropDrafts(but: String? = null) = ask({ db -> db.rawQuery("SELECT id FROM note WHERE deleted=$DRAFT AND id!=?", arrayOf(but ?: "")).all { it.getString(0) } }) { l -> for (id in l) { purge(id); run("DELETE FROM note WHERE id=?", id) } }
+    /** Notes with pages, the last used first: where a PDF can be added. */
+    fun targets(done: (List<Pair<String, String>>) -> Unit) = ask({ db -> db.rawQuery("SELECT id,title FROM note WHERE deleted=0 AND host IS NULL AND locked=0 AND kind=$PAGED ORDER BY updated DESC LIMIT 60", null).all { it.getString(0) to it.getString(1) } }, done)
+
     fun rename(id: String, title: String) { run("UPDATE note SET title=? WHERE id=?", title, id); run("UPDATE note SET title=? WHERE host=?", aiTitle(title), id) }
     private fun aiTitle(t: String) = "$t AI notes".trim()
     fun move(id: String, folder: String?) = run("UPDATE note SET folder=? WHERE id=?", folder, id)
@@ -351,6 +368,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         val db = writableDatabase
         for (a in db.rawQuery("SELECT id FROM note WHERE host=?", arrayOf(id)).all { it.getString(0) }) purge(a)
         for (t in listOf("course", "leaf", "ses")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
+        db.execSQL("DELETE FROM reply WHERE ask IN (SELECT id FROM ask WHERE note=?)", arrayOf(id)); db.execSQL("DELETE FROM ask WHERE note=?", arrayOf(id))
         val pdfs = db.rawQuery("SELECT DISTINCT pdf FROM page WHERE note=? AND pdf IS NOT NULL", arrayOf(id)).all { it.getString(0) }
         val shots = (db.rawQuery("SELECT DISTINCT text FROM item WHERE note=? AND (kind&15)=$IMAGE", arrayOf(id)).all { it.getString(0).substringBefore('|') } + db.rawQuery("SELECT file FROM shot WHERE sound IN (SELECT id FROM sound WHERE note=?)", arrayOf(id)).all { it.getString(0) }).toSet()
         context.getSharedPreferences("asked", Context.MODE_PRIVATE).edit().remove(id).apply()
@@ -374,15 +392,17 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
 
     // ---------------------------------------------------------------- AI notes of a subject
 
-    class Course(val note: String, val ai: String, val auto: Boolean, val run: Boolean, val done: Long)
+    class Course(val note: String, val ai: String, val auto: Boolean, val run: Boolean, val done: Long, val plan: String? = null)
     /** One page of a note with something on it. [made] is when that last changed. */
     class Sheet(val id: String, val number: Int, val pdf: String?, val pdfPage: Int, val file: String?, val made: Long, val ink: Boolean)
     class Leaf(val page: String, val made: Long, val text: String, val ses: Int?)
     /** A session as it stands in the AI notes: what was written, from what, and where it is. */
-    class Ses(val n: Int, val title: String, val text: String, val sum: String, val made: Long, val pages: List<String>, val items: Set<String>, val links: Map<String, String>, val leaves: Set<String>)
+    class Ses(val n: Int, val title: String, val text: String, val sum: String, val made: Long, val pages: List<String>, val items: Set<String>, val links: Map<String, String>, val leaves: Set<String>, val rank: Double = n.toDouble(), val mark: Int = 0) {
+        val guest get() = mark and 1 != 0; val doubt get() = mark and 2 != 0; val fixed get() = mark and 4 != 0; val loose get() = n >= Book.LOOSE
+        fun with(title: String = this.title, text: String = this.text, sum: String = this.sum, made: Long = this.made, pages: List<String> = this.pages, items: Set<String> = this.items, links: Map<String, String> = this.links, leaves: Set<String> = this.leaves, rank: Double = this.rank, mark: Int = this.mark) = Ses(n, title, text, sum, made, pages, items, links, leaves, rank, mark) }
 
-    private fun course(c: Cursor) = Course(c.getString(0), c.getString(1), c.getInt(2) == 1, c.getInt(3) == 1, c.getLong(4))
-    private val courseSql = "SELECT course.note,ai,auto,run,done FROM course JOIN note ON note.id=course.note WHERE note.deleted=0"
+    private fun course(c: Cursor) = Course(c.getString(0), c.getString(1), c.getInt(2) == 1, c.getInt(3) == 1, c.getLong(4), c.getString(5))
+    private val courseSql = "SELECT course.note,ai,auto,run,done,plan FROM course JOIN note ON note.id=course.note WHERE note.deleted=0"
     fun course(note: String, done: (Course?) -> Unit) = ask({ courseNow(note) }, done)
     /** The note that AI notes belong to, when [id] is such notes. */
     fun host(id: String, done: (String?) -> Unit) = ask({ db -> db.rawQuery("SELECT host FROM note WHERE id=?", arrayOf(id)).use { if (it.moveToFirst()) it.getString(0) else null } }, done)
@@ -396,7 +416,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     @Synchronized fun wantNow(note: String, auto: Boolean, run: Boolean, first: Page): Course { val db = writableDatabase; val now = System.currentTimeMillis()
         if (courseNow(note) == null) { val ai = UUID.randomUUID().toString(); db.beginTransaction()
             try { db.execSQL("INSERT INTO note(id,title,folder,kind,created,updated,imported,view,host,locked) SELECT ?,?,NULL,$PAGED,?,?,0,0,id,locked FROM note WHERE id=?", arrayOf<Any>(ai, aiTitle(db.rawQuery("SELECT title FROM note WHERE id=?", arrayOf(note)).use { if (it.moveToFirst()) it.getString(0) else "" }), now, now, note))
-                putPage(db, ai, 0, first, now); db.execSQL("INSERT OR REPLACE INTO course VALUES(?,?,0,0,0)", arrayOf(note, ai)); db.setTransactionSuccessful() } finally { db.endTransaction() } }
+                putPage(db, ai, 0, first, now); db.execSQL("INSERT OR REPLACE INTO course VALUES(?,?,0,0,0,NULL)", arrayOf(note, ai)); db.setTransactionSuccessful() } finally { db.endTransaction() } }
         db.execSQL("UPDATE course SET auto=?, run=? WHERE note=?", arrayOf<Any>(if (auto) 1 else 0, if (run) 1 else 0, note)); return courseNow(note)!! }
     fun ranCourse(note: String) = writableDatabase.execSQL("UPDATE course SET run=0, done=? WHERE note=?", arrayOf<Any>(System.currentTimeMillis(), note))
     /** The first page of its own kind in a note, to make others like it. */
@@ -412,10 +432,30 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     /** Keeps the session a page was in when it is read again. */
     fun putLeaf(note: String, page: String, made: Long, text: String) = writableDatabase.execSQL("INSERT OR REPLACE INTO leaf SELECT ?,?,?,?,(SELECT ses FROM leaf WHERE page=?)", arrayOf<Any>(page, note, made, text, page))
     fun sortLeaf(page: String, ses: Int) = writableDatabase.execSQL("UPDATE leaf SET ses=? WHERE page=?", arrayOf<Any>(ses, page))
-    fun sessionsNow(note: String): List<Ses> = writableDatabase.rawQuery("SELECT n,title,text,sum,made,pages,items,links,leaves FROM ses WHERE note=? ORDER BY n", arrayOf(note)).all { c ->
+    fun sessionsNow(note: String): List<Ses> = writableDatabase.rawQuery("SELECT n,title,text,sum,made,pages,items,links,leaves,rank,mark FROM ses WHERE note=? ORDER BY n>0, rank, n", arrayOf(note)).all { c ->
         fun l(k: Int) = (c.getString(k) ?: "").split(',').filter { it.isNotEmpty() }
-        Ses(c.getInt(0), c.getString(1), c.getString(2) ?: "", c.getString(3) ?: "", c.getLong(4), l(5), l(6).toSet(), (c.getString(7) ?: "").split('\n').mapNotNull { x -> x.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap(), l(8).toSet()) }
-    fun putSes(note: String, s: Ses) = writableDatabase.execSQL("INSERT OR REPLACE INTO ses VALUES(?,?,?,?,?,?,?,?,?,?)", arrayOf<Any>(note, s.n, s.title, s.text, s.sum, s.made, s.pages.joinToString(","), s.items.joinToString(","), s.links.entries.joinToString("\n") { "${it.key}=${it.value}" }, s.leaves.joinToString(",")))
+        Ses(c.getInt(0), c.getString(1), c.getString(2) ?: "", c.getString(3) ?: "", c.getLong(4), l(5), l(6).toSet(), (c.getString(7) ?: "").split('\n').mapNotNull { x -> x.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap(), l(8).toSet(), if (c.isNull(9)) c.getInt(0).toDouble() else c.getDouble(9), c.getInt(10)) }
+    fun putSes(note: String, s: Ses) = writableDatabase.execSQL("INSERT OR REPLACE INTO ses VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", arrayOf<Any>(note, s.n, s.title, s.text, s.sum, s.made, s.pages.joinToString(","), s.items.joinToString(","), s.links.entries.joinToString("\n") { "${it.key}=${it.value}" }, s.leaves.joinToString(","), s.rank, s.mark))
+    fun setPlan(note: String, t: String) = writableDatabase.execSQL("UPDATE course SET plan=? WHERE note=?", arrayOf(t, note))
+    /** Gives a session another number (or none, from [Book.LOOSE] on), with its pages and the line under its title. Nothing happens when that number is taken. */
+    fun renumber(note: String, from: Int, to: Int, rank: Double, mark: Int): Boolean { val db = writableDatabase; val all = sessionsNow(note); val s = all.find { it.n == from } ?: return false; if (from != to && all.any { it.n == to }) return false; db.beginTransaction()
+        try { db.execSQL("UPDATE ses SET n=?, rank=?, mark=? WHERE note=? AND n=?", arrayOf<Any>(to, rank, mark, note, from)); db.execSQL("UPDATE leaf SET ses=? WHERE note=? AND ses=?", arrayOf<Any>(to, note, from)); db.execSQL("UPDATE ask SET ses=? WHERE note=? AND ses=?", arrayOf<Any>(to, note, from)); relabel(db, s, Course.under(from, s.guest), Course.under(to, mark and 1 != 0)); db.setTransactionSuccessful() } finally { db.endTransaction() }
+        return true }
+    /** Changes the first words of a line on a session's pages, without that counting as writing by hand. */
+    private fun relabel(db: SQLiteDatabase, s: Ses, was: String, now: String) { if (was != now) for (i in s.items.chunked(400)) db.execSQL("UPDATE item SET text=?||substr(text,?) WHERE id IN (${i.joinToString(",") { "?" }}) AND (kind&15)=$TEXT AND substr(text,1,?)=? AND (length(text)=? OR substr(text,?,3)='  ·')", (listOf<Any>(now, was.length + 1) + i + listOf<Any>(was.length, was, was.length, was.length + 1)).toTypedArray()) }
+    fun retitle(note: String, n: Int, title: String) { val s = sessionsNow(note).find { it.n == n } ?: return; val db = writableDatabase; for (i in s.items.chunked(400)) db.execSQL("UPDATE item SET text=? WHERE id IN (${i.joinToString(",") { "?" }}) AND (kind&15)=$TEXT AND text=?", (listOf<Any>(title) + i + listOf<Any>(s.title)).toTypedArray()); putSes(note, s.with(title = title)) }
+    /** The pages of AI notes in another order. */
+    fun reorder(ai: String, order: List<String>) { val db = writableDatabase; db.beginTransaction(); try { order.forEachIndexed { n, p -> db.execSQL("UPDATE page SET ord=? WHERE id=?", arrayOf<Any>(n, p)) }; db.setTransactionSuccessful() } finally { db.endTransaction() } }
+
+    // Questions. These run on the thread that asks.
+    class Asked(val ask: Quiz.Ask, val scores: List<Double>, val last: Long)
+    fun putAsk(note: String, a: Quiz.Ask) = writableDatabase.execSQL("INSERT OR REPLACE INTO ask VALUES(?,?,?,?,?,?,0)", arrayOf<Any>(a.id, note, a.ses, a.topic, a.pack(), System.currentTimeMillis()))
+    fun putReply(ask: String, score: Double) = writableDatabase.execSQL("INSERT INTO reply VALUES(?,?,?)", arrayOf<Any>(ask, System.currentTimeMillis(), score))
+    fun dropAsk(ask: String) = writableDatabase.execSQL("UPDATE ask SET off=1 WHERE id=?", arrayOf(ask))
+    /** All questions made for a course that were not thrown out, the oldest first, with their results. */
+    fun asked(note: String): List<Asked> { val db = writableDatabase; val r = db.rawQuery("SELECT ask,at,score FROM reply WHERE ask IN (SELECT id FROM ask WHERE note=?) ORDER BY at", arrayOf(note)).all { Triple(it.getString(0), it.getLong(1), it.getDouble(2)) }.groupBy { it.first }
+        return db.rawQuery("SELECT id,text,ses FROM ask WHERE note=? AND off=0 ORDER BY made", arrayOf(note)).all { c -> Quiz.one(c.getString(0), c.getString(1))?.let { a -> val n = c.getInt(2); val q = if (a.ses == n) a else a.at(n, a.topic, a.links); Asked(q, r[a.id]?.map { it.third } ?: emptyList(), r[a.id]?.last()?.second ?: 0) } }.filterNotNull() }
+
     /** Whether anybody has written on, changed or removed something on these pages since they were made. */
     fun touched(ai: String, s: Ses): Boolean { if (s.pages.isEmpty()) return false; val marks = s.pages.joinToString(",") { "?" }
         val on = writableDatabase.rawQuery("SELECT id,updated,deleted FROM item WHERE note=? AND page IN ($marks)", arrayOf(ai) + s.pages).all { Triple(it.getString(0), it.getLong(1), it.getInt(2) == 1) }
@@ -525,6 +565,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     }
 
     companion object {
+        const val DRAFT = 3
         @Volatile private var one: Store? = null
         fun get(c: Context) = one ?: synchronized(this) { one ?: Store(c.applicationContext).also { one = it } }
     }
