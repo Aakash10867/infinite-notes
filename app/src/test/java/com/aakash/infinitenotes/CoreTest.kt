@@ -384,7 +384,7 @@ class LassoTest {
 
     private val B = com.aakash.infinitenotes.core.Book
     @org.junit.Test fun pagesAreReadInBatches() { val eq = { a: Any?, b: Any? -> org.junit.Assert.assertEquals(a, b) }
-        val m = B.leaves("```\n=== 12\nkind: Slide\nsession: Session 3\ntitle: UPI: the rails\nfigure: 180,90,720,910 | Flow of a payment\nfigure: 1,2,3,4 | dot\ntext:\nA | B\n1 | 2\n=== 13 ===\nkind: empty\ntext:\n=== 14\nJust words\n```"); eq(listOf(12, 13, 14), m.keys.toList())
+        val m = B.leaves("```\n=== 12\nkind: Slide\nsession: Session 3\ntitle: UPI: the rails\nfigure: 180,90,720,910 | Flow of a payment\nfigure: 1,2,3,4 | dot\ntext:\nA | B\n1 | 2\n=== 13 ===\nkind: empty\ntext:\n=== 14\nJust words\n```"); eq(listOf(12, 13, 14), m.keys.toList()); eq(mapOf(40 to "title: a"), B.leaves("=== 1\ntitle: a", listOf(40))); eq(setOf(13), B.leaves("=== 13\na\n=== 1\nb", listOf(12, 13)).keys)
         val l = B.leaf(m.getValue(12)); eq("slide", l.kind); eq(3, l.session); eq("UPI: the rails", l.title); eq(1, l.figs.size); eq(90, l.figs[0].l); eq(720, l.figs[0].b); eq("A | B\n1 | 2", l.text); eq("empty", B.leaf(m.getValue(13)).kind); eq("Just words", B.leaf(m.getValue(14)).text) }
     @org.junit.Test fun pagesFindTheirSession() { val eq = { a: Any?, b: Any? -> org.junit.Assert.assertEquals(a, b) }
         eq("1-3, 7, 9-10", B.ranges(listOf(3, 1, 2, 7, 10, 9))); eq(setOf(1, 2, 3, 7), B.numbers("pages 1–3 and 7"))

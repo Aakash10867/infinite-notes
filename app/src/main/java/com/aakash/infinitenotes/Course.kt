@@ -119,7 +119,7 @@ object Course {
         val live = store.sheets(note); val have = store.leaves(note).toMutableMap(); val tries = HashMap<String, Int>(); var left = live.filter { have[it.id]?.made != it.made }; val total = left.size
         while (left.isNotEmpty()) { now = Now(note, Step.READ, total - left.size, total); tell()
             val part = left.take(6); val pics = part.map { s -> s to Export.reading(app, store.part(note, setOf(s.id)), null).take(5).map { small(it, 1400) } }; val seen = pics.filter { it.second.isNotEmpty() }
-            val got = if (seen.isEmpty()) emptyMap() else Book.leaves(ask(app, store, note, prompt(app, "read.txt") + "\n\nTHE PAGES, in the order of the pictures: " + seen.joinToString { "${it.first.number}" + (it.first.file?.let { f -> " (from the file \"$f\")" } ?: "") + (if (it.second.size > 1) " (a long page, ${it.second.size} pictures)" else "") }, seen.flatMap { it.second }))
+            val got = if (seen.isEmpty()) emptyMap() else Book.leaves(ask(app, store, note, prompt(app, "read.txt") + "\n\nTHE PAGES, in the order of the pictures: " + seen.joinToString { "${it.first.number}" + (it.first.file?.let { f -> " (from the file \"$f\")" } ?: "") + (if (it.second.size > 1) " (a long page, ${it.second.size} pictures)" else "") }, seen.flatMap { it.second }), seen.map { it.first.number })
             seen.forEach { p -> p.second.forEach { it.recycle() } }
             for ((s, l) in pics) { val t = got[s.number]?.let { if (l.size > 1) it.replace(Regex("(?m)^figure:.*\\n?"), "") else it }; if (t != null) store.putLeaf(note, s.id, s.made, t) else if (tries.merge(s.id, 1, Int::plus)!! >= 2) store.putLeaf(note, s.id, s.made, "kind: empty\ntext:") }
             val done = store.leaves(note); left = left.filter { done[it.id]?.made != it.made }; Log.i("AI", "course read ${got.size} of ${part.size}, ${left.size} left") }
@@ -168,7 +168,9 @@ object Course {
             val mine = Stuff(w.sheets.filter { it.first.id in add }, w.talks.filter { "sound:${it.second.id}" in add }, add, w.sum)
             val (rows, shots) = session(app, store, c, s, mine, all.map { it.first }, if (touched) cur.text else "")
             if (rows.isEmpty()) throw Trouble("The notes couldn't be written. Trying again later")
-            place(app, store, c, cur, rows, shots, w, touched, sheets, talks.map { it.first }); fresh = true; front(app, store, c); tell() }
+            // A session made by hand is named after what it turned out to be about.
+            val named = if (cur.title == "Session ${cur.n}") rows.firstOrNull { it.line.kind == Lesson.Kind.TOPIC }?.line?.text?.take(70)?.let { Store.Ses(cur.n, it, cur.text, cur.sum, cur.made, cur.pages, cur.items, cur.links, cur.leaves) } ?: cur else cur
+            place(app, store, c, named, rows, shots, w, touched, sheets, talks.map { it.first }); fresh = true; front(app, store, c); tell() }
         front(app, store, c); return fresh }
 
     private fun session(app: Context, store: Store, c: Store.Course, s: Store.Ses, w: Stuff, all: List<Store.Ses>, had: String): Pair<List<Book.Row>, Map<Int, Photos.Pic>> {
@@ -220,7 +222,7 @@ object Course {
         val by = sheets.associateBy { it.number }
         val tags = rows.map { r -> r.from.take(2).mapNotNull { f -> if (f.own) "AI" to "" else if (f.page > 0) by[f.page]?.let { (if (it.pdf != null) "Slide ${it.pdfPage + 1}" else "My notes") to "p:${it.id}" } else sounds.getOrNull(f.talk - 1)?.let { "▶ ${Talk.clock(f.at)}" to "s:${it.id}:${f.at}" } } }
         val decks = w.sheets.count { it.first.pdf != null }; val own = w.sheets.size - decks
-        val under = (if (add) "Added later" else "Session ${s.n}") + listOfNotNull(if (decks > 0) "$decks slides" else null, if (own > 0) "$own of your pages" else null, if (w.talks.isNotEmpty()) "lecture" else null).joinToString("") { "  ·  $it" }
+        val under = (if (add) "Added later" else "Session ${s.n}") + listOfNotNull(if (decks > 0) "$decks slide${if (decks == 1) "" else "s"}" else null, if (own > 0) "$own of your pages" else null, if (w.talks.isNotEmpty()) "lecture" else null).joinToString("") { "  ·  $it" }
         calm(store, c); val b = compose(sheet(app, store, c), s.title, under, rows, shots, tags)
         // The place: behind what is there of this session, or of the last one before it.
         val live = store.alive(c.ai, store.allPages(c.ai)); val other = store.sessionsNow(c.note); val mine = store.alive(c.ai, s.pages); val before = other.filter { it.n < s.n }.sortedByDescending { it.n }.firstNotNullOfOrNull { store.alive(c.ai, it.pages).lastOrNull() }

@@ -18,6 +18,8 @@ object Book {
         at.forEachIndexed { n, m -> val to = if (n + 1 < at.size) at[n + 1].range.first else answer.length; out[m.groupValues[1].toInt()] = answer.substring(m.range.last + 1, to).trim().removeSuffix("```").trim() }
         return out.filterValues { it.isNotEmpty() }
     }
+    /** The same for the pages [asked]; when it counted them in its own way, their order decides. */
+    fun leaves(answer: String, asked: List<Int>): Map<Int, String> { val m = leaves(answer); return if (m.keys.any { it in asked } || m.size != asked.size) m.filterKeys { it in asked } else asked.zip(m.values).toMap() }
 
     fun leaf(t: String): Leaf {
         var kind = "page"; var session = 0; var title = ""; val figs = ArrayList<Fig>(); val rows = t.split('\n'); var n = 0
