@@ -38,7 +38,7 @@ object Reader {
     }
 
     /** The text of a page that is nothing but print, or null when its look matters: pictures, tables, formulas, handwriting, or little text. [b] is the page and [k] its lines. */
-    fun plain(b: Bitmap, k: List<Line>): String? { val t = k.joinToString("\n") { it.text }; if (t.length < 700) return null
+    fun plain(b: Bitmap, k: List<Line>): String? { if (b.width > b.height) return null; val t = k.joinToString("\n") { it.text }; if (t.length < 700) return null
         // Many signs and digits: a table or mathematics, which has to be seen.
         if (t.count { it in "=+∑∫√≤≥±×^|<>%{}[]" || it.isDigit() } > t.length * .09) return null
         val w = 240; val h = (w * b.height / b.width).coerceIn(60, 900); val s = Bitmap.createScaledBitmap(b, w, h, true); val p = IntArray(w * h); s.getPixels(p, 0, w, 0, 0, w, h); if (s !== b) s.recycle(); fun gray(c: Int) = (android.graphics.Color.red(c) * 3 + android.graphics.Color.green(c) * 6 + android.graphics.Color.blue(c)) / 10
