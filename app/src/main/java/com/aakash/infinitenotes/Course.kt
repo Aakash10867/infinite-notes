@@ -133,7 +133,9 @@ object Course {
      * What Google won't answer is asked again in smaller pieces, and in the end the tablet's own reading has to do: one page never holds up the rest.
      */
     private fun read(app: Context, store: Store, note: String) {
-        val live = store.sheets(note); val have = store.leaves(note).toMutableMap(); val left = live.filter { have[it.id]?.made != it.made }; val total = live.size; var done = total - left.size
+        val live = store.sheets(note); val have = store.leaves(note).toMutableMap(); // Earlier versions gave up on pages Google wouldn't answer and called them empty.
+        fun given(s: Store.Sheet) = s.pdf != null && have[s.id]?.text == "kind: empty\ntext:" && (store.print("${s.pdf}#${s.pdfPage}")?.sumOf { it.text.length } ?: 0) > 200
+        val left = live.filter { have[it.id]?.made != it.made || given(it) }; val total = live.size; var done = total - left.size
         fun told() { now = Now(note, Step.READ, done, total); tell() }
         class One(val s: Store.Sheet, val print: String?, val pics: List<Bitmap>)
         fun put(o: One, t: String) { store.putLeaf(note, o.s.id, o.s.made, t); done++; told() }
