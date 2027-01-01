@@ -167,7 +167,7 @@ object Course {
 
     /** Numbers given before they needed proof are taken back if nothing proves them. Once per course. */
     private fun proof(store: Store, note: String) { if (store.courseNow(note)?.plan != null) return; val have = store.leaves(note); val live = store.sheets(note).associateBy { it.id }; if (have.values.any { it.text.startsWith("kind: outline") && it.page in live }) return
-        for (s in store.sessionsNow(note).filter { it.n in 1 until Book.LOOSE && !it.fixed }) if (have.values.none { l -> l.ses == s.n && proves(l, live[l.page], s.n) }) store.renumber(note, s.n, Book.LOOSE + s.n, s.n.toDouble(), s.mark) }
+        for (s in store.sessionsNow(note).filter { it.n in 1 until Book.LOOSE && !it.fixed && !it.chapter }) if (have.values.none { l -> l.ses == s.n && proves(l, live[l.page], s.n) }) store.renumber(note, s.n, Book.LOOSE + s.n, s.n.toDouble(), s.mark) }
     private fun proves(l: Store.Leaf, s: Store.Sheet?, n: Int) = Book.leaf(l.text).session == n || s?.file?.let(Book::numbered) == n
 
     /** What the outline plans; sessions that were waiting for a number may find it there. */
