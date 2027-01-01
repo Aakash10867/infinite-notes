@@ -462,6 +462,8 @@ class LassoTest {
         val h = r.lay(0f, 0f, 20f, 10f) { 50f to 30f }; assertEquals(150.0, h.toDouble(), 1e-3); assertEquals(leaf[1].y.toDouble(), a.y.toDouble(), 1e-3); assertEquals(70.0, a.x.toDouble(), 1e-3); val all = r.all(); assertEquals(6, all.size); for (p in all) for (q in all) if (p !== q && p.x == q.x) assertTrue(kotlin.math.abs(p.y - q.y) >= 40f - .01f)
         assertEquals("they pay", com.aakash.infinitenotes.core.Bond.read("LINK: 3 | Fees => 7 | Loans | they pay\nLINK: x")[0].why) }
 
+    @Test fun chapterNumbers() { val b = com.aakash.infinitenotes.core.Book; assertEquals(listOf(3, 6, 7, 0, 14, 49, 0, 0), listOf("CHAPTER 3", "VI", "Chapter Seven", "-", "XIV.", "XLIX", "CHAPTER -", "Mix").map { b.figure(it) })
+        assertEquals("6 | Pig and Pepper", b.begins("CHAPTER VI.\nPig and Pepper\n\nFor a minute")); assertEquals("1 | Down", b.begins("12\nCHAPTER I. Down\nAlice")); assertEquals("", b.begins("Chapter and verse were given\nx")) }
     @Test fun chaptersAreFound() { val (c, o) = com.aakash.infinitenotes.core.Book.chapters("CHAPTER - | Introduction | page 5\n**CHAPTER 2** | Chapter 2: The rule | of three | page 23-40\nOTHER | pages 1-4, 190\nCHAPTER 1 | Where | page 9"); assertEquals(listOf(0, 1, 2), c.map { it.n }); assertEquals("The rule | of three", c[2].title); assertEquals(23, c[2].from); assertEquals(setOf(1, 2, 3, 4, 190), o)
         val l = com.aakash.infinitenotes.core.Book.leaf("kind: reading\nchapter: 3 | Rules\ntitle: x\ntext:\n- a"); assertEquals("3 | Rules", l.chapter); assertEquals("- a", l.text); assertEquals("empty", com.aakash.infinitenotes.core.Book.leaf("kind: unread\ntext:").kind); assertTrue(com.aakash.infinitenotes.core.Ladder.midnight(0) in 1..90_000_000) }
 }

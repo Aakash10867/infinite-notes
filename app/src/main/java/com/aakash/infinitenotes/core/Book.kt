@@ -64,10 +64,17 @@ object Book {
 
     /** A chapter of a book: its number, 0 for none, and the page it begins on. */
     class Chapter(val n: Int, val title: String, val from: Int)
+    private val WORDS = listOf("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty")
+    /** A chapter's number, however it is written: "3", "VI", "Seven". 0 when there is none. */
+    fun figure(t: String): Int { val w = t.trim().lowercase().replace(Regex("^(chapter|part|ch\\.)\\s+"), "").split(Regex("[^\\p{L}\\p{N}]+")).firstOrNull { it.isNotEmpty() } ?: return 0; w.toIntOrNull()?.let { return it }; WORDS.indexOf(w).let { if (it >= 0) return it + 1 }
+        if (!Regex("(?=.)(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})").matches(w)) return 0; val v = w.map { when (it) { 'i' -> 1; 'v' -> 5; 'x' -> 10; 'l' -> 50; else -> 100 } }; return v.indices.sumOf { k -> if (k + 1 < v.size && v[k] < v[k + 1]) -v[k] else v[k] } }
+    /** "3 | The rule of three" when a page's own text begins a chapter, "" otherwise. */
+    fun begins(text: String): String { val l = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.take(4); val n = l.indexOfFirst { Regex("(?i)^chapter\\s+\\w+\\b.{0,80}$").matches(it) && figure(it) > 0 }; if (n < 0) return ""
+        val rest = l[n].replace(Regex("(?i)^chapter\\s+\\w+[\\s.:–-]*"), ""); return "${figure(l[n])} | ${rest.ifEmpty { l.getOrNull(n + 1)?.take(70) ?: "" }}" }
     /** "CHAPTER 3 | The rule of three | page 23" and "OTHER | pages 1-4". The second is what belongs to no chapter. */
     fun chapters(t: String): Pair<List<Chapter>, Set<Int>> { val out = ArrayList<Chapter>(); val rest = HashSet<Int>()
         for (row in t.split('\n')) { val f = row.replace("**", "").trim().trimStart('-', '*', ' ').split('|').map { it.trim() }; if (f.size < 2) continue; if (f[0].startsWith("OTHER", true)) { rest += numbers(f.drop(1).joinToString(", ")); continue }
-            if (!f[0].startsWith("CHAPTER", true) || f.size < 3) continue; val at = numbers(f.last()).minOrNull() ?: continue; out.add(Chapter(Regex("\\d+").find(f[0])?.value?.toIntOrNull() ?: 0, f.subList(1, f.size - 1).joinToString(" | ").replace(Regex("(?i)^chapter\\s+\\w+\\s*[:.–-]\\s*"), ""), at)) }
+            if (!f[0].startsWith("CHAPTER", true) || f.size < 3) continue; val at = numbers(f.last()).minOrNull() ?: continue; out.add(Chapter(figure(f[0]), f.subList(1, f.size - 1).joinToString(" | ").replace(Regex("(?i)^chapter\\s+\\w+\\s*[:.–-]\\s*"), ""), at)) }
         return out.distinctBy { it.from }.sortedBy { it.from } to rest }
 
     /** What the outline plans: its sessions, and how the course is examined. */
