@@ -398,4 +398,8 @@ class LassoTest {
     @org.junit.Test fun picturesAreCutWhereThePageIsEmpty() { val dark = { x: Int, y: Int -> if (x in 300..700 && y in 200..600) 200 else 0 }
         fun near(a: Int, b: Int) = org.junit.Assert.assertTrue("$a near $b", Math.abs(a - b) <= 12)
         for (f in listOf(com.aakash.infinitenotes.core.Book.Fig(320, 230, 690, 585, ""), com.aakash.infinitenotes.core.Book.Fig(270, 180, 730, 640, ""))) { val s = B.snap(f, 1000, 1000, dark = dark); near(s.l, 300); near(s.t, 200); near(s.r, 701); near(s.b, 601) } }
+    @org.junit.Test fun labelsStayWithTheirPicture() { val P = com.aakash.infinitenotes.core.Book
+        // A chart, its years 20 below, a legend 15 above, and a paragraph 30 further up that is not part of it.
+        val dark = { x: Int, y: Int -> if (x in 300..700 && (y in 400..700 || y in 720..745 || y in 360..385 || y in 200..330)) 200 else 0 }
+        val s = P.snap(P.Fig(310, 395, 690, 702, ""), 1000, 1000, dark = dark); org.junit.Assert.assertTrue("top ${s.t}", s.t in 350..361); org.junit.Assert.assertTrue("foot ${s.b}", s.b in 745..756) }
 }

@@ -103,8 +103,15 @@ object Book {
         }
         t = edge(t, -1, dy, (b - t) / 3) { y -> y in 0 until h && row(y, l, r) }; b = edge(b, 1, dy, (b - t) / 3) { y -> y in 0 until h && row(y, l, r) }
         l = edge(l, -1, dx, (r - l) / 3) { x -> x in 0 until w && col(x, t, b) }; r = edge(r, 1, dx, (r - l) / 3) { x -> x in 0 until w && col(x, t, b) }
+        // Axis labels, a legend or a caption stand close by, with a little empty space between: a thin band like that belongs to the picture. A paragraph doesn't.
+        fun band(from: Int, out: Int, size: Int, busy: (Int) -> Boolean): Int { val gap = size * 35 / 1000; val most = size * 65 / 1000; var p = from; var k = 0
+            while (k++ <= gap && p in 0 until size && !busy(p)) p += out; if (p !in 0 until size || k > gap + 1) return from
+            val start = p; while (p in 0 until size && busy(p)) { p += out; if (abs(p - start) > most) return from }; return p.coerceIn(0, size - 1) }
+        b = band(b, 1, h) { y -> row(y, l, r) }; t = band(t, -1, h) { y -> row(y, l, r) }; l = band(l, -1, w) { x -> col(x, t, b) }; r = band(r, 1, w) { x -> col(x, t, b) }
+        // A little air around it, as far as it is empty.
         val m = max(2, w / 160)
-        return Fig(((l - m).coerceAtLeast(0)) * 1000 / w, ((t - m).coerceAtLeast(0)) * 1000 / h, ((r + m + 1).coerceAtMost(w)) * 1000 / w, ((b + m + 1).coerceAtMost(h)) * 1000 / h, f.what)
+        for (k in 1..m) { if (t > 0 && !row(t - 1, l, r)) t--; if (b < h - 1 && !row(b + 1, l, r)) b++; if (l > 0 && !col(l - 1, t, b)) l--; if (r < w - 1 && !col(r + 1, t, b)) r++ }
+        return Fig(l * 1000 / w, t * 1000 / h, ((r + 1).coerceAtMost(w)) * 1000 / w, ((b + 1).coerceAtMost(h)) * 1000 / h, f.what)
     }
     private fun inside(p: Int, out: Int, w: Int, h: Int) = p >= 0 && p < max(w, h)
 
