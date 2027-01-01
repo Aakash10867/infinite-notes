@@ -332,7 +332,7 @@ class MainActivity : Activity(), PenDesk {
         choices.hide(); page.closePad(); page.finishText(); page.unpick(); page.neat.close(); closeAssist(); m.open()
     }
     private fun maths() = solver ?: MathsPanel(this, frame, page) { solver = null; applyTools() }.also { solver = it }
-    private fun mathsOf(s: Sum) { page.neat.close(); maths().let { dock.show(it); it.show(s) }; applyTools() }
+    private fun mathsOf(s: Sum) { page.neat.close(); maths().let { it.show(s); dock.show(it) }; applyTools() }
     /** Opens the panel for one of the stars button's tasks, about the page or about what is selected. */
     private fun assist(task: AssistPanel.Task, chosen: List<Item>? = null) {
         val shot = if (chosen != null && chosen.any { !it.typed }) page.pictureOf(page.bounds().apply { inset(-8 * dp, -8 * dp) }, true) else null
