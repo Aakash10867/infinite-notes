@@ -54,7 +54,8 @@ class TextPick(private val v: PageView) {
         return object : Source {
             private fun made(s: android.graphics.pdf.models.selection.PageSelection?, w: Float, h: Float): Found? { val parts = s?.selectedTextContents ?: return null; val text = parts.joinToString("\n") { it.text.trimEnd('\r', '\n') }.trim(); val lines = parts.flatMap { it.bounds }.map { RectF(it.left / w, it.top / h, it.right / w, it.bottom / h) }.filter { it.width() > 0 && it.height() > 0 }
                 return if (text.isEmpty() || lines.isEmpty()) null else Found(text, lines, PointF(lines.first().left, lines.first().bottom), PointF(lines.last().right, lines.last().bottom)) }
-            override fun pick(a: PointF, b: PointF): Found? = d.openPage(n).use { q -> val w = q.width.toFloat(); val h = q.height.toFloat(); fun at(o: PointF) = android.graphics.pdf.models.selection.SelectionBoundary(Point((o.x * w).toInt(), (o.y * h).toInt())); made(q.selectContent(at(a), at(b)), w, h) }
+            override fun pick(a: PointF, b: PointF): Found? = d.openPage(n).use { q -> val w = q.width.toFloat(); val h = q.height.toFloat(); fun at(o: PointF) = android.graphics.pdf.models.selection.SelectionBoundary(Point((o.x * w).toInt(), (o.y * h).toInt()))
+                made(q.selectContent(at(a), at(b)), w, h) }
             override fun all(): Found? = d.openPage(n).use { q -> val t = q.textContents.joinToString("") { it.text }; if (t.isBlank()) null else made(q.selectContent(android.graphics.pdf.models.selection.SelectionBoundary(0), android.graphics.pdf.models.selection.SelectionBoundary(t.length)), q.width.toFloat(), q.height.toFloat()) } } }
 
     private var read: Pair<String, Source>? = null

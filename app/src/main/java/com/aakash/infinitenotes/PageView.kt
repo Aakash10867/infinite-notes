@@ -544,7 +544,7 @@ class PageView(context: Context, private val store: Store) :
             val (a, b) = Shapes.level(xs[0].toDouble(), ys[0].toDouble(), xs.last().toDouble(), ys.last().toDouble()); xs = floatArrayOf(xs[0], a.toFloat()); ys = floatArrayOf(ys[0], b.toFloat())
             if (tapeFit) Shapes.cover(xs.min(), xs.max(), ys.min(), ys.max(), lines(page?.id), dp)?.let { (y, h) -> ys = floatArrayOf(y, y); w = h }
         }
-        return Item(UUID.randomUUID().toString(), camera.x.plus(-(st?.lefts?.get(n) ?: 0.0)), camera.y.plus(-(st?.tops?.get(n) ?: 0.0)), camera.scale, nextZ++, TAPE, tapeColor, w, Points(xs, ys, IntArray(xs.size), FloatArray(xs.size) { -1f }, FloatArray(xs.size) { -1f }, FloatArray(xs.size) { -1f }), page?.id, if (tapePattern >= 0) "p$tapePattern" else "", System.currentTimeMillis())
+        return Item(UUID.randomUUID().toString(), camera.x.plus(Big.of(-(st?.lefts?.get(n) ?: 0.0))), camera.y.plus(Big.of(-(st?.tops?.get(n) ?: 0.0))), camera.scale, nextZ++, TAPE, tapeColor, w, Points(xs, ys, IntArray(xs.size), FloatArray(xs.size) { -1f }, FloatArray(xs.size) { -1f }, FloatArray(xs.size) { -1f }), page?.id, if (tapePattern >= 0) "p$tapePattern" else "", System.currentTimeMillis())
     }
     /** Lines of writing, typing and print on a page, on the screen: left, top, right, bottom. */
     private fun lines(on: String?): List<FloatArray> { val out = ArrayList<FloatArray>()
@@ -1224,7 +1224,7 @@ class PageView(context: Context, private val store: Store) :
     }
     /** Lines over the words that are selected, in the colour of the highlighter. */
     fun markWords(kind: Int, color: Int) { val l = words.lines(); val page = words.typed?.page ?: stack?.pages?.find { p -> val n = stack!!.pages.indexOf(p); l.isNotEmpty() && n == stack!!.at(wx + l[0].centerX() / camera.scale, wy + l[0].centerY() / camera.scale) }?.id; val x0 = leftOf(page); val y0 = topOf(page); words.close(); if (l.isEmpty()) return
-        trade(emptyList(), l.map { r -> val s = outline(Shapes.line(r.left, r.centerY(), r.right, r.centerY(), dp), .5f); Item(UUID.randomUUID().toString(), camera.x.plus(-x0), camera.y.plus(-y0), camera.scale, nextZ++, kind or EXACT, color, r.height(), s, page, null, System.currentTimeMillis()).also(Ink::shape) }, false) }
+        trade(emptyList(), l.map { r -> val s = outline(Shapes.line(r.left, r.centerY(), r.right, r.centerY(), dp), .5f); Item(UUID.randomUUID().toString(), camera.x.plus(Big.of(-x0)), camera.y.plus(Big.of(-y0)), camera.scale, nextZ++, kind or EXACT, color, r.height(), s, page, null, System.currentTimeMillis()).also(Ink::shape) }, false) }
     /** Nothing handwritten here could be turned into text. */
     val anyInk get() = stack.let { st -> val on = st?.pages?.get(current)?.id; scene.items.any { it.page == on && it.inked && !it.kind.high } }
 
