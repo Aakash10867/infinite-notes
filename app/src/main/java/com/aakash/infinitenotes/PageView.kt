@@ -188,7 +188,7 @@ class PageView(context: Context, private val store: Store) :
         inkId = null; erasing = false; penTap = -1; fingers = 0; pull = 0f
         dropGuide(); removeCallbacks(stillness); laser.clear(); lasing = false
         pdfs.close(); pdfs = newPdfs()
-        note = id; loaded = false; glows = emptyList(); glowOn = -1; found = null; scene = Scene(); stack = null; view = DOWN; shifts.clear(); rests.clear(); lastSize = null; nextZ = 1.0
+        note = id; loaded = false; covers = emptyList(); glows = emptyList(); glowOn = -1; found = null; scene = Scene(); stack = null; view = DOWN; shifts.clear(); rests.clear(); lastSize = null; nextZ = 1.0
         paper = Papers.DOTS; tint = -1
         undos.clear(); redos.clear(); trail.clear()
         look(Camera.HOME)
@@ -1673,7 +1673,23 @@ class PageView(context: Context, private val store: Store) :
         else flyTo(camera.pan(if (st == null) width / 2.0 - x else 0.0, height * .4 - y).let { st?.bound(it, width.toDouble(), usable.toDouble()) ?: it }, keep = false)
     }
 
+    /** Words covered for repeating. */
+    class Cover(val item: String, val from: Int, val to: Int) { /** 0 covered, 1 looked at, 2 known, 3 not known */ var state = 0 }
+    var covers: List<Cover> = emptyList()
+        set(v) { field = v; coverAt = v.groupBy { it.item }; dry.invalidate() }
+    private var coverAt: Map<String, List<Cover>> = emptyMap()
+    var onCover: (Cover) -> Unit = {}
+    fun recover() = dry.invalidate()
+    /** Where a cover lies on the screen, one box for each line of text. */
+    private fun boxes(c: Cover, i: Item): List<RectF> { val l = i.mesh as? android.text.StaticLayout ?: Type.lay(i).also { i.mesh = it }; val k = scene.k(i).toFloat(); val x = scene.ox(i).toFloat(); val y = scene.oy(i).toFloat(); val n = l.text.length; val a = c.from.coerceIn(0, n); val b = c.to.coerceIn(a, n); val out = ArrayList<RectF>()
+        for (r in l.getLineForOffset(a)..l.getLineForOffset(b)) { val p = if (r == l.getLineForOffset(a)) l.getPrimaryHorizontal(a) else l.getLineLeft(r); val q = if (r == l.getLineForOffset(b)) l.getPrimaryHorizontal(b) else l.getLineRight(r); if (abs(q - p) < 2) continue
+            val base = l.getLineBaseline(r).toFloat(); val tall = i.width; val top = if (c.from == 0 && c.to >= n && Maths.has(i.text ?: "")) l.getLineTop(r).toFloat() else base - tall * .92f; val foot = if (c.from == 0 && c.to >= n && Maths.has(i.text ?: "")) l.getLineBottom(r).toFloat() else base + tall * .28f
+            out.add(RectF(x + (min(p, q) - tall * .1f) * k, y + top * k, x + (max(p, q) + tall * .1f) * k, y + foot * k)) }; return out }
+    private fun drawCovers(canvas: Canvas) { if (coverAt.isEmpty()) return; for (i in scene.items) { val l = coverAt[i.id] ?: continue; if (!i.typed) continue; val top = scene.oy(i) + i.top * scene.k(i); val foot = scene.oy(i) + i.bottom * scene.k(i); if (foot < 0 || top > height) continue
+        for (c in l) for (b in boxes(c, i)) { val r = b.height() * .22f; when (c.state) { 0 -> { fill.color = 0xFFBFD0F7.toInt(); canvas.drawRoundRect(b, r, r, fill) }; else -> { fill.color = when (c.state) { 2 -> 0xFF3FA65B.toInt(); 3 -> 0xFFE5534B.toInt(); else -> 0xFF3E7BFA.toInt() }; fill.alpha = 48; canvas.drawRoundRect(b, r, r, fill); fill.alpha = 255 } } } } }
+
     private fun tap(x: Float, y: Float) {
+        if (coverAt.isNotEmpty()) { for (i in scene.items) for (c in coverAt[i.id] ?: continue) if (boxes(c, i).any { it.inset(-7 * dp, -5 * dp); it.contains(x, y) }) { onCover(c); return } }
         if (links.isNotEmpty()) scene.items.lastOrNull { i -> i.id in links && scene.k(i).let { k -> val m = 12 * dp / k; (x - scene.ox(i)) / k in i.left - m..i.right + m && (y - scene.oy(i)) / k in i.top - m..i.bottom + m } }?.let { onLink(links.getValue(it.id)); return }
         val ear = onInk; if (ear != null && tool != Tool.LASSO && tool != Tool.TEXT) scene.items.lastOrNull { i -> val k = scene.k(i); val lx = ((x - scene.ox(i)) / k).toFloat(); val ly = ((y - scene.oy(i)) / k).toFloat()
             !i.pictured && k > .02 && if (i.typed) lx in i.left..i.right && ly in i.top..i.bottom else Eraser.hits(i.pts, lx, ly, lx, ly, (14 * dp / k).toFloat() + i.width / 2) }?.let { if (ear(it)) return }
@@ -1770,6 +1786,7 @@ class PageView(context: Context, private val store: Store) :
             if (budget == 0) postInvalidateOnAnimation()
             if (st == null) drawDots(canvas)
             drawChoice(canvas); neat.draw(canvas); maths.draw(canvas)
+            drawCovers(canvas)
             if (glows.isNotEmpty()) { val t = SystemClock.uptimeMillis() - glowAt
                 if (glowOn < 0 && t > 4500) glows = emptyList() else { fill.color = 0xFFFFC400.toInt(); val show = if (glowOn < 0) minOf(1f, t / 250f, (4500 - t) / 700f).coerceAtLeast(0f) else 1f
                     for ((n, h) in glows.withIndex()) glow(h)?.let { fill.color = if (n == glowOn) 0xFFFF8A00.toInt() else 0xFFFFC400.toInt(); fill.alpha = ((if (n == glowOn) 120 else 95) * show).toInt(); it.inset(-4 * dp, -2 * dp); if (it.bottom > 0 && it.top < height) canvas.drawRoundRect(it, 4 * dp, 4 * dp, fill) }; fill.alpha = 255; if (glowOn < 0) postInvalidateOnAnimation() } }

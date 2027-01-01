@@ -50,7 +50,9 @@ object Quiz {
         return Mark((s.groupValues[1].toDouble() / m).coerceIn(0.0, 1.0), all("GOT"), all("MISSING"), all("WRONG"), all("TIP").firstOrNull() ?: "", all("READ").firstOrNull() ?: "") }
 
     /** How well a topic sits, 0 to 1, from the results so far, the latest last: each counts less than the one after it. Null when it was never asked. */
-    fun level(scores: List<Double>): Double? { if (scores.isEmpty()) return null; var w = 1.0; var s = 0.0; var all = 0.0; for (x in scores.reversed().take(8)) { s += x * w; all += w; w *= .75 }
+    fun level(scores: List<Double>): Double? = weighed(scores.map { it to 1.0 })
+    /** The same with a weight for each: an exam answer says more than a flashcard. */
+    fun weighed(l: List<Pair<Double, Double>>): Double? { if (l.isEmpty()) return null; var w = 1.0; var s = 0.0; var all = 0.0; for ((x, k) in l.reversed().take(14)) { s += x * w * k; all += w * k; w *= 1 - .25 * k.coerceAtMost(1.0) }
         // One lucky answer doesn't make a topic green.
         return (s + .5 * 1.2) / (all + 1.2) }
     enum class Tone { NEW, WEAK, FAIR, GOOD }

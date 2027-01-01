@@ -41,7 +41,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
  * Saves each change the moment it happens, off the main thread and in order.
  * Nothing is really removed, only marked as deleted: undo stays cheap and sync can pass deletions on.
  */
-class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 16) {
+class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 17) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     init { Photos.app = context }
@@ -53,7 +53,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY, note TEXT, x TEXT, y TEXT, scale REAL, z REAL," +
             " kind INTEGER, color INTEGER, width REAL, pts BLOB, deleted INTEGER, updated INTEGER)")
         db.execSQL("CREATE INDEX item_note ON item(note, deleted, z)")
-        onUpgrade(db, 1, 16)
+        onUpgrade(db, 1, 17)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -122,6 +122,13 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             // Questions about a course, and how each was answered, 0 to 1.
             db.execSQL("CREATE TABLE ask(id TEXT PRIMARY KEY, note TEXT, ses INTEGER, topic TEXT, text TEXT, made INTEGER, off INTEGER NOT NULL DEFAULT 0)"); db.execSQL("CREATE INDEX ask_note ON ask(note)")
             db.execSQL("CREATE TABLE reply(ask TEXT, at INTEGER, score REAL)"); db.execSQL("CREATE INDEX reply_ask ON reply(ask)")
+        }
+        if (old < 17) {
+            // What he answered. Flashcards with their dates. Signs: what cards and covered words say about a topic. Weak spots that were found (state 1: repaired). Words to cover on AI notes.
+            db.execSQL("ALTER TABLE reply ADD COLUMN his TEXT")
+            db.execSQL("CREATE TABLE card(id TEXT PRIMARY KEY, note TEXT, ses INTEGER, topic TEXT, front TEXT, back TEXT, link TEXT, made INTEGER, off INTEGER NOT NULL DEFAULT 0, s REAL, d REAL, reps INTEGER, lapses INTEGER, last INTEGER, due INTEGER)"); db.execSQL("CREATE INDEX card_note ON card(note)")
+            db.execSQL("CREATE TABLE sign(note TEXT, ses INTEGER, topic TEXT, at INTEGER, score REAL, weight REAL, about TEXT)"); db.execSQL("CREATE INDEX sign_note ON sign(note)")
+            db.execSQL("CREATE TABLE spot(id TEXT PRIMARY KEY, note TEXT, ses INTEGER, topic TEXT, his TEXT, good TEXT, made INTEGER, state INTEGER)"); db.execSQL("CREATE TABLE veil(note TEXT, ses INTEGER, sum TEXT, text TEXT, PRIMARY KEY(note, ses))")
         }
     }
 
@@ -387,7 +394,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         for (t in listOf("course", "leaf", "ses")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
         db.execSQL("DELETE FROM reply WHERE ask IN (SELECT id FROM ask WHERE note=?)", arrayOf(id)); db.execSQL("DELETE FROM ask WHERE note=?", arrayOf(id))
         for (t in db.rawQuery("SELECT text FROM paper WHERE note=?", arrayOf(id)).all { it.getString(0) }) Regex("\"sheet\":\"([^\"]+)\"").findAll(t).forEach { dropSheet(it.groupValues[1]) }
-        for (t in listOf("paper", "guide")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
+        for (t in listOf("paper", "guide", "card", "sign", "spot", "veil")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(id))
         val pdfs = db.rawQuery("SELECT DISTINCT pdf FROM page WHERE note=? AND pdf IS NOT NULL", arrayOf(id)).all { it.getString(0) }
         val shots = (db.rawQuery("SELECT DISTINCT text FROM item WHERE note=? AND (kind&15)=$IMAGE", arrayOf(id)).all { it.getString(0).substringBefore('|') } + db.rawQuery("SELECT file FROM shot WHERE sound IN (SELECT id FROM sound WHERE note=?)", arrayOf(id)).all { it.getString(0) }).toSet()
         context.getSharedPreferences("asked", Context.MODE_PRIVATE).edit().remove(id).apply()
@@ -458,7 +465,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun setPlan(note: String, t: String) = writableDatabase.execSQL("UPDATE course SET plan=? WHERE note=?", arrayOf(t, note))
     /** Gives a session another number (or none, from [Book.LOOSE] on), with its pages and the line under its title. Nothing happens when that number is taken. */
     fun renumber(note: String, from: Int, to: Int, rank: Double, mark: Int): Boolean { val db = writableDatabase; val all = sessionsNow(note); val s = all.find { it.n == from } ?: return false; if (from != to && all.any { it.n == to }) return false; db.beginTransaction()
-        try { db.execSQL("UPDATE ses SET n=?, rank=?, mark=? WHERE note=? AND n=?", arrayOf<Any>(to, rank, mark, note, from)); db.execSQL("UPDATE leaf SET ses=? WHERE note=? AND ses=?", arrayOf<Any>(to, note, from)); db.execSQL("UPDATE ask SET ses=? WHERE note=? AND ses=?", arrayOf<Any>(to, note, from)); relabel(db, s, com.aakash.infinitenotes.Course.under(from, s.guest), com.aakash.infinitenotes.Course.under(to, mark and 1 != 0)); db.setTransactionSuccessful() } finally { db.endTransaction() }
+        try { db.execSQL("UPDATE ses SET n=?, rank=?, mark=? WHERE note=? AND n=?", arrayOf<Any>(to, rank, mark, note, from)); db.execSQL("UPDATE leaf SET ses=? WHERE note=? AND ses=?", arrayOf<Any>(to, note, from)); for (t in listOf("ask", "card", "sign", "spot")) db.execSQL("UPDATE $t SET ses=? WHERE note=? AND ses=?", arrayOf<Any>(to, note, from)); db.execSQL("DELETE FROM veil WHERE note=? AND ses IN (?,?)", arrayOf<Any>(note, from, to)); relabel(db, s, com.aakash.infinitenotes.Course.under(from, s.guest), com.aakash.infinitenotes.Course.under(to, mark and 1 != 0)); db.setTransactionSuccessful() } finally { db.endTransaction() }
         return true }
     /** Changes the first words of a line on a session's pages, without that counting as writing by hand. */
     private fun relabel(db: SQLiteDatabase, s: Ses, was: String, now: String) { if (was != now) for (i in s.items.chunked(400)) db.execSQL("UPDATE item SET text=?||substr(text,?) WHERE id IN (${i.joinToString(",") { "?" }}) AND (kind&15)=$TEXT AND substr(text,1,?)=? AND (length(text)=? OR substr(text,?,3)='  ·')", (listOf<Any>(now, was.length + 1) + i + listOf<Any>(was.length, was, was.length, was.length + 1)).toTypedArray()) }
@@ -467,13 +474,28 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun reorder(ai: String, order: List<String>) { val db = writableDatabase; db.beginTransaction(); try { order.forEachIndexed { n, p -> db.execSQL("UPDATE page SET ord=? WHERE id=?", arrayOf<Any>(n, p)) }; db.setTransactionSuccessful() } finally { db.endTransaction() } }
 
     // Questions. These run on the thread that asks.
-    class Asked(val ask: Quiz.Ask, val scores: List<Double>, val last: Long)
+    class Asked(val ask: Quiz.Ask, val scores: List<Double>, val last: Long, val times: List<Long> = emptyList(), val his: String = "")
+    class Card(val id: String, val ses: Int, val topic: String, val front: String, val back: String, val link: String, val state: Fsrs.State)
+    fun putCard(note: String, c: Card) = writableDatabase.execSQL("INSERT OR REPLACE INTO card VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?,?,?)", arrayOf<Any>(c.id, note, c.ses, c.topic, c.front, c.back, c.link, System.currentTimeMillis(), c.state.s, c.state.d, c.state.reps, c.state.lapses, c.state.last, c.state.due))
+    fun dropCard(id: String) = writableDatabase.execSQL("UPDATE card SET off=1 WHERE id=?", arrayOf(id))
+    fun cards(note: String) = writableDatabase.rawQuery("SELECT id,ses,topic,front,back,link,s,d,reps,lapses,last,due FROM card WHERE note=? AND off=0 ORDER BY made", arrayOf(note)).all { Card(it.getString(0), it.getInt(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5), Fsrs.State(it.getDouble(6), it.getDouble(7), it.getInt(8), it.getInt(9), it.getLong(10), it.getLong(11))) }
+    class Sign(val ses: Int, val topic: String, val at: Long, val score: Double, val weight: Double, val about: String)
+    fun putSign(note: String, s: Sign) = writableDatabase.execSQL("INSERT INTO sign VALUES(?,?,?,?,?,?,?)", arrayOf<Any>(note, s.ses, s.topic, s.at, s.score, s.weight, s.about))
+    fun signs(note: String) = writableDatabase.rawQuery("SELECT ses,topic,at,score,weight,about FROM sign WHERE note=? ORDER BY at", arrayOf(note)).all { Sign(it.getInt(0), it.getString(1), it.getLong(2), it.getDouble(3), it.getDouble(4), it.getString(5) ?: "") }
+    class Spot(val id: String, val ses: Int, val topic: String, val his: String, val right: String, val made: Long, val fixed: Boolean)
+    fun spots(note: String) = writableDatabase.rawQuery("SELECT id,ses,topic,his,good,made,state FROM spot WHERE note=? ORDER BY rowid", arrayOf(note)).all { Spot(it.getString(0), it.getInt(1), it.getString(2), it.getString(3), it.getString(4), it.getLong(5), it.getInt(6) == 1) }
+    /** New findings take the place of those that are still open. */
+    fun putSpots(note: String, l: List<Spot>) { val db = writableDatabase; db.beginTransaction(); try { db.execSQL("DELETE FROM spot WHERE note=? AND state=0", arrayOf(note)); for (s in l) db.execSQL("INSERT INTO spot VALUES(?,?,?,?,?,?,?,0)", arrayOf<Any>(s.id, note, s.ses, s.topic, s.his, s.right, s.made)); db.setTransactionSuccessful() } finally { db.endTransaction() } }
+    fun fixSpot(id: String) = writableDatabase.execSQL("UPDATE spot SET state=1, made=? WHERE id=?", arrayOf<Any>(System.currentTimeMillis(), id))
+    fun dropSpot(id: String) = writableDatabase.execSQL("DELETE FROM spot WHERE id=?", arrayOf(id))
+    fun veil(note: String, ses: Int, sum: String) = writableDatabase.rawQuery("SELECT text FROM veil WHERE note=? AND ses=? AND sum=?", arrayOf(note, "$ses", sum)).use { if (it.moveToFirst()) it.getString(0) else null }
+    fun putVeil(note: String, ses: Int, sum: String, text: String) = writableDatabase.execSQL("INSERT OR REPLACE INTO veil VALUES(?,?,?,?)", arrayOf<Any>(note, ses, sum, text))
     fun putAsk(note: String, a: Quiz.Ask) = writableDatabase.execSQL("INSERT OR REPLACE INTO ask VALUES(?,?,?,?,?,?,0)", arrayOf<Any>(a.id, note, a.ses, a.topic, a.pack(), System.currentTimeMillis()))
-    fun putReply(ask: String, score: Double) = writableDatabase.execSQL("INSERT INTO reply VALUES(?,?,?)", arrayOf<Any>(ask, System.currentTimeMillis(), score))
+    fun putReply(ask: String, score: Double, his: String = "") = writableDatabase.execSQL("INSERT INTO reply VALUES(?,?,?,?)", arrayOf<Any>(ask, System.currentTimeMillis(), score, his))
     fun dropAsk(ask: String) = writableDatabase.execSQL("UPDATE ask SET off=1 WHERE id=?", arrayOf(ask))
     /** All questions made for a course that were not thrown out, the oldest first, with their results. */
-    fun asked(note: String): List<Asked> { val db = writableDatabase; val r = db.rawQuery("SELECT ask,at,score FROM reply WHERE ask IN (SELECT id FROM ask WHERE note=?) ORDER BY at", arrayOf(note)).all { Triple(it.getString(0), it.getLong(1), it.getDouble(2)) }.groupBy { it.first }
-        return db.rawQuery("SELECT id,text,ses FROM ask WHERE note=? AND off=0 ORDER BY made", arrayOf(note)).all { c -> Quiz.one(c.getString(0), c.getString(1))?.let { a -> val n = c.getInt(2); val q = if (a.ses == n) a else a.at(n, a.topic, a.links); Asked(q, r[a.id]?.map { it.third } ?: emptyList(), r[a.id]?.last()?.second ?: 0) } }.filterNotNull() }
+    fun asked(note: String): List<Asked> { val db = writableDatabase; val r = db.rawQuery("SELECT ask,at,score,his FROM reply WHERE ask IN (SELECT id FROM ask WHERE note=?) ORDER BY at", arrayOf(note)).all { Triple(it.getString(0), it.getLong(1) to (it.getString(3) ?: ""), it.getDouble(2)) }.groupBy { it.first }
+        return db.rawQuery("SELECT id,text,ses FROM ask WHERE note=? AND off=0 ORDER BY made", arrayOf(note)).all { c -> Quiz.one(c.getString(0), c.getString(1))?.let { a -> val n = c.getInt(2); val q = if (a.ses == n) a else a.at(n, a.topic, a.links); Asked(q, r[a.id]?.map { it.third } ?: emptyList(), r[a.id]?.last()?.second?.first ?: 0, r[a.id]?.map { it.second.first } ?: emptyList(), r[a.id]?.last()?.second?.second ?: "") } }.filterNotNull() }
 
     /** Whether anybody has written on, changed or removed something on these pages since they were made. */
     fun touched(ai: String, s: Ses): Boolean { if (s.pages.isEmpty()) return false; val marks = s.pages.joinToString(",") { "?" }

@@ -163,7 +163,7 @@ class MainActivity : Activity(), PenDesk {
     private fun show(note: String, find: String? = null, pdf: Boolean = false) {
         left = false; reading(pdf); store.isDraft(note) { d -> if (page.note == note && d != reader) { reading(d); read(d) } }
         if (finder != null) closeFinder(); if (::dock.isInitialized) dock.clear()
-        page.open(note); sides.at(note); if (!find.isNullOrBlank()) store.hits(note, find) { if (page.note == note) { if (it.isEmpty()) sides.search(find) else page.show(it) } };  lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
+        recall?.end(); page.open(note); sides.at(note); if (!find.isNullOrBlank()) store.hits(note, find) { if (page.note == note) { if (it.isEmpty()) sides.search(find) else page.show(it) } };  lastZoom = page.zoom; if (::pill.isInitialized) pill.hide(now = true)
         sheet?.close()
         store.locked(note) { on -> if (page.note == note) sealed = on; if (on && page.note == note && Lock.passed != note) leave() }
         store.host(note) { h -> if (page.note == note) store.title(h ?: note) { t, f, d -> if (page.note == note) { named(t); fav = f; folder = d } } }
@@ -431,6 +431,7 @@ class MainActivity : Activity(), PenDesk {
             top != null -> if (!SettingsSheet.back(top)) top.close()
             dropper != null -> dropper!!.cancel()
             sheet != null -> sheet!!.close()
+            recall != null -> recall!!.end()
             sides.desk != null -> if (!sides.desk!!.back()) sides.shut()
             finder != null -> closeFinder()
             page.maths.state != MathsFind.State.OFF -> page.maths.close()
@@ -703,6 +704,9 @@ class MainActivity : Activity(), PenDesk {
     private var picked: ((android.net.Uri) -> Unit)? = null
     /** Lets him choose a file to read from. */
     fun bring(done: (android.net.Uri) -> Unit) { picked = done; ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/*", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")).addCategory(Intent.CATEGORY_OPENABLE), 18) }
+    private var recall: RecallBar? = null
+    /** Covers words of a session on the open AI notes. */
+    fun recall(note: String, ses: Int, l: List<Quizzer.Veil>) { recall?.end(); if (l.isEmpty()) { say("Nothing to cover here"); return }; read(true); recall = RecallBar(this, store, page, note, ses, l) { recall = null; read(false) }.also { area.addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(22) }) } }
     private lateinit var fullButton: View
     private lateinit var moreButton: View
     private fun edit(on: Boolean) { editing = on; read(!on); dress() }

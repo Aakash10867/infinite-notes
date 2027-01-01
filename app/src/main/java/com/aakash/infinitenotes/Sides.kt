@@ -43,8 +43,11 @@ class Sides(private val act: MainActivity, private val store: Store, private val
     var desk: StudyView? = null; private set
     /** Opens the questions and the map of the course over the note, or closes them. */
     fun study() { val c = course ?: return; if (desk != null) { shut(); return }; page.finishText(); page.unpick(); page.save()
-        desk = StudyView(act, store, c) { link -> shut(); val note = c.ai; if (link.isEmpty()) return@StudyView; if (link.startsWith("ses:")) { go(c.ai); later(c.ai) { jump(made.find { it.n == link.drop(4).toIntOrNull() }?.pages ?: emptyList()) } } else { go(note); later(note) { follow(link) } } }
+        desk = StudyView(act, store, c) { link -> shut(); val note = c.ai; if (link.isEmpty()) return@StudyView; if (link.startsWith("hide:")) { val n = link.drop(5).toInt(); hide(n) } else if (link.startsWith("top:")) { val (_, n, t) = link.split(':', limit = 3); val s = made.find { it.n == n.toInt() }; go(c.ai); later(c.ai) { val i = page.scene.items.find { it.typed && it.text == t && it.page in (s?.pages ?: emptyList()) }; if (i != null) page.show(listOf(Store.Hit(null, i.id, android.graphics.RectF(0f, 0f, 1f, 1f)))) else jump(s?.pages ?: emptyList()) } } else if (link.startsWith("ses:")) { go(c.ai); later(c.ai) { jump(made.find { it.n == link.drop(4).toIntOrNull() }?.pages ?: emptyList()) } } else { go(note); later(note) { follow(link) } } }
         frame.addView(desk, FrameLayout.LayoutParams(-1, -1).apply { topMargin = px(56) }); desk!!.alpha = 0f; desk!!.translationY = 24 * dp; desk!!.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(Ui.EASE).start(); act.studying(true); draw() }
+    /** Chooses the words to cover in a session, goes there and covers them. */
+    private fun hide(n: Int) { val c = course ?: return; val s = made.find { it.n == n } ?: return; val app = act.applicationContext; go(c.ai); act.say("Choosing what to cover")
+        kotlin.concurrent.thread(name = "cover") { val x = runCatching { Quizzer.veils(app, store, c, n) }; act.runOnUiThread { x.onSuccess { l -> if (course?.ai == c.ai && desk == null) { go(c.ai); later(c.ai) { jump(s.pages); act.recall(c.note, n, l) } } }.onFailure { android.util.Log.i("AI", "cover: $it"); act.say(if (it is Trouble) it.message!! else "That didn't work. Try again") } } } }
     fun shut() { val d = desk ?: return; desk = null; d.end(); act.backToNote(); d.animate().alpha(0f).setDuration(160).withEndAction { frame.removeView(d) }.start(); act.studying(false); draw() }
     private fun later(note: String, f: () -> Unit) { var n = 0; fun t() { if (page.note == note) { if (page.loaded && n > 3) f() else if (n++ < 60) page.postDelayed(::t, 90) } }; page.postDelayed(::t, 120) }
 
@@ -157,7 +160,7 @@ class Sides(private val act: MainActivity, private val store: Store, private val
     private fun jump(pages: List<String>) { val n = page.stack?.pages?.indexOfFirst { it.id in pages } ?: -1; if (n >= 0) page.goTo(n) }
     private fun options(v: View, s: Store.Ses) { val app = act.applicationContext
         Panel.menu(frame, v, listOf(Choice("Rename", R.drawable.ic_rename) { Panel.ask(frame, "Rename", s.title) { t, _ -> Course.settle(app, subject, s.n, null, title = t) } }, Choice(if (s.loose) "Give it a number" else "Change the number", R.drawable.ic_list) { number(v, s) },
-            Choice("Guest lecture", R.drawable.ic_speech, checked = s.guest) { Course.settle(app, subject, s.n, null, guest = !s.guest) }, Choice("Made from", R.drawable.ic_pages) { sources(v, s) }, Choice("Write again", R.drawable.ic_redo2) { Course.again(app, subject, s.n) })) }
+            Choice("Guest lecture", R.drawable.ic_speech, checked = s.guest) { Course.settle(app, subject, s.n, null, guest = !s.guest) }, Choice("Hide and recall", R.drawable.ic_hide) { hide(s.n) }, Choice("Made from", R.drawable.ic_pages) { sources(v, s) }, Choice("Write again", R.drawable.ic_redo2) { Course.again(app, subject, s.n) })) }
 
     /** Which session it is: one of the plan's that has no notes yet, another number, or none. What is chosen here stays. */
     private fun number(v: View, s: Store.Ses) { val app = act.applicationContext; val c = course ?: return; fun set(n: Int) = Course.settle(app, subject, s.n, n) { ok -> if (!ok) act.say("Session $n has notes already") }

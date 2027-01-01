@@ -25,21 +25,22 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import com.aakash.infinitenotes.core.Book
 import com.aakash.infinitenotes.core.Exam
+import com.aakash.infinitenotes.core.Scope
 import com.aakash.infinitenotes.core.Quiz
 import com.aakash.infinitenotes.core.Talk
 import kotlin.concurrent.thread
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private const val SKY = 0xFF3E7BFA.toInt()
-private const val GROUND = 0xFF1B1B1D.toInt()
-private const val CARD = 0xFF29292C.toInt()
-private const val GREEN = 0xFF3FA65B.toInt()
-private const val RED = 0xFFE5534B.toInt()
-private const val AMBER = 0xFFE0A030.toInt()
-private const val GREY = 0xFF55555A.toInt()
-private fun Quiz.Tone.shade() = when (this) { Quiz.Tone.NEW -> GREY; Quiz.Tone.WEAK -> RED; Quiz.Tone.FAIR -> AMBER; Quiz.Tone.GOOD -> GREEN }
-private fun shade(s: Double?) = if (s == null) GREY else if (s < .5) RED else if (s < .8) AMBER else GREEN
+internal const val SKY = 0xFF3E7BFA.toInt()
+internal const val GROUND = 0xFF1B1B1D.toInt()
+internal const val CARD = 0xFF29292C.toInt()
+internal const val GREEN = 0xFF3FA65B.toInt()
+internal const val RED = 0xFFE5534B.toInt()
+internal const val AMBER = 0xFFE0A030.toInt()
+internal const val GREY = 0xFF55555A.toInt()
+internal fun Quiz.Tone.shade() = when (this) { Quiz.Tone.NEW -> GREY; Quiz.Tone.WEAK -> RED; Quiz.Tone.FAIR -> AMBER; Quiz.Tone.GOOD -> GREEN }
+internal fun shade(s: Double?) = if (s == null) GREY else if (s < .5) RED else if (s < .8) AMBER else GREEN
 
 /** Text that may hold formulas. */
 @SuppressLint("ViewConstructor")
@@ -70,14 +71,22 @@ class Ring(c: Context, private val part: Float, private val color: Int, private 
 
 /** The study side of a subject: the map of the course, quizzes, tests and what came of them. [go] leaves it for a place in the notes. */
 @SuppressLint("ViewConstructor", "SetTextI18n")
-class StudyView(private val act: MainActivity, private val store: Store, private val c: Store.Course, private val go: (String) -> Unit) : FrameLayout(act) {
-    private val app = act.applicationContext
-    private val note = c.note
-    private var topics: List<Quizzer.Topic> = emptyList(); private var wrong: List<Quiz.Ask> = emptyList(); private var plan = Book.Plan(emptyList(), emptyList()); private var sheets: Map<String, Store.Sheet> = emptyMap()
-    private var gone = false
-    private var screen = 0 // 0 map, 1 setup, 2 questions, 3 result
+class StudyView(val act: MainActivity, val store: Store, private val c: Store.Course, val go: (String) -> Unit) : FrameLayout(act) {
+    val app = act.applicationContext
+    val note = c.note
+    /** What is being studied now; everything here starts with it until it is changed. */
+    var scope = Scope.of(act.getSharedPreferences("scope", Context.MODE_PRIVATE).getString(note, null)); private set
+    fun study(s: Scope) { scope = s; act.getSharedPreferences("scope", Context.MODE_PRIVATE).edit().putString(note, s.pack()).apply() }
+    val picker by lazy { Picker(this) }; private val weak by lazy { Weak(this) }; private val deck by lazy { Deck(this) }
+    var badges = 0 to 0
+    var topics: List<Quizzer.Topic> = emptyList(); private set
+    var plan = Book.Plan(emptyList(), emptyList()); private set
+    var wrong: List<Quiz.Ask> = emptyList(); private set
+    private var sheets: Map<String, Store.Sheet> = emptyMap()
+    var gone = false; private set
+    var screen = 0 // 0 map, 1 setup, 2 questions, 3 result
     private var run: Run? = null
-    private val lineH get() = LinearLayout.LayoutParams(-1, -2)
+    val lineH get() = LinearLayout.LayoutParams(-1, -2)
 
     /** One question with what he did with it. [sheet] are the pages he wrote on, [said] what the marker answered. */
     private class Turn(val ask: Quiz.Ask) { var pick = -1; var typed = ""; var sheet = ""; var drawn = false; var byKeys = false; var score: Double? = null; var said = ""; var busy = false; var more: String? = null; var out = false
@@ -85,13 +94,13 @@ class StudyView(private val act: MainActivity, private val store: Store, private
         val open get() = when (ask.kind) { Quiz.Kind.MCQ -> pick < 0; Quiz.Kind.SUM -> typed.isBlank(); Quiz.Kind.WRITE -> typed.isBlank() && !drawn }
         fun pack() = JSONObject().put("id", ask.id).put("ask", ask.pack()).put("pick", pick).put("typed", typed).put("sheet", sheet).put("drawn", drawn).put("keys", byKeys).put("said", said).put("more", more ?: "").put("out", out).also { o -> score?.let { o.put("score", it) } }
         companion object { fun of(o: JSONObject) = Quiz.one(o.getString("id"), o.getString("ask"))?.let { a -> Turn(a).apply { pick = o.optInt("pick", -1); typed = o.optString("typed"); sheet = o.optString("sheet"); drawn = o.optBoolean("drawn"); byKeys = o.optBoolean("keys"); said = o.optString("said"); more = o.optString("more").ifEmpty { null }; out = o.optBoolean("out"); if (o.has("score")) score = o.getDouble("score") } } } }
-    private class Run(val note: String, var title: String, val test: Boolean, var count: Int, var seconds: Int, val cost: Double, val exam: Boolean = false, val id: String = UUID.randomUUID().toString(), val made: Long = System.currentTimeMillis()) { val turns = ArrayList<Turn>(); var at = 0; var making = false; var trouble: String? = null; var stop = false; var began = 0L; var used = 0L; var done = false; var review = false; var rules = ""
+    private class Run(val note: String, var title: String, val test: Boolean, var count: Int, var seconds: Int, val cost: Double, val exam: Boolean = false, var spot: String = "", val id: String = UUID.randomUUID().toString(), val made: Long = System.currentTimeMillis()) { val turns = ArrayList<Turn>(); var at = 0; var making = false; var trouble: String? = null; var stop = false; var began = 0L; var used = 0L; var done = false; var review = false; var rules = ""
         val left get() = seconds - ((used + if (began > 0) System.currentTimeMillis() - began else 0) / 1000).toInt()
         val seen get() = turns.filter { !it.out && (test || it.score != null) }
         /** What was reached, 0 to 1. */
         val part get() = Quiz.total(seen.map { it.ask to it.score }, cost).let { (g, o) -> if (o == 0) 0.0 else (g / o).coerceIn(0.0, 1.0) }
-        fun pack() = Store.Paper(id, made, if (done) 1 else 0, JSONObject().put("title", title).put("test", test).put("count", count).put("seconds", seconds).put("cost", cost).put("exam", exam).put("at", at).put("rules", rules).put("used", used + if (began > 0) System.currentTimeMillis() - began else 0).put("turns", JSONArray().also { a -> turns.forEach { a.put(it.pack()) } }).toString())
-        companion object { fun of(note: String, p: Store.Paper): Run? = runCatching { val o = JSONObject(p.text); Run(note, o.getString("title"), o.getBoolean("test"), o.getInt("count"), o.getInt("seconds"), o.getDouble("cost"), o.optBoolean("exam"), p.id, p.made).apply { at = o.getInt("at"); used = o.getLong("used"); rules = o.optString("rules"); done = p.state == 1; val a = o.getJSONArray("turns"); for (n in 0 until a.length()) Turn.of(a.getJSONObject(n))?.let(turns::add); count = turns.size; at = at.coerceIn(0, maxOf(0, count - 1)) } }.getOrNull() } }
+        fun pack() = Store.Paper(id, made, if (done) 1 else 0, JSONObject().put("title", title).put("test", test).put("count", count).put("seconds", seconds).put("cost", cost).put("exam", exam).put("spot", spot).put("at", at).put("rules", rules).put("used", used + if (began > 0) System.currentTimeMillis() - began else 0).put("turns", JSONArray().also { a -> turns.forEach { a.put(it.pack()) } }).toString())
+        companion object { fun of(note: String, p: Store.Paper): Run? = runCatching { val o = JSONObject(p.text); Run(note, o.getString("title"), o.getBoolean("test"), o.getInt("count"), o.getInt("seconds"), o.getDouble("cost"), o.optBoolean("exam"), o.optString("spot"), p.id, p.made).apply { at = o.getInt("at"); used = o.getLong("used"); rules = o.optString("rules"); done = p.state == 1; val a = o.getJSONArray("turns"); for (n in 0 until a.length()) Turn.of(a.getJSONObject(n))?.let(turns::add); count = turns.size; at = at.coerceIn(0, maxOf(0, count - 1)) } }.getOrNull() } }
     /** An assignment that was looked at, with the results of each time. */
     private class Work(val id: String = UUID.randomUUID().toString()) { var made = System.currentTimeMillis(); var title = ""; var task = ""; var taskName = ""; var scheme = ""; var schemeName = ""; var work = ""; var workName = ""; val said = ArrayList<String>()
         val parts get() = said.mapNotNull { Exam.review(it) }.map { it.got / it.of }
@@ -109,43 +118,50 @@ class StudyView(private val act: MainActivity, private val store: Store, private
     private fun collect() { val t = shownAt ?: return; if (act.answering != null && act.answering == t.sheet && act.page.note == t.sheet && act.page.loaded) { act.page.finishText(); t.drawn = act.page.scene.items.isNotEmpty(); act.page.save() } }
     private fun keys() = act.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
     /** Back goes one step: out of a question to the map, and from there out of the study side. */
-    fun back(): Boolean { Panel.top(this)?.let { it.close(); return true }; return when { screen == 0 -> false; screen == 2 && run?.review == true -> { run!!.review = false; result(); true } else -> { pause(); keys(); load { home() }; true } } }
+    fun back(): Boolean { Panel.top(this)?.let { it.close(); return true }; return when { screen == 0 -> false; screen == 11 -> { deck.stop(); true }; screen == 2 && run?.review == true -> { run!!.review = false; result(); true } else -> { pause(); keys(); load { home() }; true } } }
 
-    private fun load(then: () -> Unit) { thread { val r = runCatching { val a = store.asked(note); val t = Quizzer.topics(store, note, a); val s = store.sheets(note).associateBy { it.id }; val p = store.courseNow(note)?.let(Course::planOf) ?: plan
+    fun load(then: () -> Unit) { thread { val r = runCatching { val a = store.asked(note); val t = Quizzer.topics(store, note, a); val s = store.sheets(note).associateBy { it.id }; val p = store.courseNow(note)?.let(Course::planOf) ?: plan
             store.flush(); val kept = store.papers(note); val runs = kept.filter { it.state < 2 }.mapNotNull { live[it.id] ?: Run.of(note, it) }; val busy = live.values.filter { x -> x.note == note && runs.none { it.id == x.id } }; val open = busy + runs.filter { !it.done && it.turns.isNotEmpty() }; val done = runs.filter { it.done }
             // Of short quizzes only the last one can be taken up again; of the past only the last dozen is kept.
             val old = open.filter { !it.test && !it.making }.drop(1) + done.drop(12); for (x in old) { store.dropPaper(x.id); x.turns.forEach { if (it.sheet.isNotEmpty()) store.dropSheet(it.sheet) } }
-            val w = kept.filter { it.state == 2 }.mapNotNull { Work.of(it) }; val own = store.leaves(note).filter { it.value.text.startsWith("kind: paper") }.let { m -> s.values.filter { it.id in m }.sortedBy { it.number }.groupBy { it.pdf ?: "own" }.map { (k, l) -> Store.Guide("note:$k", l[0].file ?: "Page ${l[0].number}", l.joinToString("\n\n") { Book.leaf(m.getValue(it.id).text).let { x -> x.title + "\n" + x.text } }) } }; val g = own + store.guides(note)
-        post { if (!gone) { topics = t; sheets = s; plan = p; opens = open - old.toSet(); dones = done - old.toSet(); works = w; guides = g; wrong = a.filter { x -> x.scores.isNotEmpty() && x.scores.last() < .7 && x.ask.kind != Quiz.Kind.WRITE }.sortedBy { it.last }.map { it.ask }; then() } } }; r.onFailure { android.util.Log.e("AI", "study", it) } } }
+            val w = kept.filter { it.state == 2 }.mapNotNull { Work.of(it) }; val own = store.leaves(note).filter { it.value.text.startsWith("kind: paper") }.let { m -> s.values.filter { it.id in m }.sortedBy { it.number }.groupBy { it.pdf ?: "own" }.map { (k, l) -> Store.Guide("note:$k", l[0].file ?: "Page ${l[0].number}", l.joinToString("\n\n") { Book.leaf(m.getValue(it.id).text).let { x -> x.title + "\n" + x.text } }) } }; val g = own + store.guides(note); val now = System.currentTimeMillis(); val b = store.spots(note).count { !it.fixed } to store.cards(note).count { it.state.reps > 0 && it.state.due <= now && scope.has(it.ses, it.topic) }
+        post { if (!gone) { topics = t; badges = b; sheets = s; plan = p; opens = open - old.toSet(); dones = done - old.toSet(); works = w; guides = g; wrong = a.filter { x -> x.scores.isNotEmpty() && x.scores.last() < .7 && x.ask.kind != Quiz.Kind.WRITE && scope.has(x.ask.ses, x.ask.topic) }.sortedBy { it.last }.map { it.ask }; then() } } }; r.onFailure { android.util.Log.e("AI", "study", it) } } }
 
     // ---- building blocks
-    private fun column() = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
-    private fun show(v: View, n: Int, wide: Int = 820) { act.answered(); visibility = VISIBLE; screen = n; val old = (0 until childCount).map { getChildAt(it) }.filter { it !is Panel }
+    fun column() = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+    fun show(v: View, n: Int, wide: Int = 820) { act.answered(); visibility = VISIBLE; screen = n; val old = (0 until childCount).map { getChildAt(it) }.filter { it !is Panel }
         val room = act.resources.displayMetrics.widthPixels; val s = ScrollView(act).apply { isFillViewport = true; clipToPadding = false; addView(FrameLayout(act).apply { setPadding(px(22), px(16), px(22), px(36)); addView(v, LayoutParams(minOf(px(wide), room - px(44)), -2, Gravity.CENTER_HORIZONTAL or Gravity.TOP)) }) }
         addView(s, 0, LayoutParams(-1, -1)); s.alpha = 0f; s.animate().alpha(1f).setDuration(180).start(); old.forEach { removeView(it) } }
-    private fun chip(t: String, color: Int, fill: Boolean = true, size: Float = 13.5f, click: (View) -> Unit) = act.label(t, size, if (fill) -1 else Ui.TEXT).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = px(330); contentDescription = t; setPadding(px(13), px(7), px(13), px(7)); val b = GradientDrawable().apply { cornerRadius = 17 * dp; if (fill) setColor(color) else { setColor(0xFF333337.toInt()) } }; background = Ui.ripple(b, 17 * dp); setOnClickListener(click); layoutParams = ViewGroup.LayoutParams(-2, -2) }
-    private fun button(t: String, main: Boolean = true, icon: Int = 0, click: (View) -> Unit) = LinearLayout(act).apply { gravity = Gravity.CENTER; contentDescription = t; setPadding(px(22), 0, px(22), 0); minimumHeight = px(46); background = Ui.ripple(Ui.round(if (main) SKY else 0xFF38383C.toInt(), 23 * dp), 23 * dp); springy(.96f); setOnClickListener(click)
+    fun chip(t: String, color: Int, fill: Boolean = true, size: Float = 13.5f, click: (View) -> Unit) = act.label(t, size, if (fill) -1 else Ui.TEXT).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = px(330); contentDescription = t; setPadding(px(13), px(7), px(13), px(7)); val b = GradientDrawable().apply { cornerRadius = 17 * dp; if (fill) setColor(color) else { setColor(0xFF333337.toInt()) } }; background = Ui.ripple(b, 17 * dp); setOnClickListener(click); layoutParams = ViewGroup.LayoutParams(-2, -2) }
+    fun button(t: String, main: Boolean = true, icon: Int = 0, click: (View) -> Unit) = LinearLayout(act).apply { gravity = Gravity.CENTER; contentDescription = t; setPadding(px(22), 0, px(22), 0); minimumHeight = px(46); background = Ui.ripple(Ui.round(if (main) SKY else 0xFF38383C.toInt(), 23 * dp), 23 * dp); springy(.96f); setOnClickListener(click)
         if (icon != 0) addView(ImageView(act).apply { setImageResource(icon); imageTintList = android.content.res.ColorStateList.valueOf(-1) }, LinearLayout.LayoutParams(px(18), px(18)).apply { marginEnd = px(9) }); addView(act.label(t, 15.5f, -1, true)) }
-    private fun space(h: Int) = View(act).apply { layoutParams = LinearLayout.LayoutParams(-1, px(h)) }
-    private fun box(color: Int = CARD) = column().apply { background = Ui.round(color, 18 * dp); setPadding(px(18), px(15), px(18), px(15)) }
+    fun space(h: Int) = View(act).apply { layoutParams = LinearLayout.LayoutParams(-1, px(h)) }
+    fun box(color: Int = CARD) = column().apply { background = Ui.round(color, 18 * dp); setPadding(px(18), px(15), px(18), px(15)) }
 
     // ---- the map
-    private fun home() { val v = column(); val all = made()
-        val tiles = LinearLayout(act); fun tile(name: String, icon: Int, color: Int, badge: Int = 0, click: () -> Unit) { tiles.addView(FrameLayout(act).apply { contentDescription = name; background = Ui.ripple(Ui.round(CARD, 20 * dp), 20 * dp); springy(.95f); setOnClickListener { click() }
+    fun home() { val v = column(); val all = made()
+        var tiles = LinearLayout(act); fun tile(name: String, icon: Int, color: Int, badge: Int = 0, click: () -> Unit) { tiles.addView(FrameLayout(act).apply { contentDescription = name; background = Ui.ripple(Ui.round(CARD, 20 * dp), 20 * dp); springy(.95f); setOnClickListener { click() }
             addView(column().apply { gravity = Gravity.CENTER; addView(ImageView(act).apply { setImageResource(icon); imageTintList = android.content.res.ColorStateList.valueOf(-1); background = Ui.oval(color); setPadding(px(12), px(12), px(12), px(12)) }, LinearLayout.LayoutParams(px(48), px(48)).apply { bottomMargin = px(9) }); addView(act.label(name, 14.5f, Ui.TEXT, true), LinearLayout.LayoutParams(-2, -2)) }, LayoutParams(-2, -2, Gravity.CENTER))
             if (badge > 0) addView(act.label("$badge", 12f, -1, true).apply { gravity = Gravity.CENTER; minWidth = px(22); setPadding(px(6), 0, px(6), 0); background = Ui.round(RED, 11 * dp) }, LayoutParams(-2, px(22), Gravity.TOP or Gravity.END).apply { topMargin = px(10); marginEnd = px(10) }) }, LinearLayout.LayoutParams(0, px(118), 1f).apply { if (tiles.childCount > 0) marginStart = px(12) }) }
-        tile("Quick quiz", R.drawable.ic_bolt, SKY) { start("Quick quiz", Quizzer.Want(all, count = 5), false, 0, 0.0) }
-        tile("MCQ test", R.drawable.ic_timer, 0xFF7C5CE0.toInt()) { setup(Set("MCQ test", all.toMutableSet(), count = 20, kind = Quiz.Kind.MCQ, test = true, each = 60)) }
-        tile("Written", R.drawable.ic_write, 0xFF1F9E8F.toInt()) { setup(Set("Written", all.toMutableSet(), count = 2, kind = Quiz.Kind.WRITE)) }
-        tile("Exam", R.drawable.ic_exam, 0xFFC0457E.toInt()) { exam(Plan("Practice exam", "", all.toMutableSet())) }
+        // What everything below is about: a tap changes it.
+        if (topics.isNotEmpty()) { v.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Choose what to study"; background = Ui.ripple(Ui.round(if (scope.all) CARD else 0xFF22345C.toInt(), 22 * dp), 22 * dp); setPadding(px(16), 0, px(14), 0); setOnClickListener { picker.open() }
+            addView(ImageView(act).apply { setImageResource(R.drawable.ic_target); imageTintList = android.content.res.ColorStateList.valueOf(0xFF8DB1FF.toInt()) }, LinearLayout.LayoutParams(px(19), px(19)).apply { marginEnd = px(10) }); addView(act.label(scope.name(topics.map { it.entry }), 15f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; contentDescription = "Scope" }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) })
+            addView(ImageView(act).apply { setImageResource(R.drawable.ic_chevron); rotation = 180f; imageTintList = android.content.res.ColorStateList.valueOf(Ui.SOFT) }, LinearLayout.LayoutParams(px(18), px(18))) }, LinearLayout.LayoutParams(-2, px(44))); v.addView(space(12)) }
+        tile("Quick quiz", R.drawable.ic_bolt, SKY) { start("Quick quiz", Quizzer.Want(scope, count = 5), false, 0, 0.0) }
+        tile("MCQ test", R.drawable.ic_timer, 0xFF7C5CE0.toInt()) { setup(Set("MCQ test", scope, count = 20, kind = Quiz.Kind.MCQ, test = true, each = 60)) }
+        tile("Written", R.drawable.ic_write, 0xFF1F9E8F.toInt()) { setup(Set("Written", scope, count = 2, kind = Quiz.Kind.WRITE)) }
+        tile("Exam", R.drawable.ic_exam, 0xFFC0457E.toInt()) { exam(Plan("Practice exam", "", scope)) }
+        v.addView(tiles, lineH); v.addView(space(12)); tiles = LinearLayout(act)
+        tile("Weak spots", R.drawable.ic_target, 0xFFC93F3F.toInt(), badges.first) { weak.open() }
+        tile("Hide and recall", R.drawable.ic_hide, 0xFF4C6FC9.toInt()) { weak.recall() }
+        tile("Flashcards", R.drawable.ic_cards, 0xFFC7862B.toInt(), badges.second) { deck.open(scope) }
         tile("Check work", R.drawable.ic_work, 0xFF5B7A2E.toInt()) { work(Work()) }
-        tile("Mistakes", R.drawable.ic_retry, 0xFFC7662B.toInt(), wrong.size) { if (wrong.isEmpty()) act.say("No mistakes to repeat") else again(wrong.take(20)) }
         v.addView(tiles, lineH)
         for (r in opens.take(3)) { v.addView(space(12)); v.addView(button(if (r.turns.isEmpty()) "${r.title}  ·  being written" else "Go on  ·  ${r.title}  ${r.at + 1}/${r.count}", icon = R.drawable.ic_after) { run = r; if (r.turns.isNotEmpty() && !(r.test && r.making)) r.began = System.currentTimeMillis(); ask() }, lineH) }
         // What the outline says about tests: a tap sets one up like it.
         if (plan.tests.isNotEmpty()) { v.addView(space(14)); val w = Wrap(act, px(10)); for (t in plan.tests.take(8)) w.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Practise for ${t.name}"; background = Ui.ripple(Ui.round(CARD, 16 * dp), 16 * dp); setPadding(px(14), px(10), px(16), px(10)); layoutParams = ViewGroup.LayoutParams(-2, -2)
             if (t.weight.isNotEmpty()) addView(act.label(t.weight, 13f, 0xFFB9A8FF.toInt(), true).apply { setPadding(0, 0, px(10), 0) }); addView(act.label(t.name, 14.5f).apply { maxLines = 1; maxWidth = px(260); ellipsize = TextUtils.TruncateAt.END }); if (t.from > 0) addView(act.label("  ${t.from}–${t.to}", 13f, Ui.SOFT))
-            setOnClickListener { val s = all.filter { n -> t.from == 0 || n in t.from..t.to }.toMutableSet().ifEmpty { all.toMutableSet() }; val mcq = Regex("(?i)mcq|multiple|objective|quiz").containsMatchIn(t.name + " " + t.about); if (!mcq) { exam(Plan(t.name, listOf(t.name, t.weight, if (t.minutes > 0) "${t.minutes} minutes" else "", t.about).filter { it.isNotEmpty() }.joinToString(", "), s, t.minutes, 0, Regex("(?i)open.?book").containsMatchIn(t.about))); return@setOnClickListener }; val n = 20; setup(Set(t.name, s, count = n, kind = Quiz.Kind.MCQ, test = true, each = if (t.minutes > 0) (t.minutes * 60 / n).coerceIn(30, 120) else 60)) } }); v.addView(w, lineH) }
+            setOnClickListener { val s = if (t.from == 0) scope else Scope(false, (t.from..t.to).toSet()); val mcq = Regex("(?i)mcq|multiple|objective|quiz").containsMatchIn(t.name + " " + t.about); if (!mcq) { exam(Plan(t.name, listOf(t.name, t.weight, if (t.minutes > 0) "${t.minutes} minutes" else "", t.about).filter { it.isNotEmpty() }.joinToString(", "), s, t.minutes, 0, Regex("(?i)open.?book").containsMatchIn(t.about))); return@setOnClickListener }; val n = 20; setup(Set(t.name, s, count = n, kind = Quiz.Kind.MCQ, test = true, each = if (t.minutes > 0) (t.minutes * 60 / n).coerceIn(30, 120) else 60)) } }); v.addView(w, lineH) }
         if (dones.any { it.test } || works.isNotEmpty()) { v.addView(space(10)); v.addView(Wrap(act, px(10)).apply { for ((n, p, f) in dones.filter { it.test }.take(6).map { Triple(it.title, it.part, { run = it; result() }) } + works.take(4).mapNotNull { w -> w.parts.lastOrNull()?.let { Triple(w.title, it, { report(w) }) } }) addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Result of $n"; background = Ui.ripple(Ui.round(0xFF232326.toInt(), 16 * dp), 16 * dp); setPadding(px(12), px(8), px(14), px(8)); layoutParams = ViewGroup.LayoutParams(-2, -2); setOnClickListener { f() }
             addView(act.label("${(p * 100).roundToInt()}%", 13f, shade(p), true).apply { setPadding(0, 0, px(8), 0) }); addView(act.label(n, 13.5f, Ui.SOFT).apply { maxLines = 1; maxWidth = px(200); ellipsize = TextUtils.TruncateAt.END }) }) }, lineH) }
         v.addView(space(20)); if (topics.isNotEmpty()) v.addView(Bar(topics.groupingBy { it.tone }.eachCount()), LinearLayout.LayoutParams(-1, px(10)))
@@ -153,40 +169,41 @@ class StudyView(private val act: MainActivity, private val store: Store, private
         for ((_, x) in rows.sortedBy { it.first }) { v.addView(space(12)); if (x is Book.Planned) { v.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Nothing yet for session ${x.n}"; setPadding(px(18), px(9), px(18), px(9)); background = GradientDrawable().apply { cornerRadius = 18 * dp; setStroke(px(1.2f), 0xFF3C3C40.toInt(), 5 * dp, 4 * dp) }
                 addView(act.label("${x.n}", 14f, GREY, true).apply { minWidth = px(38) }); addView(act.label(x.title, 14.5f, 0xFF77777C.toInt()).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f)) }, lineH); continue }
             @Suppress("UNCHECKED_CAST") val l = x as List<Quizzer.Topic>; val s = l[0].ses
-            v.addView(box().apply { background = Ui.ripple(Ui.round(CARD, 18 * dp), 18 * dp); contentDescription = "Quiz on ${s.title}"; setOnClickListener { setup(Set(s.title, mutableSetOf(s.n), count = 10)) }
+            v.addView(box().apply { background = Ui.ripple(Ui.round(CARD, 18 * dp), 18 * dp); contentDescription = "Quiz on ${s.title}"; setOnClickListener { setup(Set(s.title, Scope.only(s.n), count = 10)) }
                 addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; addView(act.label(Course.badge(s), 13.5f, -1, true).apply { gravity = Gravity.CENTER; background = Ui.oval(if (s.loose) 0xFF6B57D6.toInt() else SKY) }, LinearLayout.LayoutParams(px(28), px(28)).apply { marginEnd = px(12) }); addView(act.label(s.title, 16f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f)); addView(act.iconButton(R.drawable.ic_open_out, "Read ${s.title}", Ui.SOFT, 36, 9) { go("ses:${s.n}") }) }, lineH)
-                addView(space(10)); addView(Wrap(act, px(8)).apply { for (t in l) addView(chip(t.name, t.tone.shade()) { setup(Set(t.name, mutableSetOf(s.n), topic = t.name, count = 5)) }) }, lineH) }, lineH) }
+                addView(space(10)); addView(Wrap(act, px(8)).apply { for (t in l) addView(chip(t.name, t.tone.shade()) { setup(Set(t.name, only(t), count = 5)) }.apply { if (!scope.has(s.n, t.name)) alpha = .4f }) }, lineH) }, lineH) }
         if (topics.isEmpty()) v.addView(act.label("The AI notes come first", 16f, Ui.SOFT).apply { gravity = Gravity.CENTER; setPadding(0, px(60), 0, 0) }, lineH)
         show(v, 0) }
-    private fun made() = topics.map { it.ses.n }.toSet()
+    /** One topic alone. */
+    fun only(t: Quizzer.Topic) = Scope(false, setOf(t.ses.n), topics.filter { it.ses.n == t.ses.n && it.name != t.name }.map { Scope.key(t.ses.n, it.name) }.toSet())
+    fun made() = topics.map { it.ses.n }.toSet()
     /** How much of the course sits, in colours. */
     private inner class Bar(val n: Map<Quiz.Tone, Int>) : View(act) { private val p = Paint(Paint.ANTI_ALIAS_FLAG); init { contentDescription = "Course so far"; clipToOutline = true; background = Ui.round(GREY, 5 * dp) }
         override fun onDraw(c: Canvas) { val all = n.values.sum().toFloat(); var x = 0f; for (t in listOf(Quiz.Tone.GOOD, Quiz.Tone.FAIR, Quiz.Tone.WEAK)) { val w = width * (n[t] ?: 0) / all; p.color = t.shade(); c.drawRect(x, 0f, x + w, height.toFloat(), p); x += w } } }
 
     // ---- setting one up
-    private class Set(val title: String, val ses: MutableSet<Int>, val topic: String? = null, var count: Int = 10, var kind: Quiz.Kind? = null, var level: Int = 0, var test: Boolean = false, var each: Int = 0, var cost: Double = 0.0)
+    private class Set(val title: String, var scope: Scope, var count: Int = 10, var kind: Quiz.Kind? = null, var level: Int = 0, var test: Boolean = false, var each: Int = 0, var cost: Double = 0.0)
     private fun setup(s: Set) { val v = column(); val first = screen != 1
         v.addView(act.label(s.title, 23f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, lineH); v.addView(space(16))
         fun again() = setup(s)
         fun <T> line(icon: Int, l: List<Pair<String, T>>, now: T, set: (T) -> Unit) { v.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; background = Ui.round(CARD, 18 * dp); setPadding(px(16), px(6), px(6), px(6))
             addView(ImageView(act).apply { setImageResource(icon); imageTintList = android.content.res.ColorStateList.valueOf(Ui.SOFT) }, LinearLayout.LayoutParams(px(20), px(20)).apply { marginEnd = px(12) })
             for ((t, x) in l) addView(act.label(t, 14.5f, if (x == now) -1 else Ui.SOFT, x == now).apply { gravity = Gravity.CENTER; contentDescription = t; background = Ui.ripple(if (x == now) Ui.round(SKY, 14 * dp) else null, 14 * dp); setOnClickListener { set(x); again() } }, LinearLayout.LayoutParams(0, px(42), 1f)) }, lineH); v.addView(space(10)) }
-        if (s.topic == null && made().size > 1) { v.addView(Wrap(act, px(8)).apply { addView(chip("All", if (s.ses.size == made().size) SKY else 0, s.ses.size == made().size, 14.5f) { if (s.ses.size == made().size) { val k = s.ses.first(); s.ses.clear(); s.ses.add(k) } else s.ses.addAll(made()); again() })
-            for (t in topics.map { it.ses }.distinctBy { it.n }) { val on = t.n in s.ses; addView(chip((if (t.loose) "" else "${t.n}  ") + t.title.take(28), SKY, on, 14.5f) { if (on) { if (s.ses.size > 1) s.ses.remove(t.n) } else s.ses.add(t.n); again() }) } }, lineH); v.addView(space(14)) }
+        v.addView(picker.block({ s.scope }) { s.scope = it }, lineH); v.addView(space(14))
         line(R.drawable.ic_study, listOf("Practice" to false, "Test" to true), s.test) { s.test = it }
         line(R.drawable.ic_list, listOf("Mix" to null, "MCQ" to Quiz.Kind.MCQ, "Numbers" to Quiz.Kind.SUM, "Written" to Quiz.Kind.WRITE), s.kind) { if ((it == Quiz.Kind.WRITE) != (s.kind == Quiz.Kind.WRITE)) { s.count = if (it == Quiz.Kind.WRITE) 2 else 10; if (it == Quiz.Kind.WRITE) { s.each = 0; s.cost = 0.0 } }; s.kind = it }
         line(R.drawable.ic_pages, (if (s.kind == Quiz.Kind.WRITE) listOf(1, 2, 3, 5) else listOf(5, 10, 20, 30)).map { "$it" to it }, s.count) { s.count = it }
         line(R.drawable.ic_bolt, listOf("Mixed" to 0, "Easy" to 1, "Medium" to 2, "Hard" to 3), s.level) { s.level = it }
         if (s.test) { if (s.kind == Quiz.Kind.WRITE) line(R.drawable.ic_timer, listOf("No timer" to 0, "5 min each" to 300, "10 min each" to 600), s.each) { s.each = it } else { line(R.drawable.ic_timer, listOf("No timer" to 0, "30 s each" to 30, "1 min each" to 60, "1½ min" to 90).let { l -> if (l.any { it.second == s.each }) l else l + ("${s.each} s" to s.each) }, s.each) { s.each = it }
             line(R.drawable.ic_close, listOf("Wrong: 0" to 0.0, "−¼" to .25, "−⅓" to 1 / 3.0), s.cost) { s.cost = it } } }
-        v.addView(space(8)); v.addView(button("Start") { start(s.title, Quizzer.Want(s.ses.toSet(), s.topic, s.count, s.kind, s.level), s.test, if (s.test) s.each * s.count else 0, if (s.test) s.cost else 0.0) }, LinearLayout.LayoutParams(-1, px(52)))
+        v.addView(space(8)); v.addView(button("Start") { if (!picker.ok(s.scope)) return@button; start(s.title, Quizzer.Want(s.scope, s.count, s.kind, s.level), s.test, if (s.test) s.each * s.count else 0, if (s.test) s.cost else 0.0) }, LinearLayout.LayoutParams(-1, px(52)))
         val y = if (first) 0 else (getChildAt(0) as? ScrollView)?.scrollY ?: 0; show(v, 1, 640); if (!first) { (getChildAt(0) as ScrollView).let { it.animate().cancel(); it.alpha = 1f; it.post { it.scrollTo(0, y) } } } }
 
     // ---- an exam
-    private class Plan(val title: String, val about: String, val ses: MutableSet<Int>, var minutes: Int = 0, var marks: Int = 0, var open: Boolean = false) { var use: MutableSet<String>? = null }
+    private class Plan(val title: String, val about: String, var scope: Scope, var minutes: Int = 0, var marks: Int = 0, var open: Boolean = false) { var use: MutableSet<String>? = null }
     private fun exam(s: Plan) { val use = s.use ?: guides.map { it.id }.toMutableSet().also { s.use = it }; fun again() { exam(s) }; val v = column(); val first = screen != 4
         v.addView(act.label(s.title, 23f, Ui.TEXT, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, lineH); v.addView(space(16))
-        if (made().size > 1) { v.addView(sessions(s.ses, ::again), lineH); v.addView(space(14)) }
+        v.addView(picker.block({ s.scope }) { s.scope = it }, lineH); v.addView(space(14))
         // Old papers only show the style.
         v.addView(box().apply { addView(act.label("Old papers, for the style", 13.5f, Ui.SOFT)); addView(space(10)); addView(Wrap(act, px(8)).apply { for (g in guides) addView(chip(g.name.take(34), 0xFF7C5CE0.toInt(), g.id in use, 14f) { if (!use.add(g.id)) use.remove(g.id); again() }.apply { setOnLongClickListener { if (!g.id.startsWith("note:")) Panel.menu(this@StudyView, this, listOf(Choice("Remove", R.drawable.ic_trash) { store.dropGuide(g.id); guides = guides.filter { it.id != g.id }; again() })); true } })
             addView(chip("+  Add", 0xFF3D4F86.toInt(), true, 14f) { act.bring { u -> val name = Bring.name(app, u).substringBeforeLast('.'); reading("Reading $name", { tell -> Bring.file(app, u, tell) }) { t -> val g = Store.Guide(UUID.randomUUID().toString(), name, t); store.putGuide(note, g); guides = guides + g; use.add(g.id); again() } } }) }, lineH) }, lineH); v.addView(space(10))
@@ -194,18 +211,16 @@ class StudyView(private val act: MainActivity, private val store: Store, private
         line(R.drawable.ic_timer, (listOf((if (own) "As before" else "Usual") to 0, "30" to 30, "60" to 60, "90" to 90, "120" to 120) + if (s.minutes in listOf(0, 30, 60, 90, 120)) emptyList() else listOf("${s.minutes}" to s.minutes)).map { (t, n) -> (if (n > 0) "$t min" else t) to n }, s.minutes) { s.minutes = it }
         line(R.drawable.ic_star, listOf((if (own) "As before " else "Usual ") to 0, "20 marks" to 20, "40" to 40, "50" to 50, "100" to 100), s.marks) { s.marks = it }
         line(R.drawable.ic_read, listOf("Closed book" to false, "Open book" to true), s.open) { s.open = it }
-        v.addView(space(8)); v.addView(button("Write the exam") { start(s) }, LinearLayout.LayoutParams(-1, px(52))); val y = if (first) 0 else (getChildAt(0) as? ScrollView)?.scrollY ?: 0; show(v, 4, 640); if (!first) calm(y) }
+        v.addView(space(8)); v.addView(button("Write the exam") { if (picker.ok(s.scope)) start(s) }, LinearLayout.LayoutParams(-1, px(52))); val y = if (first) 0 else (getChildAt(0) as? ScrollView)?.scrollY ?: 0; show(v, 4, 640); if (!first) calm(y) }
     private fun calm(y: Int) { (getChildAt(0) as ScrollView).let { it.animate().cancel(); it.alpha = 1f; it.post { it.scrollTo(0, y) } } }
-    private fun sessions(on: MutableSet<Int>, again: () -> Unit) = Wrap(act, px(8)).apply { val all = made(); addView(chip("All", SKY, on.size == all.size, 14.5f) { if (on.size == all.size) { val k = on.first(); on.clear(); on.add(k) } else on.addAll(all); again() })
-        for (t in topics.map { it.ses }.distinctBy { it.n }) { val o = t.n in on; addView(chip((if (t.loose) "" else "${t.n}  ") + t.title.take(28), SKY, o, 14.5f) { if (o) { if (on.size > 1) on.remove(t.n) } else on.add(t.n); again() }) } }
-    private fun <T> options(icon: Int, l: List<Pair<String, T>>, now: T, set: (T) -> Unit) = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; background = Ui.round(CARD, 18 * dp); setPadding(px(16), px(6), px(6), px(6)); addView(ImageView(act).apply { setImageResource(icon); imageTintList = android.content.res.ColorStateList.valueOf(Ui.SOFT) }, LinearLayout.LayoutParams(px(20), px(20)).apply { marginEnd = px(12) })
+    fun <T> options(icon: Int, l: List<Pair<String, T>>, now: T, set: (T) -> Unit) = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; background = Ui.round(CARD, 18 * dp); setPadding(px(16), px(6), px(6), px(6)); addView(ImageView(act).apply { setImageResource(icon); imageTintList = android.content.res.ColorStateList.valueOf(Ui.SOFT) }, LinearLayout.LayoutParams(px(20), px(20)).apply { marginEnd = px(12) })
         for ((t, x) in l) addView(act.label(t, 14.5f, if (x == now) -1 else Ui.SOFT, x == now).apply { gravity = Gravity.CENTER; contentDescription = t.trim(); background = Ui.ripple(if (x == now) Ui.round(SKY, 14 * dp) else null, 14 * dp); setOnClickListener { set(x) } }, LinearLayout.LayoutParams(0, px(42), 1f)) }
     /** Shows a quiet wait while something is read or checked, then goes on with what came out. */
-    private fun reading(what: String, f: ((Int, Int) -> Unit) -> String, then: (String) -> Unit) { val say = act.label(what, 15.5f, Ui.SOFT).apply { gravity = Gravity.CENTER }; val was = screen; show(column().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, px(140), 0, 0); addView(ProgressBar(act).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(SKY) }, LinearLayout.LayoutParams(px(46), px(46))); addView(space(18)); addView(say, lineH) }, 6)
+    fun reading(what: String, f: ((Int, Int) -> Unit) -> String, then: (String) -> Unit) { val say = act.label(what, 15.5f, Ui.SOFT).apply { gravity = Gravity.CENTER }; val was = screen; show(column().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, px(140), 0, 0); addView(ProgressBar(act).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(SKY) }, LinearLayout.LayoutParams(px(46), px(46))); addView(space(18)); addView(say, lineH) }, 6)
         val turn = ++waits; thread(name = "bring") { val x = runCatching { f { a, b -> act.runOnUiThread { if (b > 6) say.text = "$what  ·  $a / $b" } } }; act.runOnUiThread { if (gone || turn != waits) return@runOnUiThread; screen = was; x.onSuccess(then).onFailure { android.util.Log.i("AI", "bring: $it"); act.say(if (it is Trouble) it.message!! else "That didn't work. Try again"); load { home() } } } } }
     private var waits = 0
     private fun start(s: Plan) { val r = Run(note, s.title, true, 5, s.minutes * 60, 0.0, true); run = r; r.making = true; live[r.id] = r; ask(); val g = guides.filter { it.id in (s.use ?: emptySet()) }
-        thread(name = "exam") { val x = runCatching { Quizzer.exam(app, store, note, Quizzer.Exam(s.title, s.about, s.ses.toSet(), s.minutes, s.marks, s.open, g)) }; x.exceptionOrNull()?.let { if (it !is Trouble) android.util.Log.e("AI", "exam", it) }
+        thread(name = "exam") { val x = runCatching { Quizzer.exam(app, store, note, Quizzer.Exam(s.title, s.about, s.scope, s.minutes, s.marks, s.open, g)) }; x.exceptionOrNull()?.let { if (it !is Trouble) android.util.Log.e("AI", "exam", it) }
             act.runOnUiThread { r.making = false; live.remove(r.id); x.onSuccess { (h, l) -> l.forEach { r.turns.add(Turn(it)) }; r.count = l.size; r.rules = h.rules; if (r.seconds == 0) r.seconds = (if (h.minutes > 0) h.minutes else l.sumOf { it.marks } * 3) * 60 }.onFailure { r.trouble = if (it is Trouble) it.message else "That didn't work. Try again" }
                 if (r.turns.isNotEmpty()) keepRun(r); if (gone) act.say(r.trouble ?: "${r.title} is ready") else if (run === r && screen == 2) { if (r.turns.isNotEmpty()) r.began = System.currentTimeMillis(); ask() } else if (screen == 0) load { home() } } } }
 
@@ -227,11 +242,11 @@ class StudyView(private val act: MainActivity, private val store: Store, private
     private inner class Meter(private val q: Float, private val color: Int) : View(act) { private val p = Paint(Paint.ANTI_ALIAS_FLAG); override fun onDraw(c: Canvas) { p.color = color; c.drawRoundRect(0f, 0f, width * q.coerceIn(0f, 1f), height.toFloat(), height / 2f, height / 2f, p) } }
 
     // ---- asking
-    private fun start(title: String, w: Quizzer.Want, test: Boolean, seconds: Int, cost: Double) { val r = Run(note, title, test, w.count, seconds, cost); run = r; r.making = true; live[r.id] = r; ask()
+    fun start(title: String, w: Quizzer.Want, test: Boolean, seconds: Int, cost: Double, spot: String = "") { val r = Run(note, title, test, w.count, seconds, cost, spot = spot); run = r; r.making = true; live[r.id] = r; ask()
         thread(name = "quiz") { val t = runCatching { Quizzer.make(app, store, note, w, { r.stop }) { l -> act.runOnUiThread { val none = r.turns.isEmpty(); for (a in l) r.turns.add(Turn(a)); if (run === r && screen == 2 && !gone) { if (none && !r.test) { r.began = System.currentTimeMillis(); ask() } else if (none || r.at >= r.turns.size - l.size) ask() else dots() } } } }.exceptionOrNull()
             if (t != null && t !is Trouble) android.util.Log.e("AI", "quiz", t)
             act.runOnUiThread { r.making = false; live.remove(r.id); if (r.turns.isNotEmpty() && (run !== r || gone) && !r.stop) keepRun(r); r.trouble = t?.let { if (it is Trouble) it.message else "That didn't work. Try again" }; if (run === r && !gone) { if (r.test && r.turns.isNotEmpty() && r.began == 0L && !r.done) { r.began = System.currentTimeMillis(); ask() } else if (!r.done && screen == 2 && (r.turns.isEmpty() || r.at >= r.turns.size)) ask() else dots(); if (r.trouble != null && r.turns.isNotEmpty()) act.say(r.trouble!!) } } } }
-    private fun again(l: List<Quiz.Ask>) { val r = Run(note, "Mistakes", false, l.size, 0, 0.0); l.shuffled().forEach { r.turns.add(Turn(it)) }; r.began = System.currentTimeMillis(); run = r; ask() }
+    fun again(l: List<Quiz.Ask>) { val r = Run(note, "Mistakes", false, l.size, 0, 0.0); l.shuffled().forEach { r.turns.add(Turn(it)) }; r.began = System.currentTimeMillis(); run = r; ask() }
 
     private var clock: android.widget.TextView? = null; private var line: LinearLayout? = null
     private val tick = object : Runnable { override fun run() { val r = run ?: return; if (gone || r.done || screen != 2) return; if (r.seconds > 0 && r.began > 0) { val s = r.left; clock?.text = Talk.clock(max(0, s) * 1000L); clock?.setTextColor(if (s < 60) RED else Ui.TEXT); if (s <= 0) { act.say("Time is up"); finish(); return } }; postDelayed(this, 400) } }
@@ -292,7 +307,7 @@ class StudyView(private val act: MainActivity, private val store: Store, private
     private fun removeAllViewsButPanels() { (0 until childCount).map { getChildAt(it) }.filter { it !is Panel }.forEach { removeView(it) } }
 
     /** Paragraphs and tables of a text. */
-    private fun said(v: LinearLayout, t: String, size: Float, name: String? = null) { Exam.blocks(t).forEachIndexed { n, b -> if (n > 0) v.addView(space(8)); if (b is String) v.addView(Said(act, b, size).apply { if (n == 0 && name != null) contentDescription = name }, lineH) else { @Suppress("UNCHECKED_CAST") val rows = b as List<List<String>>
+    fun said(v: LinearLayout, t: String, size: Float, name: String? = null) { Exam.blocks(t).forEachIndexed { n, b -> if (n > 0) v.addView(space(8)); if (b is String) v.addView(Said(act, b, size).apply { if (n == 0 && name != null) contentDescription = name }, lineH) else { @Suppress("UNCHECKED_CAST") val rows = b as List<List<String>>
             v.addView(column().apply { background = GradientDrawable().apply { cornerRadius = 10 * dp; setStroke(px(1), 0xFF44444A.toInt()) }; clipToOutline = true; contentDescription = "Table"; rows.forEachIndexed { k, r -> addView(LinearLayout(act).apply { if (k == 0) setBackgroundColor(0xFF303035.toInt()) else if (k % 2 == 0) setBackgroundColor(0xFF242427.toInt()); for (c in r) addView(Said(act, c, size - 2.5f, if (k == 0) 0xFFC9D6FF.toInt() else Ui.TEXT, k == 0).apply { setPadding(px(10), px(6), px(8), px(6)) }, LinearLayout.LayoutParams(0, -2, 1f)) }, lineH) } }, lineH) } } }
 
     private fun written(v: LinearLayout, r: Run, t: Turn, shown: Boolean) { val a = t.ask
@@ -309,7 +324,7 @@ class StudyView(private val act: MainActivity, private val store: Store, private
             val h = (b.height * (foot + 50) / n.pages[0].h).toInt().coerceIn(1, b.height); Bring.small(if (h < b.height) android.graphics.Bitmap.createBitmap(b, 0, 0, b.width, h) else b, 1500) }.take(14) }
     private fun mark(r: Run, t: Turn, patient: Boolean, then: () -> Unit) { t.busy = true
         thread(name = "mark") { val m = runCatching { Quizzer.mark(app, t.ask, t.typed, if (t.drawn) pictures(t) else emptyList(), patient) }; act.runOnUiThread { t.busy = false; m.onSuccess { t.said = it; score(t, t.mark!!.score); keepRun(r) }.onFailure { android.util.Log.i("AI", "mark: $it"); act.say(if (it is Trouble) it.message!! else "That didn't work. Try again") }; then() } } }
-    private fun score(t: Turn, s: Double) { t.score = s; thread { store.putReply(t.ask.id, s) } }
+    private fun score(t: Turn, s: Double) { t.score = s; val a = t.ask; val his = when (a.kind) { Quiz.Kind.MCQ -> a.choices().first.getOrNull(t.pick) ?: ""; Quiz.Kind.SUM -> t.typed; Quiz.Kind.WRITE -> t.mark?.let { m -> (m.wrong.map { "wrong: $it" } + m.miss.map { "left out: $it" }).joinToString("; ") } ?: "" }; thread { store.putReply(a.id, s, his) } }
 
     /** Why the answer is right, where it stands, and a longer explanation if that isn't enough. */
     private fun why(v: LinearLayout, t: Turn) { val a = t.ask; v.addView(space(8)); v.addView(box().apply { if (a.kind == Quiz.Kind.WRITE) { said(this, a.right, 15.5f); if (a.why.isNotEmpty()) addView(space(10)) }; if (a.why.isNotEmpty()) addView(Said(act, a.why, 15.5f, if (a.kind == Quiz.Kind.WRITE) Ui.SOFT else Ui.TEXT).apply { contentDescription = "Why: ${a.why}" }, lineH)
@@ -318,13 +333,15 @@ class StudyView(private val act: MainActivity, private val store: Store, private
             if (t.more == null) addView(chip(if (t.busy) "…" else "Explain more", 0xFF3D4F86.toInt()) { if (!t.busy) { t.busy = true; ask(); val his = when (a.kind) { Quiz.Kind.MCQ -> if (t.score == 1.0) "" else a.choices().first.getOrNull(t.pick) ?: ""; else -> t.typed }
                 thread { val e = runCatching { Quizzer.explain(app, a, his) }; act.runOnUiThread { t.busy = false; e.onSuccess { t.more = it }.onFailure { act.say(if (it is Trouble) it.message!! else "That didn't work. Try again") }; if (!gone && screen == 2 && shownAt === t) ask() } } } })
             addView(chip(if (t.out) "Thrown out" else "Bad question", 0, false) { if (!t.out) { t.out = true; thread { store.dropAsk(a.id) }; ask() } }) }, lineH) }, lineH) }
-    private fun source(l: String): Pair<String, () -> Unit>? = if (l.startsWith("p:")) sheets[l.substring(2)]?.let { s -> (if (s.pdf != null) "Slide ${s.pdfPage + 1}" else "My notes, page ${s.number}") to { peek(s) } } else if (l.startsWith("s:")) "▶ ${Talk.clock(l.substringAfterLast(':').toLongOrNull() ?: 0)}" to { go(l) } else null
+    fun source(l: String): Pair<String, () -> Unit>? = if (l.startsWith("p:")) sheets[l.substring(2)]?.let { s -> (if (s.pdf != null) "Slide ${s.pdfPage + 1}" else "My notes, page ${s.number}") to { peek(s) } } else if (l.startsWith("s:")) "▶ ${Talk.clock(l.substringAfterLast(':').toLongOrNull() ?: 0)}" to { go(l) } else null
     private fun peek(s: Store.Sheet) { val pic = ImageView(act).apply { adjustViewBounds = true; contentDescription = "Source page"; minimumHeight = px(300) }; lateinit var p: Panel; p = Panel.middle(this, ScrollView(act).apply { addView(column().apply { addView(pic, lineH); addView(button("Open in my notes", false, R.drawable.ic_open_out) { p.close(); go("p:${s.id}") }, LinearLayout.LayoutParams(-1, px(50)).apply { setMargins(px(12), px(12), px(12), px(12)) }) }) }, 640)
         thread { val b = runCatching { Export.reading(app, store.part(note, setOf(s.id)), null).firstOrNull() }.getOrNull(); post { pic.minimumHeight = 0; pic.setImageBitmap(b) } } }
 
     // ---- what came of it
     private fun finish() { collect(); val r = run ?: return; r.stop = true; if (r.began > 0) { r.used += System.currentTimeMillis() - r.began; r.began = 0 }; r.done = true; removeCallbacks(tick)
         if (r.test) for (t in r.turns) if (!t.open) when (t.ask.kind) { Quiz.Kind.MCQ -> score(t, if (t.pick == t.ask.choices().second) 1.0 else 0.0); Quiz.Kind.SUM -> score(t, if (Quiz.same(t.typed, t.ask.right)) 1.0 else 0.0); Quiz.Kind.WRITE -> Unit }
+        // A weak spot is repaired when a quiz about it went well.
+        if (r.spot.isNotEmpty() && r.seen.size >= 3 && r.part >= .8) { val id = r.spot; r.spot = ""; thread { store.fixSpot(id) }; act.say("Weak spot repaired") }
         keepRun(r); if (r.test) markAll(r); result() }
     private fun toMark(r: Run) = r.turns.filter { it.ask.kind == Quiz.Kind.WRITE && !it.open && it.score == null && !it.out }
     /** Marks the written answers one after the other. It goes on when he looks at something else. */
@@ -337,7 +354,7 @@ class StudyView(private val act: MainActivity, private val store: Store, private
         v.addView(LinearLayout(act).apply { gravity = Gravity.CENTER; if (bad.isNotEmpty()) addView(button("Practise mistakes", true, R.drawable.ic_retry) { again(bad) }, LinearLayout.LayoutParams(-2, px(48)).apply { marginEnd = px(12) }); addView(button("Done", bad.isEmpty()) { back() }, LinearLayout.LayoutParams(-2, px(48))) }, lineH); v.addView(space(22))
         if (!busy && toMark(r).isNotEmpty()) { v.addView(button("Mark the rest", true, R.drawable.ic_retry) { markAll(r); result() }, LinearLayout.LayoutParams(-2, px(48)).apply { gravity = Gravity.CENTER_HORIZONTAL }); v.addView(space(18)) }
         // What to look at next: the topics where marks were lost.
-        val weak = seen.filter { (it.score ?: 0.0) < .6 }.map { it.ask.ses to it.ask.topic }.distinct().mapNotNull { (s, n) -> topics.find { it.ses.n == s && it.name == n } }; if (!busy && r.test && weak.isNotEmpty()) { v.addView(Wrap(act, px(8)).apply { contentDescription = "Topics to repeat"; for (t in weak.take(8)) addView(chip(t.name, RED) { setup(Set(t.name, mutableSetOf(t.ses.n), topic = t.name, count = 5)) }) }, lineH); v.addView(space(18)) }
+        val weak = seen.filter { (it.score ?: 0.0) < .6 }.map { it.ask.ses to it.ask.topic }.distinct().mapNotNull { (s, n) -> topics.find { it.ses.n == s && it.name == n } }; if (!busy && r.test && weak.isNotEmpty()) { v.addView(Wrap(act, px(8)).apply { contentDescription = "Topics to repeat"; for (t in weak.take(8)) addView(chip(t.name, RED) { setup(Set(t.name, only(t), count = 5)) }) }, lineH); v.addView(space(18)) }
         for (t in seen) { val k = r.turns.indexOf(t); v.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Review question ${k + 1}"; background = Ui.ripple(Ui.round(CARD, 16 * dp), 16 * dp); setPadding(px(14), px(11), px(16), px(11)); addView(View(act).apply { background = Ui.oval(if (t.busy) 0xFF444449.toInt() else shade(t.score)) }, LinearLayout.LayoutParams(px(12), px(12)).apply { marginEnd = px(14) })
             addView(Said(act, t.ask.q.replace('\n', ' ').let { if (it.length > 130 && "\\(" !in it) it.take(128) + "…" else it }, 15f), LinearLayout.LayoutParams(0, -2, 1f)); if (t.ask.kind == Quiz.Kind.WRITE || r.exam) addView(act.label("${t.score?.let { num(it * t.ask.marks) } ?: "–"}/${t.ask.marks}", 14f, if (t.busy) Ui.SOFT else shade(t.score), true).apply { setPadding(px(12), 0, 0, 0) }); setOnClickListener { r.review = true; r.at = k; ask() } }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8) }) }
         show(v, 3, 760) }
