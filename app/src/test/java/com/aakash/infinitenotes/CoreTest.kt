@@ -455,4 +455,10 @@ class LassoTest {
         assertEquals("1.5% to 2%", l[0].substring(v.getValue(0)[0])); assertEquals(1, v.getValue(0).size); assertEquals(l[1].indices, v.getValue(1)[0]); assertEquals(listOf("mean", "\\(\\mu\\)"), v.getValue(2).map { l[2].substring(it) }); assertEquals(3, v.size)
         assertEquals("the shop | always", R.spots("**SPOT:** 3 | Fees | the customer | the shop | always\nSPOT: x")[0].right); val c = R.cards("=== 1\nsession: 3\ntopic: Fees\nfront: Who?\nback: A\nB\nfrom: p7\n=== 2\nfront: x")[0]; assertEquals("A\nB", c.back); assertEquals(7, c.from[0].page) }
     @Test fun strongEvidenceWeighsMore() { assertTrue(Quiz.weighed(listOf(1.0 to 1.0, 0.0 to 3.0))!! < Quiz.weighed(listOf(1.0 to 1.0, 0.0 to .4))!!); assertEquals(null, Quiz.weighed(emptyList())) }
+
+    @Test fun aLessonIsCut() { val S = com.aakash.infinitenotes.core.Show; val l = S.read("# Fees\nA: Who pays? [warmly]\nPAUSE\n**B:** The shop pays.\n# Runs\nIt breaks."); assertEquals(3, l.size); assertEquals("Who pays?", l[0].text); assertTrue(l[0].quiet); assertEquals(1, l[1].who); assertEquals("Runs", l[2].topic)
+        assertEquals(listOf(0..1, 2..2), S.pieces(l, 25).map { it.first..it.last }); assertEquals(0, S.at(l, 0..1, .1)); assertEquals(1, S.at(l, 0..1, .9)) }
+    @Test fun theTreeIsLaid() { val leaf = (1..3).map { com.aakash.infinitenotes.core.Branch("l$it", "x", 2) }; val a = com.aakash.infinitenotes.core.Branch("a", "a", 1, leaf); val b = com.aakash.infinitenotes.core.Branch("b", "b", 1); val r = com.aakash.infinitenotes.core.Branch("r", "r", 0, listOf(a, b)); r.open = true; a.open = true
+        val h = r.lay(0f, 0f, 20f, 10f) { 50f to 30f }; assertEquals(150.0, h.toDouble(), 1e-3); assertEquals(leaf[1].y.toDouble(), a.y.toDouble(), 1e-3); assertEquals(70.0, a.x.toDouble(), 1e-3); val all = r.all(); assertEquals(6, all.size); for (p in all) for (q in all) if (p !== q && p.x == q.x) assertTrue(kotlin.math.abs(p.y - q.y) >= 40f - .01f)
+        assertEquals("they pay", com.aakash.infinitenotes.core.Bond.read("LINK: 3 | Fees => 7 | Loans | they pay\nLINK: x")[0].why) }
 }

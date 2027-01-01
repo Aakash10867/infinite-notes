@@ -113,7 +113,7 @@ object Quizzer {
         for (a in good) store.putAsk(note, a); return good }
 
     /** Marks a written answer, typed or as a picture of handwriting. */
-    fun mark(app: Context, a: Quiz.Ask, typed: String, pics: List<Bitmap>, patient: Boolean = false): String { val p = prompt(app, "mark.txt") + "\n\nQUESTION (${a.marks} marks)\n${a.q}\n\nPOINTS\n" + a.points.joinToString("\n") { "- $it" } + "\n\nMODEL ANSWER\n${a.right}\n\nHIS ANSWER\n" + (if (pics.isNotEmpty()) "See the ${if (pics.size == 1) "picture" else "${pics.size} pictures, in order"}." else typed.take(8000))
+    fun mark(app: Context, a: Quiz.Ask, typed: String, pics: List<Bitmap>, patient: Boolean = false): String { val p = if (told(a)) prompt(app, "tell.txt") + "\n\nTHE TOPIC\n${a.topic}\n\nHE WAS ASKED (${a.marks} marks)\n${a.q}\n\nTHE NOTES\n${a.right}\n\nWHAT HE SAID\n" + (if (typed.isNotBlank()) typed.take(9000) + "\n" else "") + (if (pics.isNotEmpty()) "See the pictures." else "") else prompt(app, "mark.txt") + "\n\nQUESTION (${a.marks} marks)\n${a.q}\n\nPOINTS\n" + a.points.joinToString("\n") { "- $it" } + "\n\nMODEL ANSWER\n${a.right}\n\nHIS ANSWER\n" + (if (pics.isNotEmpty()) "See the ${if (pics.size == 1) "picture" else "${pics.size} pictures, in order"}." else typed.take(8000))
         return Ai.talk(app, p, pics, hard = true, brisk = true, most = if (patient) 145_000 else 35_000).text.takeIf { Quiz.mark(it, a.marks) != null } ?: throw Trouble("The answer couldn't be marked. Try again") }
 
     /** A question explained from the ground up, for somebody who still doesn't see it. */
@@ -157,4 +157,31 @@ object Quizzer {
         val lines = typed.map { if (it.text in names) at = it.text!!; it to at }.filter { (i, _) -> i.text!! !in names && i.text != s.title && i.text!!.length > 2 }; if (lines.isEmpty()) return emptyList(); val sum = Book.sum(lines.map { it.first.id + it.first.text })
         val said = store.veil(c.note, ses, sum) ?: run { val b = StringBuilder(); for ((k, part) in lines.withIndex().toList().chunked(120).withIndex()) { val t = Ai.talk(app, prompt(app, "hide.txt") + "\n\nTHE LINES\n" + part.joinToString("\n") { (n, x) -> "${n + 1}: " + x.first.text!!.replace('\n', ' ') }, care = true).text; b.append(t).append('\n'); Log.i("AI", "cover part $k") }; b.toString().also { store.putVeil(c.note, ses, sum, it) } }
         return Recall.veils(said, lines.map { it.first.text!!.replace('\n', ' ') }).flatMap { (n, l) -> val (i, topic) = lines[n]; l.map { Veil(i.id, topic, it.first, it.last + 1, i.text!!.substring(it)) } } }
+
+    // ---- teaching
+
+    /** A lesson to listen to; read it with core Show. */
+    fun show(app: Context, store: Store, note: String, scope: Scope, two: Boolean, minutes: Int): String { val all = topics(store, note).mapNotNull { it.within(scope) }; if (all.isEmpty()) throw Trouble("No notes to talk about yet"); val (notes, _) = notes(all, max(1500, 120_000 / all.size))
+        return Ai.talk(app, prompt(app, "show.txt") + "\n\nTHE LESSON\nLength: about ${minutes * 145} words, that is $minutes minutes.\n" + (if (two) "Two voices: A explains, B is a clever friend who asks what one would really ask, doubts, and sums up in his own words. Both speak naturally, no flattery." else "One voice: every line begins with A:, a good teacher who talks to one listener.") + "\n\nTOPICS\n" + all.joinToString("\n") { "session ${it.ses.n} | ${it.name}" + if (it.tone == Quiz.Tone.WEAK) " | weak" else "" } + "\n\nTHE NOTES\n" + notes, hard = true, brisk = true, most = 60_000).text }
+
+    /** How the topics hang together. Found once, and again when there are other topics. */
+    fun links(app: Context, store: Store, note: String, l: List<Topic>): List<com.aakash.infinitenotes.core.Bond> { val sum = Book.sum(l.map { "${it.ses.n} ${it.name}" }); val names = l.groupBy({ it.ses.n }) { it.name }
+        val t = store.veil(note, -1, sum) ?: Ai.talk(app, prompt(app, "links.txt") + "\n\nTOPICS\n" + l.joinToString("\n") { "${it.ses.n} | ${it.name}" } + "\n\nTHE NOTES\n" + notes(l, max(700, 100_000 / l.size)).first, hard = true, brisk = true, most = 45_000).text.also { store.putVeil(note, -1, sum, it) }
+        fun near(p: Pair<Int, String>) = names[p.first]?.let { n -> Quiz.topic(p.second, n).takeIf { it in n } }?.let { p.first to it }
+        return com.aakash.infinitenotes.core.Bond.read(t).mapNotNull { b -> val x = near(b.a); val y = near(b.b); if (x == null || y == null || x == y) null else com.aakash.infinitenotes.core.Bond(x, y, b.why) } }
+
+    /** Formulas and terms to look up, as a note of its own. Returns the note. */
+    fun sheet(app: Context, store: Store, note: String, scope: Scope, what: Int, pages: Int): String { val all = topics(store, note).mapNotNull { it.within(scope) }; if (all.isEmpty()) throw Trouble("No notes to write from yet"); val (notes, _) = notes(all, max(1500, 160_000 / all.size))
+        val t = Ai.talk(app, prompt(app, "sheet.txt") + "\n\nWHAT\n" + listOf("formulas and key terms", "formulas only, each with its one line; where there are none, the rules for calculating", "key terms and rules, no formulas")[what] + "\nAbout ${pages * 40} lines in all.\n\nTHE NOTES\n" + notes, hard = true, brisk = true, most = 60_000).text
+        val rows = Book.rows(t).filter { it.line.kind in setOf(Lesson.Kind.TOPIC, Lesson.Kind.PART, Lesson.Kind.TERM, Lesson.Kind.MATHS, Lesson.Kind.POINT, Lesson.Kind.DETAIL, Lesson.Kind.TEXT) }; if (rows.size < 3) throw Trouble("Nothing came out to look up. Try again")
+        // A formula that doesn't stand in the notes is marked as the AI's own.
+        fun bare(x: String) = x.replace(Regex("\\\\(left|right|,|;|!|quad|text|mathrm)|[\\s{}]"), "")
+        val known = bare(notes); val tags = rows.map { r -> if (r.line.kind == Lesson.Kind.MATHS && bare(r.line.text) !in known) listOf("AI" to "") else emptyList() }; Log.i("AI", "sheet: ${rows.size} lines, ${tags.count { it.isNotEmpty() }} formulas not in the notes")
+        return Course.sheet(app, store, note, listOf("Formula sheet", "Formulas", "Key terms")[what], scope.name(all.map { it.entry }), rows.map { it.line }, tags) }
+
+    /** The question for explaining a topic back. Its notes stand in for the model answer. */
+    fun tell(t: Topic, q: String = "Explain “${t.name}” in your own words, as if to a friend who missed the class. What is it, and why is it so?", marks: Int = 10) = Quiz.Ask("x-" + UUID.randomUUID(), t.ses.n, t.name, Quiz.Kind.WRITE, 2, q, t.rows.joinToString("\n") { Lesson.write(it.first.line).substringAfter(" | ") }.take(7000), emptyList(), emptyList(), "", emptyList(), marks, t.rows.flatMap { it.second }.distinct().take(3))
+    fun told(a: Quiz.Ask) = a.id.startsWith("x-")
+    /** The question that comes back after an explanation. */
+    fun back(said: String) = Regex("(?im)^\\W*ASK\\W*:\\s*(.+)$").find(said)?.groupValues?.get(1)?.replace("**", "")?.trim()
 }

@@ -18,8 +18,11 @@ object Ladder {
     private fun find(have: List<String>, name: String): String? =
         have.find { it == name } ?: have.find { it.startsWith("$name-") && (name.startsWith("gemma") || it.startsWith("$name-preview")) }
 
+    /** Models that speak, the best first. The large ones are not free. */
+    fun voices(have: List<String>): List<String> = have.filter { "tts" in it && "pro" !in it }.sortedWith(compareByDescending<String> { Regex("gemini-(\\d+(?:\\.\\d+)?)").find(it)?.groupValues?.get(1)?.toDouble() ?: 0.0 }.thenBy { "lite" in it })
+
     /** Requests a minute, and a day. */
-    fun limits(id: String): Pair<Int, Int> = when { "transcribe" in id -> 20 to 300; id.startsWith("gemma") -> 30 to 14_400; "lite" in id -> 15 to 500; else -> 5 to 20 }
+    fun limits(id: String): Pair<Int, Int> = when { "transcribe" in id -> 20 to 300; "tts" in id -> 3 to 10; id.startsWith("gemma") -> 30 to 14_400; "lite" in id -> 15 to 500; else -> 5 to 20 }
 
     /** Google starts a new day at midnight in California. */
     fun day(now: Long): String { val c = Calendar.getInstance(TimeZone.getTimeZone("America/Los_Angeles")).apply { timeInMillis = now }; return "${c.get(Calendar.YEAR)}-${c.get(Calendar.DAY_OF_YEAR)}" }

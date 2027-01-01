@@ -252,6 +252,11 @@ if (sessions.isNotEmpty()) b.append("\n\nSESSIONS SO FAR\n").append(sessions.joi
     private const val K = 1.6
     private fun compose(first: Page, title: String, under: String, rows: List<Book.Row>, shots: Map<Int, Photos.Pic>, tags: List<List<Pair<String, String>>>) = onMain { Compose(first, 24f, K, K, { x, y -> Big.of(x) to Big.of(y) }, true, 1.0, tagged = true).build(title, under, rows.map { it.line }, shots, tags) }
 
+    /** Writes lines onto the pages of a new note beside the course, small, so that much stands on a page. */
+    fun sheet(app: Context, store: Store, note: String, name: String, under: String, lines: List<Lesson.Line>, tags: List<List<Pair<String, String>>>): String { var title = ""; var folder: String? = null; val gate = CountDownLatch(1); store.title(note) { t, _, f -> title = t; folder = f; gate.countDown() }; gate.await(10, TimeUnit.SECONDS)
+        val first = Page(UUID.randomUUID().toString(), A4_H, Papers.BLANK, -1); val k = 1.6; val b = onMain { Compose(first, 17f, k, k, { x, y -> Big.of(x) to Big.of(y) }, true, 1.0, tagged = true).build("$title: ${name.lowercase()}", under, lines, emptyMap(), tags) }
+        val id = store.create(PAGED, "$title, ${name.lowercase()}".trim(), folder, listOf(Page(UUID.randomUUID().toString(), A4_H, Papers.BLANK, -1))); store.flush(); store.arrange(id, store.allPages(id).toSet(), b.pages, b.items, null); return id }
+
     private fun place(app: Context, store: Store, c: Store.Course, s: Store.Ses, rows: List<Book.Row>, shots: Map<Int, Photos.Pic>, w: Stuff, add: Boolean, sheets: List<Store.Sheet>, sounds: List<Sound>) {
         val by = sheets.associateBy { it.number }
         val tags = rows.map { r -> r.from.take(2).mapNotNull { f -> if (f.own) "AI" to "" else if (f.page > 0) by[f.page]?.let { (if (it.pdf != null) "Slide ${it.pdfPage + 1}" else "My notes") to "p:${it.id}" } else sounds.getOrNull(f.talk - 1)?.let { "▶ ${Talk.clock(f.at)}" to "s:${it.id}:${f.at}" } } }

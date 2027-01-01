@@ -118,6 +118,25 @@ object Ai {
         throw Trouble(if (offline) "Gemini isn't answering. Try again in a moment" else "Gemini's free models are busy or used up. Try again later")
     }
 
+    // ---- speaking
+
+    /** A sound file from bare samples. */
+    fun wav(pcm: ByteArray, rate: Int): ByteArray { val b = java.nio.ByteBuffer.allocate(44 + pcm.size).order(java.nio.ByteOrder.LITTLE_ENDIAN); b.put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm.size).put(pcm); return b.array() }
+    /** Speaks lines with one or two natural voices into a file. */
+    fun speak(c: Context, l: List<Pair<Int, String>>, to: java.io.File) { val two = l.map { it.first }.distinct().size > 1; fun voice(n: String) = JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", n))
+        val how = if (two) JSONObject().put("multiSpeakerVoiceConfig", JSONObject().put("speakerVoiceConfigs", JSONArray().put(JSONObject().put("speaker", "Asha").put("voiceConfig", voice("Kore"))).put(JSONObject().put("speaker", "Ravi").put("voiceConfig", voice("Puck"))))) else JSONObject().put("voiceConfig", voice(if (l.first().first == 0) "Kore" else "Puck"))
+        val text = (if (two) "Read this conversation between Asha and Ravi aloud, warm, lively and clear, like two good teachers, with short pauses:\n" else "Read this aloud like a good teacher, warm and clear, with short pauses:\n") + l.joinToString("\n") { (w, t) -> if (two) (if (w == 0) "Asha: " else "Ravi: ") + t else t }
+        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", text))))).put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO")).put("speechConfig", how)).toString().toByteArray()
+        val all = Ladder.voices(models(c)); if (all.isEmpty()) throw Trouble("Google offers no voice")
+        for (m in all) { if (!room(c, m)) continue; val began = System.currentTimeMillis(); count(c, m)
+            try { val h = open(c, "gemini/models/$m:generateContent", 145_000); h.requestMethod = "POST"; h.doOutput = true; h.setRequestProperty("Content-Type", "application/json"); h.setFixedLengthStreamingMode(body.size); h.outputStream.use { it.write(body) }; val t = h.text(); val code = h.responseCode; refused(h); Log.i("AI", "$m $code ${System.currentTimeMillis() - began} ms, ${text.length} letters" + if (code == 200) "" else " ${t.replace(Regex("\\s+"), " ").take(200)}")
+                if (code != 200) { rest(c, m, if (code == 400) 6 * 3600 else Ladder.rest(code, t)); continue }
+                val p = JSONObject(t).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: continue; val out = ByteArrayOutputStream(); var rate = 24000
+                for (i in 0 until p.length()) { val d = p.getJSONObject(i).let { it.optJSONObject("inlineData") ?: it.optJSONObject("inline_data") } ?: continue; Regex("rate=(\\d+)").find(d.optString("mimeType"))?.let { rate = it.groupValues[1].toInt() }; val b = Base64.decode(d.getString("data"), Base64.DEFAULT); if (b.size > 44 && String(b, 0, 4) == "RIFF") out.write(b, 44, b.size - 44) else out.write(b) }
+                if (out.size() < 2000) continue; val part = java.io.File(to.path + ".part"); part.writeBytes(wav(out.toByteArray(), rate)); part.renameTo(to); Log.i("AI", "spoken: ${out.size() / 2 / rate} s"); return
+            } catch (e: Trouble) { throw e } catch (e: java.net.UnknownHostException) { throw Trouble("No internet") } catch (e: IOException) { Log.i("AI", "$m ${e.javaClass.simpleName}"); rest(c, m, 120) } }
+        throw Trouble("Google's voices are used up for now") }
+
     // ---- hearing
 
     /** What is said in [sound], a part of a recording between two moments, and by which voice. */

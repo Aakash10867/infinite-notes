@@ -414,7 +414,7 @@ class MainActivity : Activity(), PenDesk {
     override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.finishText(); page.save(); Reader.catchUp(applicationContext); sounds.leave(); Course.catchUp(applicationContext) } }
 
     override fun onDestroy() { super.onDestroy(); if (Course.desk === this) Course.desk = null; if (::sides.isInitialized) sides.end(); if (::page.isInitialized) { page.pdfs.close(); sounds.close() } }
-    override fun onRequestPermissionsResult(code: Int, what: Array<out String>, how: IntArray) { super.onRequestPermissionsResult(code, what, how); if (code == 16) sounds.allowed() }
+    override fun onRequestPermissionsResult(code: Int, what: Array<out String>, how: IntArray) { super.onRequestPermissionsResult(code, what, how); if (code == 16) sounds.allowed(); if (code == 19) { val f = heard; heard = null; if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) f?.invoke() else say("Allow the microphone to speak your answer") } }
 
     @Deprecated("Deprecated in Java")
     @Suppress("MissingSuperCall")
@@ -705,6 +705,13 @@ class MainActivity : Activity(), PenDesk {
     /** Lets him choose a file to read from. */
     fun bring(done: (android.net.Uri) -> Unit) { picked = done; ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/*", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")).addCategory(Intent.CATEGORY_OPENABLE), 18) }
     private var recall: RecallBar? = null
+    private var working: View? = null
+    /** Shows that something is being worked on, until [idle]. The cross gives it up. */
+    fun working(what: String, off: () -> Unit) { idle(); working = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Working"; background = Ui.round(0xF52A2A2D.toInt(), 32 * dp); elevation = 8 * dp; isClickable = true; setPadding(px(18), px(8), px(8), px(8)); addView(android.widget.ProgressBar(context), LinearLayout.LayoutParams(px(26), px(26)).apply { marginEnd = px(14) }); addView(label(what, 15.5f)); addView(iconButton(R.drawable.ic_close, "Stop waiting", Ui.SOFT, 44, 12) { idle(); off() }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = px(10) }); translationY = 90 * dp; animate().translationY(0f).setDuration(260).setInterpolator(Ui.EASE).start() }.also { area.addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(22) }) } }
+    fun idle() { working?.let { area.removeView(it) }; working = null }
+    fun subject() = savedTitle.ifEmpty { "My course" }
+    private var heard: (() -> Unit)? = null
+    fun microphone(then: () -> Unit) { if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) then() else { heard = then; requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 19) } }
     /** Covers words of a session on the open AI notes. */
     fun recall(note: String, ses: Int, l: List<Quizzer.Veil>) { recall?.end(); if (l.isEmpty()) { say("Nothing to cover here"); return }; read(true); recall = RecallBar(this, store, page, note, ses, l) { recall = null; read(false) }.also { area.addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(22) }) } }
     private lateinit var fullButton: View
