@@ -19,8 +19,8 @@ import android.widget.ScrollView
 import com.aakash.infinitenotes.core.Book
 import com.aakash.infinitenotes.core.Talk
 
-private const val BLUE = 0xFF3E7BFA.toInt()
-private const val SKY = 0xFF8DB1FF.toInt()
+private const val AZURE = 0xFF3E7BFA.toInt()
+private const val PALE = 0xFF8DB1FF.toInt()
 
 /** The two sides of a subject, my notes and AI notes: the switch in the title bar, what is shown while they are made, and the list of sessions. */
 @SuppressLint("ViewConstructor")
@@ -50,9 +50,9 @@ class Sides(private val act: MainActivity, private val store: Store, private val
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         init { setImageResource(res); contentDescription = name; tooltipText = name; setPadding(px(9), px(6), px(9), px(6)); springy(); setOnClickListener { click() } }
         fun show(on: Boolean, ring: Float, dot: Boolean, alone: Boolean) { this.on = on; this.ring = ring; this.dot = dot; isSelected = on; elevation = if (on) 2 * dp else 0f
-            background = if (on) Ui.ripple(Ui.round(-1, 11 * dp), 11 * dp, false) else Ui.ripple(null, 11 * dp, false); imageTintList = ColorStateList.valueOf(if (on) BLUE else if (alone) INK else 0xFF6E6E74.toInt()); invalidate() }
+            background = if (on) Ui.ripple(Ui.round(-1, 11 * dp), 11 * dp, false) else Ui.ripple(null, 11 * dp, false); imageTintList = ColorStateList.valueOf(if (on) AZURE else if (alone) INK else 0xFF6E6E74.toInt()); invalidate() }
         override fun onDraw(c: Canvas) { super.onDraw(c); val x = width / 2f; val y = height / 2f
-            if (ring >= 0) { val r = 13.5f * dp; p.style = Paint.Style.STROKE; p.strokeWidth = 2 * dp; p.strokeCap = Paint.Cap.ROUND; p.color = 0x333E7BFA; c.drawCircle(x, y, r, p); p.color = BLUE; c.drawArc(x - r, y - r, x + r, y + r, -90f, 360 * ring.coerceAtLeast(.03f), false, p) }
+            if (ring >= 0) { val r = 13.5f * dp; p.style = Paint.Style.STROKE; p.strokeWidth = 2 * dp; p.strokeCap = Paint.Cap.ROUND; p.color = 0x333E7BFA; c.drawCircle(x, y, r, p); p.color = AZURE; c.drawArc(x - r, y - r, x + r, y + r, -90f, 360 * ring.coerceAtLeast(.03f), false, p) }
             if (dot) { p.style = Paint.Style.FILL; p.color = 0xFF35B257.toInt(); c.drawCircle(width - 8 * dp, 7 * dp, 4 * dp, p) } }
     }
 
@@ -81,13 +81,13 @@ class Sides(private val act: MainActivity, private val store: Store, private val
     // ---- making them
 
     private fun words(t: String, size: Float, color: Int, bold: Boolean = false) = act.label(t, size, color, bold).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.15f) }
-    private fun button(t: String, strong: Boolean, f: () -> Unit) = act.label(t, 15.5f, if (strong) -1 else SKY, true).apply { gravity = Gravity.CENTER; contentDescription = t; setPadding(px(22), 0, px(22), 0); background = Ui.ripple(Ui.round(if (strong) BLUE else 0xFF3A3A3F.toInt(), 22 * dp), 22 * dp); springy(.95f); setOnClickListener { f() } }
+    private fun button(t: String, strong: Boolean, f: () -> Unit) = act.label(t, 15.5f, if (strong) -1 else PALE, true).apply { gravity = Gravity.CENTER; contentDescription = t; setPadding(px(22), 0, px(22), 0); background = Ui.ripple(Ui.round(if (strong) AZURE else 0xFF3A3A3F.toInt(), 22 * dp), 22 * dp); springy(.95f); setOnClickListener { f() } }
 
     private fun invite() { lateinit var p: Panel
         val box = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(px(28), px(28), px(28), px(22)) }
         val row = LinearLayout(act).apply { gravity = Gravity.CENTER }
         fun icon(r: Int, c: Int, s: Int) = row.addView(ImageView(act).apply { setImageResource(r); imageTintList = ColorStateList.valueOf(c) }, LinearLayout.LayoutParams(px(s), px(s)).apply { marginStart = px(9); marginEnd = px(9) })
-        for (r in intArrayOf(R.drawable.ic_pdf, R.drawable.ic_pen, R.drawable.ic_image, R.drawable.ic_mic)) icon(r, 0xFFB8B8BE.toInt(), 26); row.addView(words("→", 22f, 0xFF7E7E84.toInt())); icon(R.drawable.ic_stars, SKY, 34)
+        for (r in intArrayOf(R.drawable.ic_pdf, R.drawable.ic_pen, R.drawable.ic_image, R.drawable.ic_mic)) icon(r, 0xFFB8B8BE.toInt(), 26); row.addView(words("→", 22f, 0xFF7E7E84.toInt())); icon(R.drawable.ic_stars, PALE, 34)
         box.addView(row); box.addView(words("Neat notes from everything here,\nsession by session", 17f, Ui.TEXT), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(20); bottomMargin = px(22) })
         box.addView(button("Make AI notes", true) { p.close(); start() }, LinearLayout.LayoutParams(-1, px(46))); p = Panel.middle(frame, box, 360) }
 
@@ -117,7 +117,7 @@ class Sides(private val act: MainActivity, private val store: Store, private val
     private class Ring(c: Context, private val part: Float, private val live: Boolean) : View(c) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(c: Canvas) { val w = 8 * dp; val r = width / 2f - w; p.style = Paint.Style.STROKE; p.strokeWidth = w; p.strokeCap = Paint.Cap.ROUND; p.color = 0xFF3F3F44.toInt(); c.drawCircle(width / 2f, height / 2f, r, p)
-            if (live || part > 0) { p.color = if (live) SKY else 0xFF77777C.toInt(); c.drawArc(w, w, width - w, height - w, -90f, 360 * part.coerceAtLeast(.02f), false, p) }
+            if (live || part > 0) { p.color = if (live) PALE else 0xFF77777C.toInt(); c.drawArc(w, w, width - w, height - w, -90f, 360 * part.coerceAtLeast(.02f), false, p) }
             p.style = Paint.Style.FILL; p.color = Ui.TEXT; p.textAlign = Paint.Align.CENTER; p.textSize = 24 * dp; p.typeface = Ui.medium; c.drawText("${(part * 100).toInt()}%", width / 2f, height / 2f + 8.5f * dp, p) }
     }
 
@@ -128,10 +128,10 @@ class Sides(private val act: MainActivity, private val store: Store, private val
         fun fill() { val c = course ?: return; val app = act.applicationContext; box.removeAllViews(); val n = Course.now?.takeIf { it.note == c.note }
             val head = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(12), 0, px(6), px(8)) }
             val say = if (c.run && Course.trouble != null) "Waiting for the free limit" else if (n != null) when (n.step) { Course.Step.READ -> "Reading ${n.done} / ${n.total}"; Course.Step.SORT -> "Finding the sessions"; else -> "Writing ${n.done + 1} / ${n.total}" } else if (c.run) "Starting…" else if (c.auto) "Up to date by itself" else "Stopped"
-            head.addView(LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; addView(act.label("AI notes", 18f, bold = true)); addView(act.label(say, 13.5f, if (c.run) SKY else Ui.SOFT).apply { contentDescription = "AI notes state" }) }, LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; addView(act.label("AI notes", 18f, bold = true)); addView(act.label(say, 13.5f, if (c.run) PALE else Ui.SOFT).apply { contentDescription = "AI notes state" }) }, LinearLayout.LayoutParams(0, -2, 1f))
             head.addView(if (c.run || c.auto) button("Stop", false) { Course.stop(app, c.note) } else button("Start", true) { Course.make(app, c.note) }, LinearLayout.LayoutParams(-2, px(38))); box.addView(head)
             for (s in made.filter { it.n > 0 }) box.addView(LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Session ${s.n}"; background = Ui.ripple(null, 14 * dp); setPadding(px(10), 0, 0, 0); val there = s.pages.isNotEmpty(); val busy = n?.step == Course.Step.WRITE && n.title == s.title
-                addView(act.label("${s.n}", 13.5f, if (there) -1 else Ui.SOFT, true).apply { gravity = Gravity.CENTER; background = Ui.oval(if (busy) 0xFFB77A20.toInt() else if (there) BLUE else 0xFF444448.toInt()) }, LinearLayout.LayoutParams(px(30), px(30)).apply { marginEnd = px(12) })
+                addView(act.label("${s.n}", 13.5f, if (there) -1 else Ui.SOFT, true).apply { gravity = Gravity.CENTER; background = Ui.oval(if (busy) 0xFFB77A20.toInt() else if (there) AZURE else 0xFF444448.toInt()) }, LinearLayout.LayoutParams(px(30), px(30)).apply { marginEnd = px(12) })
                 addView(act.label(s.title, 15.5f, if (there) Ui.TEXT else Ui.SOFT).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(act.iconButton(R.drawable.ic_more, "Options for session ${s.n}", Ui.SOFT, 40, 10) { options(it, s) })
                 setOnClickListener { if (there) { p.close(); jump(s.pages) } } }, LinearLayout.LayoutParams(-1, px(50)))

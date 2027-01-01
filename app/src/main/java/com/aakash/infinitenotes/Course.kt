@@ -131,7 +131,8 @@ object Course {
     private fun sort(app: Context, store: Store, note: String) {
         val sheets = store.sheets(note); val talks = store.talks(note); val have = store.leaves(note); val leaf = sheets.associate { it.id to Book.leaf(have[it.id]?.text ?: "") }
         for (s in sheets) if (leaf.getValue(s.id).kind == "empty" && have[s.id]?.ses == null) store.sortLeaf(s.id, 0)
-        fun fresh(id: String) = have[id]?.ses == null; if (sheets.none { fresh(it.id) && leaf.getValue(it.id).kind != "empty" } && talks.none { fresh("sound:${it.first.id}") }) return
+        fun fresh(id: String) = have[id]?.ses == null
+        if (sheets.none { fresh(it.id) && leaf.getValue(it.id).kind != "empty" } && talks.none { fresh("sound:${it.first.id}") }) return
         now = Now(note, Step.SORT, 0, 1); tell()
         val deck = sheets.map { it.pdf ?: "own" }; val names = HashMap<String, String>(); for (s in sheets) if (s.pdf != null) names.getOrPut(s.pdf) { s.file ?: "File ${names.size + 1}" }
         val outline = sheets.filter { leaf.getValue(it.id).kind == "outline" }.joinToString("\n") { "[page ${it.number}] " + leaf.getValue(it.id).text }.take(40_000)
