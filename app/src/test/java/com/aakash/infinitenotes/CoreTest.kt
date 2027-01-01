@@ -423,6 +423,7 @@ class LassoTest {
     @Test fun aTitleFromThePlanBringsItsNumber() { val l = com.aakash.infinitenotes.core.Book.plan("SESSION 3 | Instant payments and their rails\nSESSION 4 | Digital currencies: crypto, stablecoins, CBDC\nSESSION 5 | Lending\nSESSION 6 | Lending").sessions
         fun m(t: String) = com.aakash.infinitenotes.core.Book.meant(t, l)?.n
         assertEquals(4, m("Digital currencies: crypto, stablecoins, CBDC")); assertEquals(3, m("Instant payments and rails")); assertEquals(null, m("Digital lending")); assertEquals(null, m("Lending")); assertEquals(null, m("Payments")) }
+    @Test fun aPlanIsReadInOtherShapesToo() { for (t in listOf("SESSION | 1 | Why banks exist\nGUEST | 2 | A banker", "1 | Why banks exist\nGUEST 2 | A banker", "**SESSION 1**: Why banks exist\nGUEST 2: A banker", "| SESSION 1 | Why banks exist |\n| GUEST 2 | A banker |", "1. Why banks exist\nGUEST 2 - A banker")) { val p = com.aakash.infinitenotes.core.Book.plan(t).sessions; assertEquals(t, listOf("1 Why banks exist false", "2 A banker true"), p.map { "${it.n} ${it.title} ${it.guest}" }) } }
     @Test fun sourcesSurviveMovedPages() {
         val l = com.aakash.infinitenotes.core.Book.rows("# Fees {p12}\n- A shop pays {p12, L1 1:05}\n- Own {+}"); val t = com.aakash.infinitenotes.core.Book.pack(l) + com.aakash.infinitenotes.core.Book.where(l) { if (it.page > 0) "aa" else "bb" }
         val s = com.aakash.infinitenotes.core.Book.sourced("$t\n- Later {p3}") { "now${it.page}" }
