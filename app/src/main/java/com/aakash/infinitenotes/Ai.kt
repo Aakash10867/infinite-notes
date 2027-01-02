@@ -37,12 +37,12 @@ object Ai {
     @Volatile var pass: String? = null
     @SuppressLint("HardwareIds")
     private fun device(c: Context) = pass ?: MessageDigest.getInstance("SHA-256").digest(("infinite notes " + Settings.Secure.getString(c.contentResolver, Settings.Secure.ANDROID_ID)).toByteArray()).joinToString("") { "%02x".format(it) }
-    private fun open(c: Context, path: String, wait: Int) = (URL(SERVER + path).openConnection() as HttpURLConnection).apply { connectTimeout = 12_000; readTimeout = wait; setRequestProperty("x-device", device(c)) }
+    private fun open(c: Context, path: String, wait: Int) = (URL(SERVER + path).openConnection() as HttpURLConnection).apply { connectTimeout = 12_000; readTimeout = wait; setRequestProperty("x-device", device(c)); Net.start(c); if (Net.signed) runCatching { Net.token() }.getOrNull()?.let { setRequestProperty("x-person", it) } }
     private fun HttpURLConnection.text() = (if (responseCode < 400) inputStream else errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
 
     /** What the server itself refused, as opposed to an answer it passed on. */
     private fun refused(h: HttpURLConnection) { if (h.getHeaderField("x-door") != null) when (h.responseCode) {
-        401 -> throw Trouble("Another tablet is using your AI server"); 412 -> throw Trouble("The Gemini key is missing in Supabase") } }
+        401 -> throw Trouble(if (Net.signed) "AI works for the owner of this app and the people connected with them" else "Sign in to use AI: Settings, People"); 412 -> throw Trouble("The Gemini key is missing in Supabase") } }
 
     /** Which services are ready, without using any daily allowance. */
     fun status(c: Context): Map<Service, State> {

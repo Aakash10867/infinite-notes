@@ -18,7 +18,7 @@
     </queries>
 
     <application android:label="Infinite Notes" android:icon="@mipmap/ic_launcher"
-        android:theme="@style/App" android:enableOnBackInvokedCallback="true" android:allowBackup="true" android:hardwareAccelerated="true">
+        android:theme="@style/App" android:enableOnBackInvokedCallback="true" android:allowBackup="true" android:dataExtractionRules="@xml/keep" android:fullBackupContent="@xml/keep_old" android:hardwareAccelerated="true">
         <activity android:name=".HomeActivity" android:theme="@style/Library" android:windowSoftInputMode="adjustNothing" android:exported="true" android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode">
             <intent-filter>

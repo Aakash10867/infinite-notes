@@ -38,10 +38,10 @@ class Memos(private val v: PageView) {
     /** Something replaced items on the page: Undo, or this note's own change. */
     fun follow(gone: List<Item>, new: List<Item>) { val i = open ?: return; if (gone.none { it.id == i.id }) return; open = new.firstOrNull { it.sticky && it.born == i.born }; live = null; if (open == null) v.onChange() }
 
-    private fun change(m: Memo) { val i = open ?: return; val new = i.with(text = m.text()).also { it.mesh = m }; live = null; v.trade(listOf(i), listOf(new), false) }
+    private fun change(m: Memo) { val i = open ?: return; if (i.by != null) { live = null; v.redraw(); return }; val new = i.with(text = m.text()).also { it.mesh = m }; live = null; v.trade(listOf(i), listOf(new), false) }
     fun tint(n: Int) { memo?.let { change(it.with(tint = n)) } }
     val tint get() = memo?.tint ?: 0
-    fun delete() { val i = open ?: return; open = null; v.trade(listOf(i), emptyList(), false) }
+    fun delete() { val i = open ?: return; if (i.by != null) return; open = null; v.trade(listOf(i), emptyList(), false) }
 
     /** A new note at this point of the screen, opened at once. */
     fun add(x: Float, y: Float) { v.finishText(); v.unpick(); val s = v.unit; val u = if (v.paged) 1f else (v.width / PAGE_W / s).toFloat(); val side = 49f * u * s.toFloat(); val m = Memo(0, 584f * u * s.toFloat(), 584f * u * s.toFloat(), emptyList()); val (px, py, page) = v.placeAt(x, y, side / s)
@@ -56,9 +56,11 @@ class Memos(private val v: PageView) {
     fun touch(e: MotionEvent, writes: Boolean, erases: Boolean): Boolean { val b = box() ?: return false; val x = e.x; val y = e.y
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downX = x; downY = y; lastX = x; lastY = y; grip = Grip.NONE
-                if (!b.contains(x, y)) { if (b.top - 26 * dp < y && y <= b.top && kotlin.math.abs(x - b.centerX()) < 50 * dp) { grip = Grip.MOVE; return true }; close(); grip = Grip.TAP; downX = -1f; return true }
+                if (!b.contains(x, y)) { if (open!!.by == null && b.top - 26 * dp < y && y <= b.top && kotlin.math.abs(x - b.centerX()) < 50 * dp) { grip = Grip.MOVE; return true }; close(); grip = Grip.TAP; downX = -1f; return true }
                 if (v.typing && typing != null) v.finishText()
                 if (hypot(x - small(b)[0], y - small(b)[1]) < 21 * dp) { close(); downX = -1f; grip = Grip.TAP; return true }
+                // Somebody else's note is only read.
+                if (open!!.by != null) { downX = -1f; grip = Grip.TAP; return true }
                 if (hypot(x - dots(b)[0], y - dots(b)[1]) < 21 * dp) { downX = -1f; grip = Grip.TAP; val d = dots(b); onMenu(RectF(d[0] - 8 * dp, d[1] - 8 * dp, d[0] + 8 * dp, d[1] + 8 * dp)); return true }
                 if (y > b.bottom - 22 * dp && kotlin.math.abs(x - b.centerX()) < 60 * dp) { grip = Grip.TALL; live = memo; return true }
                 if (y < b.top + 50 * dp) { grip = Grip.MOVE; return true }

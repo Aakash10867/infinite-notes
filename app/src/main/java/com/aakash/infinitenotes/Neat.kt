@@ -35,7 +35,7 @@ class Neat(private val v: PageView) {
             return i.with(width = (p.thick / f * i.scale).toFloat(), pts = Points(FloatArray(o.size) { ((p.x[it] / f - dx) * i.scale).toFloat() }, FloatArray(o.size) { ((p.y[it] / f - dy) * i.scale).toFloat() }, o.t, o.pressure, o.tilt, o.orient)) }
     }
     fun frame(page: String?): Frame { val p = v.stack?.pages?.find { it.id == page }; return if (p != null) Frame(p, Big.ZERO, Big.ZERO, 1.0, dp) else Frame(null, v.camera.x, v.camera.y, v.camera.scale / dp, dp) }
-    private fun ink(i: Item) = i.inked && !i.kind.high && !i.kind.pinned && !i.kind.exact
+    private fun ink(i: Item) = i.inked && !i.kind.high && !i.fixed && !i.kind.exact
     private fun near(i: Item) = i.page != null || (i.scale / v.camera.scale).let { it in .2..5.0 }
 
     // ---------------------------------------------------------------- tidying a page or a selection

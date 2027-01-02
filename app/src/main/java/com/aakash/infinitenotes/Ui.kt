@@ -277,6 +277,11 @@ class Panel private constructor(private val host: FrameLayout, content: View, pr
             open(host.px(width), Ui.MENU) { w, h, rw, rh -> floatArrayOf((rw - w) / 2f, (rh - h) * (if (high) .22f else .5f), rw / 2f, rh * .5f) }
         }
 
+        /** Opens in the bottom right corner over a dimmed screen. */
+        fun corner(host: FrameLayout, content: View, width: Int) = Panel(host, content, 0x99000000.toInt()) {}.apply {
+            open(host.px(width), Ui.MENU) { w, h, rw, rh -> floatArrayOf(rw - w - 20 * host.dp, rh - h - 14 * host.dp, rw.toFloat(), rh.toFloat()) }
+        }
+
         /** A list of choices. The panel closes before the choice runs. */
         fun menu(host: FrameLayout, anchor: View, rows: List<Choice>, above: Boolean = false, closed: () -> Unit = {}): Panel {
             val c = host.context

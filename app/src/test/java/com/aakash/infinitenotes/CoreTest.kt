@@ -483,4 +483,39 @@ class LassoTest {
         val w = q.addColumn(1, 900f); assertEquals(4, w.cols.size); assertEquals(900f, w.wide, .1f); assertEquals("a\nb\tc", w.cells[1][3]); val r = w.addRow(1).dropColumn(0); assertEquals(3, r.rows.size); assertEquals("a\nb\tc", r.cells[2][2]); assertEquals(1, r.dropRow(0).dropRow(0).cells.size); assertEquals(450f, g.fit(450f).wide, .1f) }
     @Test fun aWordIsPickedWhole() { fun m(l: Float, t: Float, r: Float, b: Float) = com.aakash.infinitenotes.core.Rows.Mark(l, t, r, b)
         val l = listOf(m(0f, 0f, 20f, 30f), m(24f, 5f, 44f, 30f), m(48f, 5f, 60f, 30f), m(30f, -6f, 33f, -3f), m(90f, 0f, 120f, 30f), m(0f, 60f, 30f, 90f)); assertEquals(setOf(0, 1, 2, 3), com.aakash.infinitenotes.core.Near.word(1, l)); assertEquals(setOf(4), com.aakash.infinitenotes.core.Near.word(4, l)); for (h in 0..2) assertEquals(setOf(0, 1, 2), com.aakash.infinitenotes.core.Near.word(h, listOf(m(0f, 0f, 0f, 60f), m(0f, 30f, 29f, 30f), m(29f, 0f, 29f, 60f)))) }
+
+    private fun ink(n: Int, kind: Int = PEN, text: String? = null) = Item("item-0001", Big.of(-123.25), Big.of(4567.125), 2.5, 7.000001, kind, 0xFF112233.toInt(), 3.5f,
+        Points(FloatArray(n) { 100f + it * 1.37f }, FloatArray(n) { 900f - it * .61f }, IntArray(n) { it * 4 }, FloatArray(n) { if (it == 3) -1f else .5f + it % 7 * .01f }, FloatArray(n) { -1f }, FloatArray(n) { .3f }), "page-1", text, 1234567890123)
+
+    /** Things arrive on another device as they were sent, strokes to a tiny fraction of a pixel, boxes exactly. */
+    @Test fun wire() {
+        val a = ink(400); val w = Wire.pack(a); val b = Wire.open(a.id, a.page, w)!!
+        assertTrue("small: ${w.size}", w.size < 400 * 10); assertEquals(a.x.toString(), b.x.toString()); assertEquals(a.y.toString(), b.y.toString()); assertEquals(a.scale, b.scale, 0.0); assertEquals(a.z, b.z, 0.0); assertTrue(a.kind == b.kind && a.color == b.color && a.width == b.width && a.born == b.born && b.text == null)
+        for (n in 0 until 400) { assertEquals(a.pts.x[n], b.pts.x[n], .005f); assertEquals(a.pts.y[n], b.pts.y[n], .005f); assertTrue(a.pts.t[n] == b.pts.t[n]); assertEquals(a.pts.pressure[n], b.pts.pressure[n], .001f); assertEquals(a.pts.tilt[n], b.pts.tilt[n], .002f); assertEquals(a.pts.orient[n], b.pts.orient[n], .002f) }
+        val t = ink(3, TEXT, "नमस्ते \\(x^2\\)\n" + "long ".repeat(20000)); val u = Wire.open("t", null, Wire.pack(t))!!; assertEquals(t.text, u.text); for (n in 0..2) assertTrue(t.pts.x[n] == u.pts.x[n])
+        assertNull(Wire.open("x", null, ByteArray(40) { it.toByte() })); assertNull(Wire.open("x", null, w.copyOf(w.size / 2)))
+    }
+
+    @Test fun pageNumbers() {
+        val one = Order.assign(listOf("a", "b", "c", "d"), emptyMap()); assertTrue(listOf("a", "b", "c", "d") == one.entries.sortedBy { it.value }.map { it.key })
+        fun changed(ids: List<String>): Int { val n = Order.assign(ids, one); assertEquals(ids, n.entries.sortedBy { it.value }.map { it.key }); return ids.count { one[it] != n[it] } }
+        assertTrue("only the new one", changed(listOf("a", "x", "b", "c", "d")) == 1); assertTrue("only the moved one", changed(listOf("d", "a", "b", "c")) == 1); assertTrue("none", changed(listOf("a", "c")) == 0); changed(listOf("d", "c", "b", "a")); changed(listOf("x", "y", "a", "z", "d", "w"))
+        // Always into the same gap, until there is no room.
+        var l = listOf("a", "b"); var m = Order.assign(l, emptyMap()); for (n in 0 until 200) { l = listOf("a", "n$n") + l.drop(1); m = Order.assign(l, m); assertEquals(l, m.entries.sortedBy { it.value }.map { it.key }) }
+    }
+
+    @Test fun undoBesideOthers() {
+        fun p(id: String, tint: Int = -1) = Page(id, tint = tint)
+        fun ids(l: List<Page>) = l.joinToString("") { it.id }
+        val a = p("a"); val b = p("b"); val c = p("c"); val x = p("x"); val y = p("y")
+        // He added x; she added y meanwhile. Undo takes only x away, redo puts it back.
+        val now = listOf(a, x, b, y, c); val undone = Order.rebase(now, listOf(a, x, b, c), listOf(a, b, c)); assertEquals("abyc", ids(undone)); assertEquals("axbyc", ids(Order.rebase(undone, listOf(a, b, c), listOf(a, x, b, c))))
+        assertEquals("she wrote on it", "axbyc", ids(Order.rebase(now, listOf(a, x, b, c), listOf(a, b, c)) { it == "x" }))
+        // A page she removed doesn't come back by his undoing something else.
+        assertEquals("ac", ids(Order.rebase(listOf(a, x, c), listOf(a, x, b, c), listOf(a, b, c))))
+        // He moved c to the front.
+        assertEquals("abyc", ids(Order.rebase(listOf(c, a, b, y), listOf(c, a, b), listOf(a, b, c))))
+        // Her colour stays when he takes back something else, his own goes.
+        val red = p("b", 5); assertEquals(5, Order.rebase(listOf(a, x, red), listOf(a, x, b), listOf(a, b))[1].tint); assertEquals(-1, Order.rebase(listOf(a, red), listOf(a, red), listOf(a, b))[1].tint)
+    }
 }

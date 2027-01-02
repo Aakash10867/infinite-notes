@@ -75,6 +75,9 @@ class HomeActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // Nothing is opened before there is a copy of the notes as they were.
+        if (!Store.keep(this)) { android.app.AlertDialog.Builder(this).setCancelable(false).setTitle("Free some space first").setMessage("Before the update changes anything, your notes are copied. There wasn't enough room for the copy. Your notes are safe and unchanged.").setPositiveButton("Try again") { _, _ -> recreate() }.setNegativeButton("Close") { _, _ -> finish() }.show(); return }
+        ready = true; Sync.start(this)
         sort = Sort.entries[prefs.getInt("sort", 0)]; favFirst = prefs.getBoolean("fav", false); looks = prefs.getInt("looks", if (prefs.getBoolean("small", false)) 1 else 0)
         home = if (prefs.getBoolean("homeFolders", false)) Where.Folders else Where.All; where = home
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); keepClearOfBars() }
@@ -112,8 +115,11 @@ class HomeActivity : Activity() {
         if (state == null) incoming(intent)
     }
 
-    override fun onResume() { super.onResume(); refresh(); Reader.news = { if (where is Where.Search && !selecting) refresh() }; Reader.catchUp(applicationContext); Lecture.catchUp(applicationContext); Speech.catchUp(applicationContext) }
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); incoming(i) }
+    private var ready = false
+    private val heard: () -> Unit = { if (!selecting) refresh() }
+    override fun onPause() { super.onPause(); Sync.ears.remove(heard) }
+    override fun onResume() { super.onResume(); if (!ready) return; refresh(); Sync.ears.add(heard); Sync.come(); Reader.news = { if (where is Where.Search && !selecting) refresh() }; Reader.catchUp(applicationContext); Lecture.catchUp(applicationContext); Speech.catchUp(applicationContext) }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (ready) incoming(i) }
 
     /** "Open with" or "Share to" from another app. */
     private fun incoming(i: Intent) {
@@ -279,6 +285,9 @@ class HomeActivity : Activity() {
         row.addView(iconButton(R.drawable.ic_more, "More options", Ui.TEXT, 40) { more(it) })
         bar.addView(row, FrameLayout.LayoutParams(-1, -1))
     }
+
+    /** The PDF being chosen is one that a shared book is waiting for. */
+    private var wanted = false
 
     private fun more(anchor: View) {
         val w = where
@@ -460,11 +469,18 @@ class HomeActivity : Activity() {
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
         if (result == RESULT_OK) Export.placed(this, code, data)
-        if (code == 1 && result == RESULT_OK) data?.data?.let(::import)
+        if (code == 1 && result == RESULT_OK) data?.data?.let { if (wanted) look(it, true) else import(it) }; if (code == 1) wanted = false
     }
 
     /** A PDF from another app is only shown. It becomes a note when the person says so. */
-    private fun look(uri: Uri) { val id = UUID.randomUUID().toString(); val own = getSystemService(android.app.ActivityManager::class.java).appTasks.any { runCatching { it.taskInfo.taskId == taskId }.getOrDefault(false) }
+    private fun look(uri: Uri, only: Boolean = false) {
+        // It may be a book that somebody shared with the person here.
+        if (!Net.signed && !only) { read(uri); return }
+        val turn = android.widget.ProgressBar(this); root.addView(turn, FrameLayout.LayoutParams(px(44), px(44), Gravity.CENTER))
+        kotlin.concurrent.thread { val f = java.io.File(cacheDir, "came-${System.nanoTime()}.pdf")
+            val note = runCatching { contentResolver.openInputStream(uri)!!.use { a -> f.outputStream().use { a.copyTo(it) } }; Sync.claim(f) }.onFailure { android.util.Log.w("SYNC", "claim", it) }.getOrNull(); f.delete()
+            runOnUiThread { root.removeView(turn); if (note == null && only) Toast.makeText(this, "This isn't the same book", Toast.LENGTH_LONG).show() else if (note == null) read(uri) else startActivity(Intent(this, MainActivity::class.java).putExtra("note", note).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) } } }
+    private fun read(uri: Uri) { val id = UUID.randomUUID().toString(); val own = getSystemService(android.app.ActivityManager::class.java).appTasks.any { runCatching { it.taskInfo.taskId == taskId }.getOrDefault(false) }
         store.background {
             val note = runCatching { val file = Pdfs.file(this, id)
                 try { contentResolver.openInputStream(uri)!!.use { a -> file.outputStream().use { a.copyTo(it) } }; val name = fileName(uri)?.removeSuffix(".pdf") ?: "PDF"; store.fileName(id, name); store.draft(name, Pdfs.sheets(this, id), Prefs.get(this).view) } catch (e: Throwable) { file.delete(); throw e } }.getOrNull()
@@ -577,12 +593,16 @@ class HomeActivity : Activity() {
         private val date = context.label("", 12f, Ui.SOFT).apply { gravity = Gravity.CENTER }
         private val star = ImageView(context).apply { setImageResource(R.drawable.ic_star_on) }
         private val check = Check(false, true)
+        /** Who else reads this book. */
+        private val face = Face(context, null, Color.WHITE)
+        private val get = context.label("Get the book", 13f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = Ui.round(0xE03E7BFA.toInt(), 15 * dp); setPadding(px(12), 0, px(12), 0) }
         private val seal = ImageView(context).apply { setImageResource(R.drawable.ic_lock_solid); imageTintList = ColorStateList.valueOf(0xFF9A9A9E.toInt()); contentDescription = "Locked"; visibility = GONE }
 
         init {
             layoutParams = ViewGroup.LayoutParams(-1, -2); setPadding(px(10), px(3), px(10), px(22)); springy(.96f)
             addView(picture); addView(seal); addView(name); addView(date)
             addView(star, LayoutParams(px(20), px(20), Gravity.END).apply { setMargins(0, px(8), px(8), 0) })
+            addView(face, LayoutParams(px(30), px(30))); addView(get)
             addView(check, LayoutParams(px(24), px(24)).apply { setMargins(px(3), px(3), 0, 0) })
         }
 
@@ -600,6 +620,9 @@ class HomeActivity : Activity() {
             val at = if (sort == Sort.CREATED) n.created else n.updated
             date.text = SimpleDateFormat(if (android.text.format.DateUtils.isToday(at)) "h:mm a" else "d MMM", Locale.getDefault()).format(Date(at)).lowercase().let { t -> if (t[0].isDigit() && ":" in t) t else SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(at)) }
             star.visibility = if (n.fav) VISIBLE else GONE
+            val q = if (n.book == null) null else Sync.others(n.book).firstOrNull() ?: Sync.person(Sync.book(n.book)?.owner)
+            face.person = q; face.visibility = if (q != null && !n.locked) VISIBLE else GONE; val f = px(if (row) 22 else 30); face.layoutParams = LayoutParams(f, f).apply { topMargin = side - f + px(if (row) 2 else -4); leftMargin = side - f + px(if (row) 2 else -4) }
+            get.visibility = if (n.lacks) VISIBLE else GONE; get.layoutParams = if (row) LayoutParams(-2, px(30), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = px(44) } else LayoutParams(-2, px(30), Gravity.CENTER_HORIZONTAL).apply { topMargin = side / 2 - px(15) }
             check.set(n.id in chosen)
             if (selecting != (check.visibility == VISIBLE)) {
                 check.animate().cancel()
@@ -607,7 +630,7 @@ class HomeActivity : Activity() {
                 else check.visibility = GONE
             }
             load(n, side)
-            setOnClickListener { if (selecting) toggle(n.id) else if (where is Where.Trash) select(true, n.id) else if (n.locked) Lock.ask(this@HomeActivity) { Lock.passed = n.id; open(n.id, picture) } else open(n.id, picture) }
+            setOnClickListener { if (selecting) toggle(n.id) else if (where is Where.Trash) select(true, n.id) else if (n.lacks) Together(this@HomeActivity, root).lacking(n) { wanted = true; pickPdf() } else if (n.locked) Lock.ask(this@HomeActivity) { Lock.passed = n.id; open(n.id, picture) } else open(n.id, picture) }
             setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); if (!selecting) select(true, n.id) else toggle(n.id); true }
         }
 

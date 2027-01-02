@@ -77,6 +77,11 @@ class Item(
              width: Float = this.width, pts: Points = this.pts, page: String? = this.page, text: String? = this.text) =
         Item(java.util.UUID.randomUUID().toString(), x, y, scale, z, kind, color, width, pts, page, text, born)
 
+    /** Who made it, if it was somebody else. Only its maker can change it. */
+    @JvmField var by: String? = null
+    /** Nothing on the page can select, move, erase or recolour it. */
+    val fixed get() = kind.pinned || by != null
+
     // Position relative to the scene's current reference point; see Scene.
     @JvmField var rx = 0.0
     @JvmField var ry = 0.0

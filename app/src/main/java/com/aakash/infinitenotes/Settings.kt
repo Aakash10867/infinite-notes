@@ -193,11 +193,11 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
         val page = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF111113.toInt()); isClickable = true }
         val head = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(if (what == start) 26 else 12), px(10), px(14), 0) }
         if (what != start) head.addView(act.iconButton(R.drawable.ic_back, "Back in settings", Ui.TEXT) { up() })
-        head.addView(act.label(when (what) { STYLE -> "New notes"; TOOLBAR -> "Toolbar"; AI -> "AI"; else -> "Settings" }, 21f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(act.label(when (what) { STYLE -> "New notes"; TOOLBAR -> "Toolbar"; AI -> "AI"; PEOPLE -> "People"; else -> "Settings" }, 21f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
         if (what == TOOLBAR) head.addView(act.label("Reset", 15f, bold = true).apply { gravity = Gravity.CENTER; contentDescription = "Reset"; background = Ui.ripple(Ui.round(0xFF3A3A3D.toInt(), 18 * dp), 18 * dp); setOnClickListener { set.resetTools(); changed(); show(TOOLBAR, 0) } }, LinearLayout.LayoutParams(px(76), px(36)).apply { marginEnd = px(8) })
         if (what == start) head.addView(act.iconButton(R.drawable.ic_close, "Close settings", Ui.TEXT, 40, 11) { panel.close() })
         page.addView(head, LinearLayout.LayoutParams(-1, px(66)))
-        when (what) { STYLE -> style(page); TOOLBAR -> toolbar(page); AI -> ai(page); else -> home(page) }
+        when (what) { STYLE -> style(page); TOOLBAR -> toolbar(page); AI -> ai(page); PEOPLE -> people(page); else -> home(page) }
         stage.addView(page, FrameLayout.LayoutParams(-1, -1))
         if (way == 0) { old?.let(stage::removeView); return }
         val w = stage.width.toFloat()
@@ -221,10 +221,13 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
 
     private fun home(page: LinearLayout) {
         val l = body(page)
-        card(l, null, link("New notes", R.drawable.ic_paper, STYLE), link("Toolbar", R.drawable.ic_tune, TOOLBAR), link("AI", R.drawable.ic_stars, AI))
+        card(l, null, link("New notes", R.drawable.ic_paper, STYLE), link("Toolbar", R.drawable.ic_tune, TOOLBAR), link("AI", R.drawable.ic_stars, AI), link("People", R.drawable.ic_people, PEOPLE))
         card(l, "Pages", flip("Hide strip between pages", set.hideStrip) { set.hideStrip = it }, flip("Hide scroll bar while editing", set.hideBar) { set.hideBar = it })
         card(l, "Controls", flip("S Pen quick tools", set.quick) { set.quick = it }, flip("Block Back button while editing", set.blockBack) { set.blockBack = it }, flip("Hide navigation bar in full screen", set.hideNav) { set.hideNav = it })
     }
+
+    /** Who is signed in here, and who is connected. */
+    private fun people(page: LinearLayout) { val l = body(page); fun fill() { if (at != PEOPLE) return; l.removeAllViews(); Together(act, host).people(l, { t, rows -> card(l, t, *rows) }, ::fill) }; fill() }
 
     // ---- the AI services, and how much of the free allowance is used today
 
@@ -351,7 +354,7 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
 
     companion object {
         private val LECTURE = listOf(-1 to "Same as the note", Papers.LINED to "Lined", 15 to "Grid", 18 to "Dot", Papers.BLANK to "Blank")
-        const val HOME = 0; const val STYLE = 1; const val TOOLBAR = 2; const val AI = 3
+        const val HOME = 0; const val STYLE = 1; const val TOOLBAR = 2; const val AI = 3; const val PEOPLE = 4
         @SuppressLint("StaticFieldLeak") private var now: SettingsSheet? = null
         /** The Back button goes one page back inside the settings before it closes them. */
         fun back(top: Panel): Boolean { val s = now ?: return false; return s.panel === top && s.up() }

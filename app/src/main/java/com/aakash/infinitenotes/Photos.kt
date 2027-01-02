@@ -49,6 +49,10 @@ object Photos {
     private val asked = HashSet<String>()
     private val levels = intArrayOf(500, 1200, 3000)
 
+    /** Names that come from other devices must be plain file names. */
+    fun safe(id: String) = Regex("[A-Za-z0-9-]{8,60}(\\.[a-z]{3,4})?").matches(id)
+    /** Pictures that were missing have arrived. */
+    fun came() = main.post { asked.clear(); ready() }
     fun file(id: String) = File(File(app.filesDir, "images").apply { mkdirs() }, id)
 
     /** Copies a picture in, the right way up and no larger than is useful. */

@@ -1,5 +1,6 @@
 // Passes the app's requests on to the AI services. The keys live here as Supabase secrets; the app never sees them.
-// Who may use it: the first tablet that knocks (see the admit function in the database), or a test that proves it has the Gemini key.
+// Who may use it: the first tablet that knocks (see admit in the database), the person signed in on it and the people connected
+// with that person (see door), or a test that proves it has the Gemini key.
 const env = (n: string) => (Deno.env.get(n) ?? "").trim();
 const services: Record<string, { key: string; base: string; probe: string; sign: (k: string) => Record<string, string>; allow: RegExp }> = {
   gemini: { key: env("GEMINI_API_KEY"), base: "https://generativelanguage.googleapis.com/v1beta/", probe: "models?pageSize=1", sign: (k) => ({ "x-goog-api-key": k }), allow: /^models(\/[\w.-]+:generateContent)?$/ },
@@ -11,9 +12,22 @@ const own = (status: number, body: unknown) => new Response(JSON.stringify(body)
 const hash = async (t: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const known = new Set<string>();
 
-async function admitted(token: string): Promise<boolean> {
+// People stay known for ten minutes, so that somebody who is no longer connected is soon no longer let in.
+const people = new Map<string, number>();
+async function welcome(h: string, person: string): Promise<boolean> {
+  const k = h + await hash(person);
+  if ((people.get(k) ?? 0) > Date.now()) return true;
+  const r = await fetch(`${env("SUPABASE_URL")}/rest/v1/rpc/door`, { method: "POST", headers: { "content-type": "application/json", apikey: env("SUPABASE_ANON_KEY"), authorization: `Bearer ${person}` }, body: JSON.stringify({ p_hash: h }) });
+  const yes = r.ok && (await r.json()) === true;
+  if (people.size > 500) people.clear();
+  if (yes) people.set(k, Date.now() + 600_000);
+  return yes;
+}
+
+async function admitted(token: string, person: string): Promise<boolean> {
   if (token.length < 30) return false;
   const h = await hash(token);
+  if (person && await welcome(h, person)) return true;
   if (known.has(h)) return true;
   if (services.gemini.key && h === await hash(services.gemini.key)) return true;
   const sr = env("SUPABASE_SERVICE_ROLE_KEY");
@@ -26,7 +40,7 @@ async function admitted(token: string): Promise<boolean> {
 
 Deno.serve(async (req) => {
   try {
-    if (!(await admitted(req.headers.get("x-device") ?? ""))) return own(401, { error: "another tablet" });
+    if (!(await admitted(req.headers.get("x-device") ?? "", req.headers.get("x-person") ?? ""))) return own(401, { error: "another tablet" });
     const url = new URL(req.url);
     const [, name, path] = url.pathname.match(/\/ai\/([a-z]+)\/?(.*)$/) ?? [];
     if (name === "status") {
