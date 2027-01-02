@@ -165,6 +165,9 @@ object Export {
 
     // ---------------------------------------------------------------- where it goes
 
+    /** One note as a PDF, without a word about it. On whatever thread; null if it can't be made. */
+    fun quietly(act: Activity, store: Store, id: String, then: (File?) -> Unit) = act.runOnUiThread { read(store, id) { n -> then(runCatching { pdf(act, n) }.onFailure { android.util.Log.e("INK", "export", it) }.getOrNull()) } }
+
     /** Prepares files in the background, then hands them over on the main thread. */
     fun make(act: Activity, store: Store, ids: List<String>, build: (Note) -> List<File>, then: (List<File>) -> Unit) {
         val files = ArrayList<File>()

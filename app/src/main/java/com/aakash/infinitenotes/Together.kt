@@ -108,7 +108,7 @@ class Together(private val act: Activity, private val host: FrameLayout) {
             p = Panel.corner(host, box, 380) { open = false } } } }
 
     /** Makes the file and hands it to whatever app is chosen. */
-    fun send(note: String, done: (Boolean) -> Unit = {}) = Sync.wrap(note, { id, made -> Export.make(act, Store.get(act), listOf(id), { listOf(Export.pdf(act, it)) }) { l -> made(l.firstOrNull()) } }) { f, t -> if (act.isDestroyed) return@wrap; if (f == null) say(t ?: "That didn't work") else Export.share(act, listOf(f)); done(f != null) }
+    fun send(note: String, done: (Boolean) -> Unit = {}) = Sync.wrap(note, { id, made -> Export.quietly(act, Store.get(act), id, made) }) { f, t -> if (act.isDestroyed) return@wrap; if (f == null) say(t ?: "That didn't work") else Export.share(act, listOf(f)); done(f != null) }
 
     /** Somebody has sent this file. Whoever is signed in comes straight in; anybody else signs in first, once. */
     fun welcome(f: File, i: Pack.Info, pdf: () -> Unit, into: (String) -> Unit) { Sync.start(act); lateinit var p: Panel; var open = true; var at = false; var words: View? = null
