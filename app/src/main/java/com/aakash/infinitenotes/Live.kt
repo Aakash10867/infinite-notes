@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
  * A line to everybody who has the same note open. What is said on it is heard at once and never kept.
  * It speaks the language of Supabase's live server, and finds its way back by itself when it breaks.
  */
-class Line(private val address: String, private val topic: String, private val pass: () -> String, private val hear: (JSONObject) -> Unit, private val turned: (Boolean) -> Unit) {
+class Wireline(private val address: String, private val topic: String, private val pass: () -> String, private val hear: (JSONObject) -> Unit, private val turned: (Boolean) -> Unit) {
     private val work = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "live") }
     private var socket: WebSocket? = null; private var used = ""; private var tries = 0; private var owed = false; private var ref = 1; private var waiting = false
     @Volatile var up = false; private set(v) { if (v != field) { field = v; turned(v) } }
@@ -64,7 +64,7 @@ object Live {
 
     private val main = Handler(Looper.getMainLooper())
     private val device = UUID.randomUUID().toString().take(8)
-    private var line: Line? = null; private var book: String? = null
+    private var line: Wireline? = null; private var book: String? = null
     private val guests = LinkedHashMap<String, Guest>()
     /** The others who have this note open now. One's own second device counts for the pen, but not as company. */
     val here get() = guests.values.filter { it.who != Net.me }
@@ -81,7 +81,7 @@ object Live {
     var onNews: () -> Unit = {}
 
     fun open(id: String) { if (book == id && line != null) return; close(); book = id
-        line = Line(Line.address(Net.server, BuildConfig.SHARED_KEY), "note:$id", { Net.token() }, { j -> main.post { if (book == id) hear(j) } }) { on -> up = on; main.post { if (book == id) { if (on) { Log.i("LIVE", "line is up"); tell("hi") } else if (guests.isNotEmpty()) { guests.clear(); end(); onHere(null, false) } else onHere(null, false) } } }
+        line = Wireline(Wireline.address(Net.server, BuildConfig.SHARED_KEY), "note:$id", { Net.token() }, { j -> main.post { if (book == id) hear(j) } }) { on -> up = on; main.post { if (book == id) { if (on) { Log.i("LIVE", "line is up"); tell("hi") } else if (guests.isNotEmpty()) { guests.clear(); end(); onHere(null, false) } else onHere(null, false) } } }
         main.removeCallbacks(beat); main.postDelayed(beat, BEAT) }
     fun close() { val l = line ?: return; if (l.up) l.send(say("bye")); l.close(); line = null; book = null; up = false; spot = null; main.removeCallbacks(beat); main.removeCallbacks(later); main.removeCallbacks(flush); pens.clear(); val any = guests.isNotEmpty(); guests.clear(); together = false; if (any) onHere(null, false) }
     fun wake() = line?.wake()

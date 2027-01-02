@@ -647,7 +647,7 @@ class MainActivity : Activity(), PenDesk {
             addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.ic_link); imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) }, LinearLayout.LayoutParams(px(22), px(22)).apply { marginEnd = px(8) }); addView(label(if (on) "Read freely" else "Turn together", 15f, Color.WHITE, true))
             setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK); unoffer(); Live.together(!on); tied() } }
         val a = IntArray(2); val b = IntArray(2); faceView.getLocationInWindow(a); area.getLocationInWindow(b); val right = (b[0] + area.width - a[0] - faceView.width / 2 - px(40)).coerceAtLeast(px(10))
-        area.addView(v, FrameLayout.LayoutParams(-2, px(44), Gravity.TOP or Gravity.END).apply { topMargin = px(10); rightMargin = right }); v.post { v.pivotX = v.width - px(40f); v.pivotY = 0f }; offered = v; v.pop(); v.postDelayed({ if (offered === v) unoffer() }, 5000) }
+        area.addView(v, FrameLayout.LayoutParams(-2, px(44), Gravity.TOP or Gravity.END).apply { topMargin = px(10); rightMargin = right }); v.post { v.pivotX = (v.width - px(40)).toFloat(); v.pivotY = 0f }; offered = v; v.pop(); v.postDelayed({ if (offered === v) unoffer() }, 5000) }
     private fun tied() { faceView.tied = Live.together; if (Live.together) page.spot()?.let { Live.at(it, true) } }
     private val catchUp: Runnable = Runnable { led?.let { go(it) } }
     private var led: Live.Spot? = null
