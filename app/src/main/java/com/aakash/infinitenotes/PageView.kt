@@ -559,6 +559,8 @@ class PageView(context: Context, private val store: Store) :
         val n = st.pages.indexOfFirst { it.id == o.page }; if (n < 0) return true; if (st.side) return n == current || view == PAIR && n / 2 == current / 2
         return abs(st.tops[n] + (o.y - Big.ZERO) - (wy + usable / 2.0 / s)) < usable / s * .42 }
     private var chasing: Camera? = null
+    /** Draws a page of a PDF ahead of time, because somebody is there and one may go and see. */
+    fun prepare(n: Int) { stack?.pages?.getOrNull(n)?.let { if (it.pdf != null) pdfs.page(it, dry.pdfWidth) } }
     /** Glides to where somebody else is. Called again on the way, it just goes on to the new place, without a jerk. */
     fun goSee(o: Live.Spot) { if (!loaded) return; val to = aim(o) ?: return; ledUntil = SystemClock.uptimeMillis() + 1500
         if (stack == null) { flyTo(to); return }
@@ -589,6 +591,7 @@ class PageView(context: Context, private val store: Store) :
     /** Shared with somebody, so there can be something new. */
     private val tracks get() = shared
     private fun onScreen(i: Item) = isShown && hasWindowFocus() && !i.veiled && scene.k(i) > .02 && scene.visible(i, width.toFloat(), usable, -8 * dp)
+    override fun onWindowFocusChanged(on: Boolean) { super.onWindowFocusChanged(on); if (on && fresh.isNotEmpty()) { removeCallbacks(looking); postDelayed(looking, 300) } }
     private fun askFresh() { if (!shared) return; val id = note; store.unseen(id) { u -> if (note != id) return@unseen; fresh.addAll(u.ids); reach = max(reach, u.reach); counted(); removeCallbacks(looking); postDelayed(looking, 420) } }
     private val looking: Runnable = Runnable { if (!loaded || !shared) return@Runnable; if (current > reach) { reach = current; store.reached(note, reach); counted() }; if (fresh.isEmpty()) return@Runnable
         val now = scene.items.filter { it.id in fresh && onScreen(it) }; if (now.isEmpty()) return@Runnable; val at = SystemClock.uptimeMillis(); now.sortedBy { it.born }.forEachIndexed { n, i -> shining[i] = at + min(600, n * 18); fresh.remove(i.id) }; store.seen(now.map { it.id }); dry.invalidate(); counted() }

@@ -630,7 +630,7 @@ class MainActivity : Activity(), PenDesk {
         if (g != null && was == 0) { faceView.pop(); faceView.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK) } else if (faceView.tag != pale) faceView.animate().alpha(pale).setDuration(240).start(); faceView.tag = pale }
     private fun show(v: View, on: Boolean) { if (on == (v.visibility == View.VISIBLE)) return; if (on) { v.visibility = View.VISIBLE; v.pop() } else v.visibility = View.GONE }
     /** The number of the other's page, as long as it is another one than mine. */
-    private fun whereabouts(g: Live.Guest?) { val n = g?.spot?.let { o -> page.stack?.pages?.indexOfFirst { it.id == o.page } } ?: -1; val on = n >= 0 && !page.inSight(g!!.spot!!) && !narrow; if (on) { val t = "${n + 1}"; if (whereView.text != t) { whereView.text = t; whereView.contentDescription = "They are on page $t" } }; show(whereView, on) }
+    private fun whereabouts(g: Live.Guest?) { val n = g?.spot?.let { o -> page.stack?.pages?.indexOfFirst { it.id == o.page } } ?: -1; if (n >= 0 && n != page.current) page.prepare(n); val on = n >= 0 && n != page.current && !page.inSight(g!!.spot!!) && !narrow; if (on) { val t = "${n + 1}"; if (whereView.text != t) { whereView.text = t; whereView.contentDescription = "They are on page $t" } }; show(whereView, on) }
     private val lostIt = Runnable { show(cloud, true) }
     /** A quiet sign when the internet is gone for more than a moment. Writing goes on. */
     private fun quiet(on: Boolean) { if (on == (cloud.tag == true)) return; cloud.tag = on; cloud.removeCallbacks(lostIt); if (on) cloud.postDelayed(lostIt, 2500) else show(cloud, false) }
