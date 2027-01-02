@@ -19,7 +19,9 @@ const val PAGED = 1
 
 class NoteInfo(val id: String, val title: String, val folder: String?, val kind: Int, val updated: Long, val created: Long, val fav: Boolean, val cover: String? = null, val locked: Boolean = false,
     /** The shared book it shows, and whether its PDF is still missing here. */
-    val book: String? = null, val lacks: Boolean = false)
+    val book: String? = null, val lacks: Boolean = false,
+    /** It is in Drive, and its book hasn't been fetched to this device yet. */
+    val away: Boolean = false)
 class FolderInfo(val id: String, val name: String, val count: Int, val color: Int, val parent: String?)
 class Counts(val all: Int, val locked: Int, val imported: Int, val trash: Int, val folders: List<FolderInfo>)
 
@@ -46,7 +48,7 @@ class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?
 class Store private constructor(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, VERSION) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    init { Photos.app = context }
+    init { Photos.begin(context) }
 
     override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
 
@@ -58,7 +60,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         onUpgrade(db, 1, VERSION)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { var later: () -> Unit = {}
         val now = System.currentTimeMillis()
         if (old < 2) {
             for (c in listOf("title TEXT NOT NULL DEFAULT ''", "folder TEXT", "kind INTEGER NOT NULL DEFAULT 0",
@@ -143,6 +145,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         }
         // Where two people last read together. The higher number is the newer place.
         if (old < 22) db.execSQL("CREATE TABLE stop(note TEXT PRIMARY KEY, page TEXT, y REAL, rev INTEGER)")
+        // Notes on all of one's own devices: what has changed, and what is known of it elsewhere. Made last, when every table is there.
+        if (old < 23) later = { Ledger.make(db) }
         if (old < 18) db.execSQL("CREATE TABLE tag(note TEXT, tag TEXT COLLATE NOCASE, made INTEGER, PRIMARY KEY(note,tag))")
         if (old < 17) {
             // What he answered. Flashcards with their dates. Signs: what cards and covered words say about a topic. Weak spots that were found (state 1: repaired). Words to cover on AI notes.
@@ -151,6 +155,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             db.execSQL("CREATE TABLE sign(note TEXT, ses INTEGER, topic TEXT, at INTEGER, score REAL, weight REAL, about TEXT)"); db.execSQL("CREATE INDEX sign_note ON sign(note)")
             db.execSQL("CREATE TABLE spot(id TEXT PRIMARY KEY, note TEXT, ses INTEGER, topic TEXT, his TEXT, good TEXT, made INTEGER, state INTEGER)"); db.execSQL("CREATE TABLE veil(note TEXT, ses INTEGER, sum TEXT, text TEXT, PRIMARY KEY(note, ses))")
         }
+        later()
     }
 
     private fun <T> ask(work: (SQLiteDatabase) -> T, done: (T) -> Unit) = io.execute { val r = work(writableDatabase); main.post { done(r) } }
@@ -194,8 +199,9 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         val order = (if (favFirst) "fav DESC," else "") + if (where is Where.Imported) "imported DESC" else sort.sql
         // What is found in AI notes is shown as the note they belong to.
         val mine = if (where is Where.Search) "id IN (SELECT IFNULL(host,id) FROM note WHERE $filter) AND deleted=0" else "$filter AND host IS NULL"
+        val far = if (!Drift.on(context)) emptySet() else { val here = Pdfs.file(context, "x").parentFile?.list()?.toHashSet() ?: emptySet<String>(); db.rawQuery("SELECT DISTINCT note,pdf FROM page WHERE deleted=0 AND pdf IS NOT NULL", null).all { it.getString(0) to it.getString(1) }.filter { "${it.second}.pdf" !in here }.mapTo(HashSet()) { it.first } }
         folders to db.rawQuery("SELECT id,title,folder,kind,updated,created,fav,cover,locked,(SELECT book FROM share WHERE note=note.id),(SELECT state FROM share WHERE note=note.id) FROM note WHERE $mine ORDER BY $order", args)
-            .all { NoteInfo(it.getString(0), it.getString(1), it.getString(2), it.getInt(3), it.getLong(4), it.getLong(5), it.getInt(6) == 1, it.getString(7), it.getInt(8) == 1, it.getString(9), !it.isNull(10) && it.getInt(10) == 0) }
+            .all { NoteInfo(it.getString(0), it.getString(1), it.getString(2), it.getInt(3), it.getLong(4), it.getLong(5), it.getInt(6) == 1, it.getString(7), it.getInt(8) == 1, it.getString(9), !it.isNull(10) && it.getInt(10) == 0, it.getString(0) in far) }
     }) { (f, n) -> done(f, n) }
 
     /** Tags of a note, and all there are, the most used first. */
@@ -641,7 +647,11 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
 
     /** Runs on the save thread, in line with everything that is being written, and waits for the answer. Never from the main thread. */
     private fun <T> line(f: (SQLiteDatabase) -> T): T = try { io.submit(java.util.concurrent.Callable { f(writableDatabase) }).get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
-    private fun <T> whole(f: (SQLiteDatabase) -> T): T = line { db -> db.beginTransaction(); try { val r = f(db); db.setTransactionSuccessful(); r } finally { db.endTransaction() } }
+    internal fun <T> ledger(f: (SQLiteDatabase) -> T): T = line(f)
+    internal fun itemOf(db: SQLiteDatabase, id: String) = db.rawQuery("SELECT id,x,y,scale,z,kind,color,width,pts,page,text,born FROM item WHERE id=?", arrayOf(id)).all(::item).firstOrNull()
+    internal fun putItem(db: SQLiteDatabase, note: String, i: Item, at: Long) { put(db, note, i, at) }
+    internal fun pagesOf(db: SQLiteDatabase, note: String) = db.rawQuery("SELECT id,h,paper,tint,pdf,pdfpage,mm,grow FROM page WHERE note=? AND deleted=0 ORDER BY ord", arrayOf(note)).all { Page(it.getString(0), it.getDouble(1), it.getInt(2), it.getInt(3), it.getString(4), it.getInt(5), it.getDouble(6), it.getInt(7)) }
+    internal fun <T> whole(f: (SQLiteDatabase) -> T): T = line { db -> db.beginTransaction(); try { val r = f(db); db.setTransactionSuccessful(); r } finally { db.endTransaction() } }
 
     fun shares() = line { db -> db.rawQuery(shareSql, null).all(::share) }
     fun shareOf(note: String) = line { db -> db.rawQuery("$shareSql WHERE note=? AND state<2", arrayOf(note)).all(::share).firstOrNull() }
@@ -679,7 +689,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun front(note: String) = line { db -> db.rawQuery("SELECT title,kind,paper,tint FROM note WHERE id=?", arrayOf(note)).use { it.moveToFirst(); Front(it.getString(0), it.getInt(1), it.getInt(2), it.getInt(3)) } }
     /** The note is no longer shared: what is here stays as a note like any other, and all of it can be changed. */
     fun endShare(note: String) { val empty = whole { db -> val none = db.rawQuery("SELECT 1 FROM note JOIN share ON share.note=note.id WHERE note.id=? AND (state=0 OR deleted=$COMING)", arrayOf(note)).use { it.moveToFirst() }
-        db.execSQL("DELETE FROM share WHERE note=?", arrayOf(note)); db.execSQL("DELETE FROM queue WHERE note=?", arrayOf(note)); db.execSQL("UPDATE item SET hand=NULL WHERE note=?", arrayOf(note)); for (t in listOf("fresh", "reach", "stop")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(note)); none }
+        db.execSQL("DELETE FROM share WHERE note=?", arrayOf(note)); db.execSQL("DELETE FROM queue WHERE note=?", arrayOf(note)); db.execSQL("UPDATE item SET hand=NULL WHERE note=?", arrayOf(note)); for (t in listOf("fresh", "reach", "stop")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(note)); if (!none) Ledger.again(db, note); none }
 
         if (empty) { purge(note); run("DELETE FROM note WHERE id=?", note) } }
 
@@ -774,10 +784,12 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         const val ANSWER = 4
         /** A shared note whose first pages are still on their way. */
         const val COMING = 5
-        private const val VERSION = 22
+        private const val VERSION = 23
         /** What the queue holds: pages or marks. */
         const val PAGES = 0; const val MARKS = 1
         @Volatile private var one: Store? = null
+        /** A second device, for tests. */
+        internal fun other(c: Context) = Store(c)
         fun get(c: Context) = one ?: synchronized(this) { one ?: run { check(keep(c.applicationContext)) { "No room for a copy of the notes" }; Store(c.applicationContext).also { one = it } } }
 
         /** Where the copies lie that are made before an update changes the database. Android never sends this folder anywhere. */

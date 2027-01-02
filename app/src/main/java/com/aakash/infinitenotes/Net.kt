@@ -49,6 +49,8 @@ object Net {
     /** The account on this device. */
     val me: String? get() = if (::app.isInitialized) prefs.getString("me", null) else null
     val signed get() = me != null
+    /** The address of the Google account that is signed in, as Google wrote it into the session. Only used on this device, to ask for the same account's Drive. */
+    val mail: String? get() = runCatching { JSONObject(String(android.util.Base64.decode(prefs.getString("token", "")!!.split('.')[1], android.util.Base64.URL_SAFE))).optString("email").ifEmpty { null } }.getOrNull()
 
     private fun open(path: String, wait: Int = 20_000) = (URL(server + path).openConnection() as HttpURLConnection).apply { connectTimeout = 8_000; readTimeout = wait; setRequestProperty("apikey", KEY) }
     private fun HttpURLConnection.said() = (if (responseCode < 400) inputStream else errorStream)?.bufferedReader()?.use { it.readText() } ?: ""

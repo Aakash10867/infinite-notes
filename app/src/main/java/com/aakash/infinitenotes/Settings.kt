@@ -21,6 +21,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -193,11 +194,11 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
         val page = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF111113.toInt()); isClickable = true }
         val head = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(if (what == start) 26 else 12), px(10), px(14), 0) }
         if (what != start) head.addView(act.iconButton(R.drawable.ic_back, "Back in settings", Ui.TEXT) { up() })
-        head.addView(act.label(when (what) { STYLE -> "New notes"; TOOLBAR -> "Toolbar"; AI -> "AI"; PEOPLE -> "People"; else -> "Settings" }, 21f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(act.label(when (what) { STYLE -> "New notes"; TOOLBAR -> "Toolbar"; AI -> "AI"; PEOPLE -> "People"; SYNC -> "Sync"; else -> "Settings" }, 21f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
         if (what == TOOLBAR) head.addView(act.label("Reset", 15f, bold = true).apply { gravity = Gravity.CENTER; contentDescription = "Reset"; background = Ui.ripple(Ui.round(0xFF3A3A3D.toInt(), 18 * dp), 18 * dp); setOnClickListener { set.resetTools(); changed(); show(TOOLBAR, 0) } }, LinearLayout.LayoutParams(px(76), px(36)).apply { marginEnd = px(8) })
         if (what == start) head.addView(act.iconButton(R.drawable.ic_close, "Close settings", Ui.TEXT, 40, 11) { panel.close() })
         page.addView(head, LinearLayout.LayoutParams(-1, px(66)))
-        when (what) { STYLE -> style(page); TOOLBAR -> toolbar(page); AI -> ai(page); PEOPLE -> people(page); else -> home(page) }
+        when (what) { STYLE -> style(page); TOOLBAR -> toolbar(page); AI -> ai(page); PEOPLE -> people(page); SYNC -> sync(page); else -> home(page) }
         stage.addView(page, FrameLayout.LayoutParams(-1, -1))
         if (way == 0) { old?.let(stage::removeView); return }
         val w = stage.width.toFloat()
@@ -221,13 +222,30 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
 
     private fun home(page: LinearLayout) {
         val l = body(page)
-        card(l, null, link("New notes", R.drawable.ic_paper, STYLE), link("Toolbar", R.drawable.ic_tune, TOOLBAR), link("AI", R.drawable.ic_stars, AI), link("People", R.drawable.ic_people, PEOPLE))
+        card(l, null, link("New notes", R.drawable.ic_paper, STYLE), link("Toolbar", R.drawable.ic_tune, TOOLBAR), link("AI", R.drawable.ic_stars, AI), link("People", R.drawable.ic_people, PEOPLE), link("Sync", R.drawable.ic_cloud, SYNC))
         card(l, "Pages", flip("Hide strip between pages", set.hideStrip) { set.hideStrip = it }, flip("Hide scroll bar while editing", set.hideBar) { set.hideBar = it })
         card(l, "Controls", flip("S Pen quick tools", set.quick) { set.quick = it }, flip("Block Back button while editing", set.blockBack) { set.blockBack = it }, flip("Hide navigation bar in full screen", set.hideNav) { set.hideNav = it })
     }
 
     /** Who is signed in here, and who is connected. */
     private fun people(page: LinearLayout) { val l = body(page); fun fill() { if (at != PEOPLE) return; l.removeAllViews(); Together(act, host).people(l, { t, rows -> card(l, t, *rows) }, ::fill) }; fill() }
+
+    /** His notes on all his devices, through his own Google Drive. */
+    private fun sync(page: LinearLayout) { val l = body(page); val d = Drift.get(act); Sync.start(act); var used: Long? = null
+        fun say(t: String) = android.widget.Toast.makeText(act, t, android.widget.Toast.LENGTH_LONG).show()
+        fun allow() = Together(act, host).signed { Permit.ask(act) { t -> if (t == null) d.start(Net.mail ?: Net.me ?: "") else if (t.isNotEmpty()) say(t); if (at == SYNC) show(SYNC, 0) } }
+        val cloud = CloudView(act, R.drawable.ic_cloud, Ui.TEXT, 0xFF3A3A3D.toInt(), 4f).apply { setPadding(px(30), px(30), px(30), px(30)) }; val word = act.label("", 15f, Ui.SOFT).apply { gravity = Gravity.CENTER; contentDescription = "Sync state" }
+        l.addView(cloud, LinearLayout.LayoutParams(px(120), px(120)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(10) }); l.addView(word, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(12); bottomMargin = px(10) })
+        card(l, null, flip("Google Drive", d.on) { on -> if (on) allow() else { d.stop(); show(SYNC, 0) } })
+        val size = act.label("", 15f, Ui.SOFT); val again = act.label("", 16.5f)
+        fun row(name: TextView, end: View?, f: (() -> Unit)?) = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(px(20), 0, px(20), 0); minimumHeight = px(58); addView(name, LinearLayout.LayoutParams(0, -2, 1f)); end?.let { addView(it) }; if (f != null) { background = Ui.ripple(null, 0f); setOnClickListener { f() } } }
+        if (d.on) card(l, null, flip("Books only on Wi-Fi", d.wifiOnly) { d.wifiOnly = it }, row(act.label("Space used", 16.5f), size, null), row(again, null) { if (d.state == Drift.State.OUT) allow() else { d.come(); d.send() } })
+        fun fill() { val p = d.part; cloud.part = when { !d.on -> null; p >= 0 -> p; d.state == Drift.State.BUSY -> -1f; else -> null }; cloud.icon(if (d.state == Drift.State.OFFLINE || d.state == Drift.State.OUT) R.drawable.ic_cloud_off else R.drawable.ic_cloud); cloud.tint(if (!d.on) Ui.SOFT else if (d.state == Drift.State.OUT || d.state == Drift.State.FULL) 0xFFFF8A34.toInt() else Ui.TEXT)
+            word.text = when { !d.on -> "Your notes on all your devices"; d.state == Drift.State.OUT -> "Google needs your OK again"; d.state == Drift.State.FULL -> "Your Google Drive is full"; d.state == Drift.State.OFFLINE -> "Waiting for internet"
+                p >= 0 -> "${(p * 100).toInt()}%"; d.state == Drift.State.BUSY -> "Syncing"; d.waiting > 0 && d.wifiOnly -> "${d.waiting} ${if (d.waiting == 1) "book waits" else "books wait"} for Wi-Fi"; d.last > 0 -> "Up to date, " + android.text.format.DateUtils.getRelativeTimeSpanString(d.last, System.currentTimeMillis(), 60_000).toString().lowercase(); else -> "Syncing" }
+            again.text = if (d.state == Drift.State.OUT) "Allow again" else "Sync now"; size.text = used?.let { android.text.format.Formatter.formatShortFileSize(act, it) } ?: "…" }
+        fill(); if (d.on) d.used { used = it; fill() }
+        val ear: () -> Unit = { fill() }; l.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener { override fun onViewAttachedToWindow(v: View) { d.ears.add(ear) }; override fun onViewDetachedFromWindow(v: View) { d.ears.remove(ear) } }) }
 
     // ---- the AI services, and how much of the free allowance is used today
 
@@ -354,7 +372,7 @@ class SettingsSheet(private val act: Activity, private val host: FrameLayout, pr
 
     companion object {
         private val LECTURE = listOf(-1 to "Same as the note", Papers.LINED to "Lined", 15 to "Grid", 18 to "Dot", Papers.BLANK to "Blank")
-        const val HOME = 0; const val STYLE = 1; const val TOOLBAR = 2; const val AI = 3; const val PEOPLE = 4
+        const val HOME = 0; const val STYLE = 1; const val TOOLBAR = 2; const val AI = 3; const val PEOPLE = 4; const val SYNC = 5
         @SuppressLint("StaticFieldLeak") private var now: SettingsSheet? = null
         /** The Back button goes one page back inside the settings before it closes them. */
         fun back(top: Panel): Boolean { val s = now ?: return false; return s.panel === top && s.up() }

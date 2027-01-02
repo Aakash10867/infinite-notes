@@ -366,3 +366,9 @@ class ColorDot(c: Context, val color: Int, val radius: Float, val on: Boolean, v
         if (on && ring != 0) { p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * dp; p.color = ring; c.drawCircle(x, y, (radius + 3) * dp, p) }
     }
 }
+
+/** Asks before something is deleted. Nothing happens until the red word is tapped. */
+fun sure(host: FrameLayout, text: String, yes: String = "Delete", f: () -> Unit) { val c = host.context; val dp = c.resources.displayMetrics.density; fun px(v: Int) = (v * dp).toInt()
+    val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(px(24), px(24), px(24), px(10)) }; box.addView(c.label(text, 17f)); val row = LinearLayout(c); lateinit var p: Panel
+    for ((n, tone, act) in listOf(Triple("Cancel", Ui.TEXT, {}), Triple(yes, 0xFFFF6B61.toInt(), f))) row.addView(c.label(n, 16f, tone, true).apply { gravity = Gravity.CENTER; background = Ui.ripple(null, 20 * dp); contentDescription = if (n == yes) "Yes, ${yes.lowercase()}" else n; setOnClickListener { p.close(); act() } }, LinearLayout.LayoutParams(0, px(48), 1f))
+    box.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14) }); p = Panel.middle(host, box, 340) }

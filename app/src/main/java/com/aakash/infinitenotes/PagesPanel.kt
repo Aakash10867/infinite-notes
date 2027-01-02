@@ -124,7 +124,7 @@ class PagesPanel(private val host: FrameLayout, private val page: PageView, priv
                 if (pages.size > 1) add(Choice("Cut") { page.copySheet(n); page.removePage(n) })
                 if (page.canPasteSheet) add(Choice("Paste below") { page.pasteSheet(n + 1) })
                 add(Choice("Duplicate") { page.copyPage(n) })
-                if (pages.size > 1) add(Choice("Delete") { page.removePage(n) })
+                if (pages.size > 1) add(Choice("Delete") { val id = pages.getOrNull(n)?.id; sure(host, "Delete page ${n + 1}?") { val k = pages.indexOfFirst { it.id == id }; if (k >= 0) page.removePage(k) } })
                 add(Choice("Share") { out(v, n, false) }); add(Choice("Save as") { out(v, n, true) })
             })
         }.apply { background = Ui.ripple(Ui.oval(0x99606064.toInt()), 13 * dp) }

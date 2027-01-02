@@ -115,7 +115,7 @@ class NoteStyle(private val act: Activity, private val frame: FrameLayout, priva
             put(tile("Add", Swatch(PLUS)) { Panel.menu(frame, grid.getChildAt(0), listOf(Choice("PDF or image", R.drawable.ic_pdf_add) { ask(FILE) }, Choice("Use this page", R.drawable.ic_notes) { keepPage() }, Choice("Find online", R.drawable.ic_search) { tab = groups.size - 1; fillTabs(); fillPages() })) })
             for (o in Styles.list(act)) for (n in 0 until o.pages.coerceAtMost(40)) put(tile(if (o.pages > 1) "${o.name} ${n + 1}" else o.name, Swatch(PAGE, PageView.Style(0, o.id, n))) {
                 kotlin.concurrent.thread { val h = runCatching { Pdfs.sheets(act, o.id)[n].h }.getOrDefault(A4_H); act.runOnUiThread { choose(PageView.Style(0, o.id, n, h)) } }
-            }.apply { setOnLongClickListener { v -> Panel.menu(frame, v, listOf(Choice("Remove ${o.name}", R.drawable.ic_trash) { Styles.forget(act, o.id); fillPages() })); true } })
+            }.apply { setOnLongClickListener { v -> Panel.menu(frame, v, listOf(Choice("Remove ${o.name}", R.drawable.ic_trash) { sure(frame, "Remove ${o.name}?", "Remove") { Styles.forget(act, o.id); fillPages() } })); true } })
         } else for (id in groups[tab].second) { val s = PageView.Style(id); put(tile(Papers.name(id), Swatch(PAGE, s)) { choose(s) }) }
         scroll.addView(grid)
     }

@@ -179,6 +179,8 @@ class MainActivity : Activity(), PenDesk {
         if (keys.coerceAtLeast(0) != page.covered) page.covered = keys.coerceAtLeast(0)
     }
 
+    /** While a note is open, what was written in it elsewhere arrives now and then. */
+    private val drift: Runnable = object : Runnable { override fun run() { page.removeCallbacks(this); Drift.poke(this@MainActivity); page.postDelayed(this, 60_000) } }
     private fun show(note: String, find: String? = null, pdf: Boolean = false) {
         left = false; reading(pdf); store.isDraft(note) { d -> if (page.note == note && d != reader) { reading(d); read(d) } }
         if (finder != null) closeFinder(); if (::dock.isInitialized) dock.clear()
@@ -186,7 +188,7 @@ class MainActivity : Activity(), PenDesk {
         sheet?.close()
         store.locked(note) { on -> if (page.note == note) sealed = on; if (on && page.note == note && Lock.passed != note) leave() }
         store.host(note) { h -> if (page.note == note) store.title(h ?: note) { t, f, d -> if (page.note == note) { named(t); fav = f; folder = d } } }
-        read(pdf); if (::sounds.isInitialized) sounds.open(note); follow()
+        read(pdf); if (::sounds.isInitialized) sounds.open(note); follow(); Drift.get(this).let { it.front = note; it.pictures(note) }; drift.run()
         refresh()
     }
 
@@ -430,7 +432,8 @@ class MainActivity : Activity(), PenDesk {
         @Suppress("DEPRECATION") overridePendingTransition(R.anim.home_in, R.anim.note_out)
     }
 
-    override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.finishText(); page.save(); Reader.catchUp(applicationContext); sounds.leave(); Course.catchUp(applicationContext); Sync.rest(); Live.close() } }
+    override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.finishText(); page.save(); Reader.catchUp(applicationContext); sounds.leave(); Course.catchUp(applicationContext); Sync.rest(); Live.close(); page.removeCallbacks(drift); Drift.get(this).front = null; Drift.poke(this) } }
+    override fun onStop() { super.onStop(); DriftJob.soon(this) }
 
     override fun onDestroy() { super.onDestroy(); Sync.ears.remove(heardSync); Sync.onEnd = {}; Sync.onNews = {}; Sync.onFile = {}; Live.onHere = { _, _ -> }; Live.onLook = { _, _ -> }; Live.onStop = { _, _ -> }; Live.onTogether = {}; Live.onPen = { _, _ -> }; Live.onNews = {}; if (Course.desk === this) Course.desk = null; if (::sides.isInitialized) sides.end(); if (::page.isInitialized) { page.pdfs.close(); sounds.close() } }
     override fun onRequestPermissionsResult(code: Int, what: Array<out String>, how: IntArray) { super.onRequestPermissionsResult(code, what, how); if (code == 16) sounds.allowed(); if (code == 19) { val f = heard; heard = null; if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) f?.invoke() else say("Allow the microphone to speak your answer") } }
@@ -490,7 +493,7 @@ class MainActivity : Activity(), PenDesk {
         eyeButton = iconButton(R.drawable.ic_eye, "Whose writing", INK) { eyes(it) }.apply { visibility = View.GONE }
         head.addView(LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setOnClickListener { openTitle() }; under = label("PDF reader", 12.5f, 0xFF55555A.toInt()).apply { visibility = View.GONE; setPadding(px(4), 0, 0, px(5)) }
             addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; addView(title, LinearLayout.LayoutParams(-2, 0, 1f)); addView(under) }, LinearLayout.LayoutParams(-2, -1)); addView(sides.pill, LinearLayout.LayoutParams(-2, px(36)).apply { marginStart = px(4) })
-            addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ -> val w = r - l - px(96); if (w > 0 && title.maxWidth != w) title.post { title.maxWidth = w } } }, LinearLayout.LayoutParams(0, -1, 1f))
+            addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ -> val n = sides.pill.let { p -> if (p.visibility == View.GONE) 0 else (0 until p.childCount).sumOf { k -> p.getChildAt(k).let { if (it.visibility == View.GONE) 0 else it.layoutParams.width } } + p.paddingLeft + p.paddingRight + px(6) }; val w = (r - l - n).coerceAtLeast(1); if (r > l && title.maxWidth != w) title.post { title.maxWidth = w } } }, LinearLayout.LayoutParams(0, -1, 1f))
         head.addView(cloud, LinearLayout.LayoutParams(px(22), px(22)).apply { marginEnd = px(8) }); head.addView(whereView, LinearLayout.LayoutParams(-2, px(22)).apply { marginEnd = px(6) })
         head.addView(faceView, LinearLayout.LayoutParams(px(30), px(30)).apply { marginEnd = px(6) }); head.addView(eyeButton)
         editButton = iconButton(R.drawable.ic_compose, "Write on it", INK) { edit(true) }.also { it.visibility = View.GONE; head.addView(it) }
@@ -545,6 +548,7 @@ class MainActivity : Activity(), PenDesk {
     @Suppress("DEPRECATION")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
+        if (code == Permit.CODE) { Permit.answer(this, data); return }
         if (result != RESULT_OK) return
         when (code) {
             11 -> data?.data?.let(::takePdf)
@@ -608,20 +612,23 @@ class MainActivity : Activity(), PenDesk {
     }
 
     /** Writing in this note with others, from the menu or the face in the title bar. */
-    private fun collaborate() { page.finishText(); page.save(); val note = sides.subject; if (page.note != note) { say("Open My notes first"); return }; Together(this, frame).collaborate(note) { follow() } }
+    private fun collaborate() { page.finishText(); page.save(); val note = sides.subject; if (page.note != note) { sides.mine { collaborate() }; return }; Together(this, frame).collaborate(note) { follow() } }
     /** Follows a shared book while it is open here. */
-    private fun follow() { val note = page.note; Sync.start(this); store.share(note) { s -> if (page.note != note || !::faceView.isInitialized) return@share; shared = s
-        page.shared = s != null; page.strict = s != null && !s.free; if (s != null && Net.signed && !reader) { Sync.watch(note); Live.open(s.book); page.spot()?.let { Live.at(it, false) } } else { if (s == null) Sync.rest(); Live.close() }; face() } }
-    private var shared: Store.Share? = null; set(v) { if (v?.note != field?.note) { met.clear(); offerStop = false; movedStop = false; alone = 0L; side = null; if (v != null) store.stop(v.note) { s -> if (shared?.note == v.note && s != null && s.after(page.stop)) { page.stop = s; nudge() } } }; field = v }
+    private fun follow() { val note = page.note; Sync.start(this); store.share(note) { s -> if (s != null) joined(note, s, null) else store.host(note) { h -> if (h == null) joined(note, null, null) else store.share(h) { t -> joined(note, null, t) } } } }
+    /** [beside]: AI notes are on screen, and the note they belong to is a shared one. The other stays in sight, and stays connected. */
+    private fun joined(note: String, s: Store.Share?, beside: Store.Share?) { if (page.note != note || !::faceView.isInitialized) return; aside = beside; shared = s; val on = s ?: beside
+        page.shared = s != null; page.strict = s != null && !s.free; if (on != null && Net.signed && !reader) { Sync.watch(on.note); Live.open(on.book); if (s != null) page.spot()?.let { Live.at(it, false) } } else { if (on == null) Sync.rest(); Live.close() }; face() }
+    private var aside: Store.Share? = null; private var last: String? = null
+    private var shared: Store.Share? = null; set(v) { if (v?.note != field?.note) { if (if (v != null) v.note != last else aside?.note != last) { met.clear(); offerStop = false; movedStop = false; alone = 0L; side = null; last = v?.note }; if (v != null) store.stop(v.note) { s -> if (shared?.note == v.note && s != null && s.after(page.stop)) { page.stop = s; nudge() } } }; field = v }
     private lateinit var faceView: Face
     private lateinit var cloud: ImageView
     private lateinit var whereView: TextView
     private lateinit var eyeButton: View
-    private fun face() { if (!::faceView.isInitialized) return; val s = shared; val g = Live.here.maxByOrNull { it.heard }; val q = Sync.person(g?.who) ?: Sync.others(s?.book).firstOrNull(); val on = s != null && !reader && q != null
-        page.guests = if (!on) emptyList() else Live.here.mapNotNull { h -> val p = Sync.person(h.who); val at = h.spot?.page; if (p == null || at.isNullOrEmpty()) null else p to at }; pages?.people(); whereabouts(if (on) g else null)
+    private fun face() { if (!::faceView.isInitialized) return; val s = shared ?: aside; val g = Live.here.maxByOrNull { it.heard }; val q = Sync.person(g?.who) ?: Sync.others(s?.book).firstOrNull(); val on = s != null && !reader && q != null
+        page.guests = if (!on || shared == null) emptyList() else Live.here.mapNotNull { h -> val p = Sync.person(h.who); val at = h.spot?.page; if (p == null || at.isNullOrEmpty()) null else p to at }; pages?.people(); whereabouts(if (on && shared != null) g else null)
         // Reading together while talking: the screen stays on.
         frame.keepScreenOn = on && g != null; quiet(on && (Sync.state == Sync.State.OFFLINE))
-        show(eyeButton, on && (page.anyTheirs || com.aakash.infinitenotes.core.Item.eye != 0))
+        show(eyeButton, on && shared != null && (page.anyTheirs || com.aakash.infinitenotes.core.Item.eye != 0))
         if (!on) { faceView.visibility = View.GONE; return }
         // Somebody new has come in.
         if (faceView.visibility != View.VISIBLE || faceView.person?.id != q!!.id) { faceView.visibility = View.VISIBLE; faceView.pop() }; faceView.person = q; faceView.busy = g == null && Sync.state == Sync.State.SENDING; faceView.tied = Live.together
@@ -639,7 +646,7 @@ class MainActivity : Activity(), PenDesk {
     // ---- together
 
     /** A tap on the face: to where the other is, and the offer to turn pages together. Alone, it leads to inviting. */
-    private fun meet() { val g = Live.here.maxByOrNull { it.heard }; if (g == null) { collaborate(); return }; if (!Live.together) g.spot?.let { if (!page.inSight(it)) page.goSee(it) }; offer() }
+    private fun meet() { val g = Live.here.maxByOrNull { it.heard }; if (g == null) { collaborate(); return }; if (shared == null) { sides.mine { Live.here.maxByOrNull { it.heard }?.spot?.let { if (!page.inSight(it)) page.goSee(it) } }; return }; if (!Live.together) g.spot?.let { if (!page.inSight(it)) page.goSee(it) }; offer() }
     private var offered: View? = null
     private fun unoffer() { val v = offered ?: return; offered = null; v.animate().alpha(0f).scaleX(.7f).scaleY(.7f).setDuration(150).withEndAction { area.removeView(v) }.start() }
     private fun offer() { offered?.let { unoffer(); return }; val on = Live.together
@@ -648,21 +655,21 @@ class MainActivity : Activity(), PenDesk {
             setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK); unoffer(); Live.together(!on); tied() } }
         val a = IntArray(2); val b = IntArray(2); faceView.getLocationInWindow(a); area.getLocationInWindow(b); val right = (b[0] + area.width - a[0] - faceView.width / 2 - px(40)).coerceAtLeast(px(10))
         area.addView(v, FrameLayout.LayoutParams(-2, px(44), Gravity.TOP or Gravity.END).apply { topMargin = px(10); rightMargin = right }); v.post { v.pivotX = (v.width - px(40)).toFloat(); v.pivotY = 0f }; offered = v; v.pop(); v.postDelayed({ if (offered === v) unoffer() }, 5000) }
-    private fun tied() { faceView.tied = Live.together; if (Live.together) page.spot()?.let { Live.at(it, true) } }
+    private fun tied() { faceView.tied = Live.together; if (Live.together && shared != null) page.spot()?.let { Live.at(it, true) } }
     private val catchUp: Runnable = Runnable { led?.let { go(it) } }
     private var led: Live.Spot? = null
     /** Goes along, as soon as no hand is on the page here. */
-    private fun go(o: Live.Spot) { page.removeCallbacks(catchUp); if (!Live.together || page.inSight(o)) { led = null; return }; if (page.busyHere) { led = o; page.postDelayed(catchUp, 400); return }; led = null; page.goSee(o) }
+    private fun go(o: Live.Spot) { page.removeCallbacks(catchUp); if (!Live.together || shared == null || page.inSight(o)) { led = null; return }; if (page.busyHere) { led = o; page.postDelayed(catchUp, 400); return }; led = null; page.goSee(o) }
     private var toldSpot: Live.Spot? = null
     private fun tellWhere() { if (shared == null || !page.loaded) return; val s = page.spot() ?: return; val w = toldSpot; if (w != null && w.page == s.page && kotlin.math.abs(w.y - s.y) * page.camera.scale < 2 && kotlin.math.abs(w.x - s.x) * page.camera.scale < 2 && w.scale == s.scale) return; toldSpot = s; if (page.led) { Live.at(s, false) } else { led = null; Live.at(s, true) }; whereabouts(Live.here.maxByOrNull { it.heard }) }
     private fun listen() {
         Live.onHere = { g, hand -> face(); company(); if (g != null && hand && Live.together && g.who != Net.me) g.spot?.let(::go) }
         Live.onTogether = { g -> faceView.tied = Live.together; if (g != null) { faceView.pop(); faceView.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK); val n = Sync.person(g.who)?.first ?: "Someone"; if (Live.together) snack("$n turns pages with you", "Stop") { Live.together(false); tied() } } }
-        Live.onLook = { g, j -> if (g.who != Net.me) page.shownTo(g.who, j) }; page.onLook = { nudge() }
+        Live.onLook = { g, j -> if (g.who != Net.me && shared != null) page.shownTo(g.who, j) }; page.onLook = { nudge() }
         Live.onStop = { _, j -> val s = Store.Stop(j.optString("p"), j.optDouble("y", 0.0), j.optInt("r")); if (s.page.isNotEmpty() && s.y.isFinite() && s.after(page.stop)) { keepStop(s, j.optInt("m") == 1); nudge() } }
         page.words.onShow = { on -> if (on && shared != null) { val l = page.words.lines(); val t = page.words.found?.text ?: ""; if (l.isNotEmpty()) Live.look { page.pointAt(l, page.words.on, this); put("t", t.replace(Regex("\\s+"), " ").trim().take(60)) } } else Live.lookAway() }
         page.onPoint = { l, round -> if (shared != null) Live.look { page.pointAt(l, page.pageAt(l[0]), this); put("o", 1); if (round) put("c", 1) } }
-        Live.onPen = { g, j -> page.watched(g.who, j) }; Live.onNews = { shared?.let { Sync.nudge(it.note) } }
+        Live.onPen = { g, j -> page.watched(g.who, j) }; Live.onNews = { (shared ?: aside)?.let { Sync.nudge(it.note) } }
         page.onFresh = { news() }; page.onEye = { face(); eyeButton.background = if (com.aakash.infinitenotes.core.Item.eye != 0) Ui.ripple(Ui.oval(0xFFD6D6DA.toInt()), 22 * dp, false) else Ui.ripple(null, 22 * dp, false) } }
 
     /** Whose writing is seen: both, mine, or that of the other. */
@@ -742,7 +749,7 @@ class MainActivity : Activity(), PenDesk {
     private val hintOver = Runnable { hintFor = page.note; news() }
 
     private fun more(anchor: View) = Panel.menu(frame, anchor, listOfNotNull(
-        if (narrow) Choice(if (page.reading) "Write" else "Reading mode") { read(!page.reading) } else null, if (narrow) Choice("Full screen") { fullScreen(true) } else null,
+        if (narrow) Choice(if (page.reading) "Write" else "Reading mode") { read(!page.reading) } else null, if (narrow) Choice("Full screen") { fullScreen(true) } else null, if (narrow) Choice("Insert", R.drawable.ic_plus) { insert(anchor) } else null,
         if (answering == null) Choice("Collaborate", R.drawable.ic_people) { collaborate() } else null,
         Choice("Search") { openFinder() }, if (page.anyLocked) Choice("Unlock all on this page") { page.unlockAll() } else null,
         Choice("Share") { forms(anchor, { Export.share(this, it) }, { Export.share(this, it) }) },
@@ -753,7 +760,7 @@ class MainActivity : Activity(), PenDesk {
         Choice(if (fav) "Remove from favourites" else "Add to favourites") { fav = !fav; store.favourite(sides.subject, fav) },
         Choice(if (sealed) "Unlock note" else "Lock note") { val on = !sealed; Lock.set(this, store, listOf(sides.subject), on) { sealed = on; Lock.passed = page.note } },
         Choice("Add tags") { inserts.tags(store, sides.subject) },
-        Choice("Move to recycle bin") { store.trash(sides.subject, true); leave() }))
+        Choice("Move to recycle bin") { sure(frame, "Move this note to the recycle bin?", "Move") { store.trash(sides.subject, true); leave() } }))
 
     /** Hides the tools; the pen then scrolls like a finger. */
     private fun read(on: Boolean) {
@@ -856,9 +863,9 @@ class MainActivity : Activity(), PenDesk {
     /** The title bar of Samsung's PDF reader, or the usual one. */
     private fun reading(on: Boolean) { reader = on; editing = false; keptAt = 0; if (!::addTo.isInitialized) return; dress() }
     private fun dress() { fun v(x: View, on: Boolean) { x.visibility = if (on) View.VISIBLE else View.GONE }
-        v(under, reader); v(editButton, reader && !editing); v(readButton, (!reader || editing) && !narrow); v(fullButton, !narrow); face(); v(plusButton, !reader); v(findButton, reader && !editing); v(saveButton, reader && editing); v(addTo, reader && !editing); if (reader) { v(soundButton, false); sides.hush() } else sides.fresh(); title.gravity = if (reader) Gravity.BOTTOM else Gravity.CENTER_VERTICAL }
+        v(under, reader); v(editButton, reader && !editing); v(readButton, (!reader || editing) && !narrow); v(fullButton, !narrow); face(); v(plusButton, !reader && !narrow); v(findButton, reader && !editing); v(saveButton, reader && editing); v(addTo, reader && !editing); if (reader) { v(soundButton, false); sides.hush() } else sides.fresh(); title.gravity = if (reader) Gravity.BOTTOM else Gravity.CENTER_VERTICAL }
     /** The study side covers the page; the buttons that belong to the page go away with it. */
-    fun studying(on: Boolean) { closeAssist(); for (v in listOf(readButton, plusButton, pagesButton, fullButton, moreButton)) v.visibility = if (on || narrow && (v === readButton || v === fullButton)) View.GONE else View.VISIBLE; if (!on) { pagesButton.visibility = if (page.stack != null) View.VISIBLE else View.GONE } }
+    fun studying(on: Boolean) { closeAssist(); for (v in listOf(readButton, plusButton, pagesButton, fullButton, moreButton)) v.visibility = if (on || narrow && (v === readButton || v === fullButton || v === plusButton)) View.GONE else View.VISIBLE; if (!on) { pagesButton.visibility = if (page.stack != null) View.VISIBLE else View.GONE } }
     /** Answering a question on real pages: the sheet that is open, with the question above the toolbar. */
     var answering: String? = null; private set
     private var before: String? = null
@@ -909,7 +916,7 @@ class MainActivity : Activity(), PenDesk {
         p = Panel.middle(frame, box, 340) }
     private fun gone() { left = true; store.dropDrafts(); if (!moveTaskToBack(true)) finish() }
 
-    override fun onResume() { super.onResume(); page.fingerDraw = set.fingers; if (left) { left = false; reader = false; leave() }; if (::custom.isInitialized) applySettings(); if (::sounds.isInitialized) sounds.come(); Speech.catchUp(applicationContext); Lecture.catchUp(applicationContext); if (::sides.isInitialized) sides.fresh(); Course.catchUp(applicationContext); if (::faceView.isInitialized) follow() }
+    override fun onResume() { super.onResume(); page.fingerDraw = set.fingers; if (page.note.isNotEmpty()) { Drift.get(this).front = page.note; drift.run() }; if (left) { left = false; reader = false; leave() }; if (::custom.isInitialized) applySettings(); if (::sounds.isInitialized) sounds.come(); Speech.catchUp(applicationContext); Lecture.catchUp(applicationContext); if (::sides.isInitialized) sides.fresh(); Course.catchUp(applicationContext); if (::faceView.isInitialized) follow() }
     /** Whether this note is open to be written on. */
     fun writingIn(note: String) = hasWindowFocus() && page.note == note
 
@@ -1226,7 +1233,7 @@ class MainActivity : Activity(), PenDesk {
         val tapes = Toggle(this, kit.eraseTapeOnly) { kit.eraseTapeOnly = it; applyTools() }
         box.addView(LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Erase tape only"; addView(label("Erase tape only", 15f), LinearLayout.LayoutParams(0, -2, 1f)); addView(tapes); setOnClickListener { tapes.flip() } }, LinearLayout.LayoutParams(-1, px(50)))
         box.addView(View(this).apply { setBackgroundColor(0xFF4A4A4D.toInt()) }, LinearLayout.LayoutParams(-1, px(1)))
-        box.addView(label("Erase all handwriting", 17f, bold = true).apply { gravity = Gravity.CENTER; background = Ui.ripple(null, 20 * dp); setOnClickListener { page.eraseAll(); panel.close() } }, LinearLayout.LayoutParams(-1, px(58)))
+        box.addView(label("Erase all handwriting", 17f, bold = true).apply { gravity = Gravity.CENTER; background = Ui.ripple(null, 20 * dp); setOnClickListener { panel.close(); sure(frame, "Erase all handwriting on this page?", "Erase") { page.eraseAll() } } }, LinearLayout.LayoutParams(-1, px(58)))
         panel = Panel.at(frame, anchor, box, 300)
     }
 

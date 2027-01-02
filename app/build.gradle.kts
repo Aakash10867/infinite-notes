@@ -10,7 +10,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "3.2"
+        versionName = "3.3"
         // Where shared books are kept. These are public names, not keys: the server itself decides who may see what.
         fun text(name: String, value: String) = buildConfigField("String", name, "\"$value\"")
         text("SHARED_URL", providers.gradleProperty("shared.url").getOrElse(""))
@@ -52,6 +52,7 @@ dependencies {
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    implementation("com.google.android.gms:play-services-auth:21.4.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("ru.noties:jlatexmath-android:0.2.0")
     testImplementation("junit:junit:4.13.2")

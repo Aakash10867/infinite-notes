@@ -41,6 +41,7 @@ object Photos {
     class Pic(val id: String, val w: Int, val h: Int, val crop: RectF? = null)
 
     lateinit var app: Context
+    fun begin(c: Context) { if (!::app.isInitialized) app = c }
     /** A picture that was missing on screen has been loaded. */
     var ready: () -> Unit = {}
     private val work = Executors.newSingleThreadExecutor()

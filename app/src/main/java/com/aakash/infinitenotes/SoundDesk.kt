@@ -265,7 +265,7 @@ class SoundDesk(private val act: MainActivity, private val frame: FrameLayout, p
     private fun rename(s: Sound) = Panel.ask(frame, "Name", title(s), null) { t, _ -> store.nameSound(s.id, t); load() }
     private fun share(s: Sound) { val f = File(Export.folder(act), title(s).replace(Regex("[^\\p{L}\\p{N} ._-]"), " ").trim().ifEmpty { "Recording" } + ".aac"); Sound.file(act, s.id).copyTo(f, true)
         act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("audio/aac").putExtra(Intent.EXTRA_STREAM, Export.uri(act, f)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)) }
-    private fun drop(s: Sound) { if (now?.id == s.id) { halt(); now = null }; store.dropSound(s.id, true); load(); act.snack("Recording deleted", "Undo") { store.dropSound(s.id, false); load() } }
+    private fun drop(s: Sound) = sure(frame, "Delete this recording?") { if (now?.id == s.id) { halt(); now = null }; store.dropSound(s.id, true); load(); act.snack("Recording deleted", "Undo") { store.dropSound(s.id, false); load() } }
     private fun options(v: View) { val s = now ?: return
         Panel.menu(frame, v, listOf(Choice("All recordings", R.drawable.ic_mic) { list(act.soundButton) }, Choice("Rename", R.drawable.ic_pen) { rename(s) }, Choice("Share audio", R.drawable.ic_share) { share(s) }, Choice("Delete", R.drawable.ic_trash) { drop(s) })) }
 

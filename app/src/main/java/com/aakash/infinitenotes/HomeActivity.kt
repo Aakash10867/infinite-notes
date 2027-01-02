@@ -120,10 +120,17 @@ class HomeActivity : Activity() {
 
     private var ready = false
     private val heard: () -> Unit = { if (!selecting) refresh() }
-    override fun onPause() { super.onPause(); Sync.ears.remove(heard); window.decorView.removeCallbacks(beat) }
+    override fun onStop() { super.onStop(); if (ready) DriftJob.soon(this) }
+    override fun onPause() { super.onPause(); Sync.ears.remove(heard); if (ready) { Drift.get(this).ears.remove(drifted); Drift.poke(this) }; window.decorView.removeCallbacks(beat) }
+    private var beats = 0; private var synced = 0L
+    private val drifted: () -> Unit = { val d = Drift.get(this); showCloud(); if (d.last != synced) { synced = d.last; if (!selecting) refresh() } }
+    private var cloud: CloudView? = null
+    /** The cloud in the row of icons: only while books are on their way, or when something is in the way. */
+    private fun showCloud() { val v = cloud ?: return; val d = Drift.get(this); val bad = d.state == Drift.State.OUT || d.state == Drift.State.FULL; val on = d.on && (d.part >= 0 || bad); v.part = if (d.part >= 0) d.part else null; v.tint(if (bad) 0xFFFF8A34.toInt() else Ui.TEXT); v.icon(if (d.state == Drift.State.OUT) R.drawable.ic_cloud_off else R.drawable.ic_cloud)
+        if (on != (v.visibility == View.VISIBLE)) { if (on) { v.visibility = View.VISIBLE; v.pop() } else v.animate().alpha(0f).setDuration(220).withEndAction { v.visibility = View.GONE; v.alpha = 1f }.start() } }
     /** While the library is open, a note somebody shares appears by itself. */
-    private val beat: Runnable = object : Runnable { override fun run() { Sync.come(); window.decorView.removeCallbacks(this); window.decorView.postDelayed(this, 10_000) } }
-    override fun onResume() { super.onResume(); if (!ready) return; refresh(); Sync.ears.add(heard); beat.run(); Reader.news = { if (where is Where.Search && !selecting) refresh() }; Reader.catchUp(applicationContext); Lecture.catchUp(applicationContext); Speech.catchUp(applicationContext) }
+    private val beat: Runnable = object : Runnable { override fun run() { Sync.come(); if (beats++ % 3 == 0) Drift.poke(this@HomeActivity); window.decorView.removeCallbacks(this); window.decorView.postDelayed(this, 10_000) } }
+    override fun onResume() { super.onResume(); if (!ready) return; refresh(); Sync.ears.add(heard); Drift.get(this).ears.add(drifted); beat.run(); Reader.news = { if (where is Where.Search && !selecting) refresh() }; Reader.catchUp(applicationContext); Lecture.catchUp(applicationContext); Speech.catchUp(applicationContext) }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (ready) incoming(i) }
 
     /** "Open with" or "Share to" from another app. */
@@ -283,6 +290,7 @@ class HomeActivity : Activity() {
                 isHorizontalScrollBarEnabled = false; background = Ui.round(Ui.MENU, px(24).toFloat()); clipToOutline = true; addView(trail, FrameLayout.LayoutParams(-2, -1))
             }, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(12) })
         } else row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        row.addView(CloudView(this, R.drawable.ic_cloud, Ui.TEXT, 0xFF3A3A3D.toInt()).apply { contentDescription = "Sync"; visibility = View.GONE; setPadding(px(11), px(11), px(11), px(11)); springy(); setOnClickListener { SettingsSheet(this@HomeActivity, root, SettingsSheet.SYNC) {} } }.also { cloud = it }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginEnd = px(2) }); showCloud()
         if (w !is Where.Trash) {
             if (w !is Where.Locked) row.addView(iconButton(R.drawable.ic_pdf_add, "Import PDF", Ui.TEXT) { pickPdf() })
             row.addView(iconButton(R.drawable.ic_search, "Search", Ui.TEXT) { go(Where.Search("")) })
@@ -299,7 +307,7 @@ class HomeActivity : Activity() {
         val rows = ArrayList<Choice>()
         fun row(t: String, on: Boolean = false, act: () -> Unit) { rows.add(Choice(t, checked = on, act = act)) }
         if (items.any { it is NoteInfo }) row("Select") { select(true) }
-        if (w is Where.Trash) { if (items.isNotEmpty()) row("Empty") { confirm("Delete everything in the recycle bin?") { items.forEach { store.purge((it as NoteInfo).id) }; refresh() } } }
+        if (w is Where.Trash) { if (items.isNotEmpty()) row("Empty") { confirm("Delete everything in the recycle bin?$every") { items.forEach { store.purge((it as NoteInfo).id) }; refresh() } } }
         else {
             row("View") { Panel.menu(root, anchor, listOf("Large pictures", "Small pictures", "List").mapIndexed { s, n ->
                 Choice(n, checked = looks == s) { looks = s; prefs.edit().putInt("looks", s).apply(); arrange(root.width - root.paddingLeft - root.paddingRight) } }) }
@@ -368,7 +376,7 @@ class HomeActivity : Activity() {
         fun done() { select(false); refresh() }
         if (where is Where.Trash) {
             act(R.drawable.ic_restore, "Restore") { ids.forEach { store.trash(it, false) }; done() }
-            act(R.drawable.ic_trash, "Delete") { confirm(if (ids.size == 1) "Delete this note for good?" else "Delete ${ids.size} notes for good?") { ids.forEach(store::purge); done() } }
+            act(R.drawable.ic_trash, "Delete") { confirm((if (ids.size == 1) "Delete this note for good?" else "Delete ${ids.size} notes for good?") + every) { ids.forEach(store::purge); done() } }
             return
         }
         if (folders.isNotEmpty()) {
@@ -389,7 +397,7 @@ class HomeActivity : Activity() {
         act(R.drawable.ic_share, "Share") { v -> open { Panel.menu(root, v, listOf(
             Choice("PDF", R.drawable.ic_pdf) { Export.make(this, store, ids, { listOf(Export.pdf(this, it)) }) { Export.share(this, it) }; done() },
             Choice("Image", R.drawable.ic_image) { Export.make(this, store, ids, { Export.pictures(this, it) }) { Export.share(this, it) }; done() }), above = true) } }
-        act(R.drawable.ic_trash, "Delete") { open { ids.forEach { store.trash(it, true) }; done() } }
+        act(R.drawable.ic_trash, "Delete") { open { confirm(if (ids.size == 1) "Move this note to the recycle bin?" else "Move ${ids.size} notes to the recycle bin?", "Move") { ids.forEach { store.trash(it, true) }; done() } } }
         act(R.drawable.ic_more, "More") { v ->
             val notes = items.filterIsInstance<NoteInfo>().filter { it.id in chosen }
             val fav = notes.all { it.fav }
@@ -421,15 +429,9 @@ class HomeActivity : Activity() {
             if (l.any { it.id == (where as? Where.In)?.folder?.id }) go(Where.Folders); done() }
     }
 
-    private fun confirm(text: String, yes: () -> Unit) {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(24), px(24), px(24), px(10)) }
-        box.addView(label(text, 17f))
-        val row = LinearLayout(this); lateinit var p: Panel
-        for ((n, c, f) in listOf(Triple("Cancel", Ui.TEXT, {}), Triple("Delete", 0xFFFF6B61.toInt(), yes))) row.addView(label(n, 16f, c, true).apply {
-            gravity = Gravity.CENTER; background = Ui.ripple(null, px(20).toFloat()); setOnClickListener { p.close(); f() } }, LinearLayout.LayoutParams(0, px(48), 1f))
-        box.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14) })
-        p = Panel.middle(root, box, 340)
-    }
+    private fun confirm(text: String, word: String = "Delete", yes: () -> Unit) = sure(root, text, word, yes)
+    /** What is deleted for good is gone on the other devices too. */
+    private val every get() = if (Drift.on(this)) "\n\nIt is deleted on all your devices." else ""
 
     private fun details(n: NoteInfo) {
         val f = SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault())
@@ -464,6 +466,16 @@ class HomeActivity : Activity() {
     private fun open(id: String, from: View) = startActivity(Intent(this, MainActivity::class.java).putExtra("note", id).putExtra("find", (where as? Where.Search)?.text).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
         ActivityOptions.makeScaleUpAnimation(from, 0, 0, from.width, from.height).toBundle())
 
+    private fun say(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
+    private val bringing = HashMap<String, Float>()
+    private fun each(f: (Card) -> Unit) { for (i in 0 until grid.childCount) (grid.getChildAt(i) as? Card)?.let(f) }
+    /** Fetches the book of a note from Drive, and opens the note once it is here. */
+    private fun bring(n: NoteInfo, from: View) { if (n.id in bringing) return; bringing[n.id] = -1f; from.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); each { if (it.id == n.id) it.far(-1f) }
+        Drift.get(this).bring(n.id, { p -> if (n.id in bringing) { bringing[n.id] = p; each { if (it.id == n.id) it.far(p) } } }) { r -> bringing.remove(n.id); each { if (it.id == n.id) it.far(null) }; if (isDestroyed) return@bring; refresh(); if (!hasWindowFocus() && r == Drift.Got.ALL) return@bring
+            when (r) { Drift.Got.ALL -> if (n.locked) Lock.ask(this) { Lock.passed = n.id; open(n.id, from) } else open(n.id, from)
+                Drift.Got.MISSING -> if (n.lacks) Together(this, root).lacking(n) { wanted = true; pickPdf() } else say("Not in Drive yet. Open the app on your other device")
+                Drift.Got.FAILED -> if (n.lacks) Together(this, root).lacking(n) { wanted = true; pickPdf() } else say("No internet") } } }
+
     private fun pickPdf() {
         @Suppress("DEPRECATION")
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE), 1)
@@ -473,6 +485,7 @@ class HomeActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
+        if (code == Permit.CODE) { Permit.answer(this, data); return }
         if (result == RESULT_OK) Export.placed(this, code, data)
         if (code == 1 && result == RESULT_OK) data?.data?.let { look(it, wanted) { import(it) } }; if (code == 1) wanted = false
     }
@@ -605,13 +618,17 @@ class HomeActivity : Activity() {
         /** Who else reads this book. */
         private val face = Face(context, null, Color.WHITE)
         private val get = context.label("Get the book", 13f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = Ui.round(0xE03E7BFA.toInt(), 15 * dp); setPadding(px(12), 0, px(12), 0) }
+        /** The book is in Drive; a tap brings it here. */
+        private val far = CloudView(context, R.drawable.ic_cloud_down, 0xFF3C3C40.toInt(), 0x22000000, 2.4f).apply { background = Ui.oval(0xF2FFFFFF.toInt()); setPadding(px(8), px(8), px(8), px(8)); contentDescription = "In Drive"; elevation = 2 * dp; visibility = GONE }
+        var id = ""; private set
+        fun far(part: Float?) { far.part = part }
         private val seal = ImageView(context).apply { setImageResource(R.drawable.ic_lock_solid); imageTintList = ColorStateList.valueOf(0xFF9A9A9E.toInt()); contentDescription = "Locked"; visibility = GONE }
 
         init {
             layoutParams = ViewGroup.LayoutParams(-1, -2); setPadding(px(10), px(3), px(10), px(22)); springy(.96f)
             addView(picture); addView(seal); addView(name); addView(date)
             addView(star, LayoutParams(px(20), px(20), Gravity.END).apply { setMargins(0, px(8), px(8), 0) })
-            addView(face, LayoutParams(px(30), px(30))); addView(get)
+            addView(face, LayoutParams(px(30), px(30))); addView(get); addView(far)
             addView(check, LayoutParams(px(24), px(24)).apply { setMargins(px(3), px(3), 0, 0) })
         }
 
@@ -632,6 +649,7 @@ class HomeActivity : Activity() {
             val q = if (n.book == null) null else Sync.others(n.book).firstOrNull() ?: Sync.person(Sync.book(n.book)?.owner)
             face.person = q; face.visibility = if (q != null && !n.locked) VISIBLE else GONE; val f = px(if (row) 22 else 30); face.layoutParams = LayoutParams(f, f).apply { topMargin = side - f + px(if (row) 2 else -4); leftMargin = side - f + px(if (row) 2 else -4) }
             get.visibility = if (n.lacks) VISIBLE else GONE; get.layoutParams = if (row) LayoutParams(-2, px(30), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = px(44) } else LayoutParams(-2, px(30), Gravity.CENTER_HORIZONTAL).apply { topMargin = side / 2 - px(15) }
+            id = n.id; if (n.away && !n.lacks) { val s = px(if (row) 28 else 40); far.visibility = VISIBLE; far.part = bringing[n.id]; far.layoutParams = LayoutParams(s, s).apply { topMargin = if (row) (side - s) / 2 else side - s - px(8); leftMargin = if (row) (side - s) / 2 else px(8) } } else if (far.visibility == VISIBLE) { far.part = null; far.animate().alpha(0f).scaleX(.4f).scaleY(.4f).setDuration(200).withEndAction { far.visibility = GONE; far.alpha = 1f; far.scaleX = 1f; far.scaleY = 1f }.start() }
             check.set(n.id in chosen)
             if (selecting != (check.visibility == VISIBLE)) {
                 check.animate().cancel()
@@ -639,7 +657,7 @@ class HomeActivity : Activity() {
                 else check.visibility = GONE
             }
             load(n, side)
-            setOnClickListener { if (selecting) toggle(n.id) else if (where is Where.Trash) select(true, n.id) else if (n.lacks) Together(this@HomeActivity, root).lacking(n) { wanted = true; pickPdf() } else if (n.locked) Lock.ask(this@HomeActivity) { Lock.passed = n.id; open(n.id, picture) } else open(n.id, picture) }
+            setOnClickListener { if (selecting) toggle(n.id) else if (where is Where.Trash) select(true, n.id) else if (n.away) bring(n, picture) else if (n.lacks) Together(this@HomeActivity, root).lacking(n) { wanted = true; pickPdf() } else if (n.locked) Lock.ask(this@HomeActivity) { Lock.passed = n.id; open(n.id, picture) } else open(n.id, picture) }
             setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); if (!selecting) select(true, n.id) else toggle(n.id); true }
         }
 

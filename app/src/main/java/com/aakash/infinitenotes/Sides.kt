@@ -38,6 +38,8 @@ class Sides(private val act: MainActivity, private val store: Store, private val
     private val seen = act.getSharedPreferences("sides", Context.MODE_PRIVATE)
 
     private val mine = Tab(R.drawable.ic_pen, "My notes") { shut(); go(subject) }
+    /** To the note itself, and then [then]. */
+    fun mine(then: () -> Unit) { shut(); go(subject); later(subject, then) }
     private val ai = Tab(R.drawable.ic_stars, "AI notes") { val c = course; val was = desk != null; shut(); if (was && onAi) return@Tab; if (c == null) invite() else if (onAi) sessions(list) else go(c.ai) }
     private val cap = Tab(R.drawable.ic_study, "Study") { study() }
     var desk: StudyView? = null; private set

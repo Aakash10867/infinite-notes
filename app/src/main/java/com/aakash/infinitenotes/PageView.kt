@@ -2218,7 +2218,7 @@ class PageView(context: Context, private val store: Store) :
                 spot.set(x, y, x + wide, y + tall) // uncovered at its own size, never squashed
                 Papers.draw(canvas, p, x, y, s, fill)
                 if (p.pdf != null) {
-                    if (shared && pdfs.lacks(p)) drawLack(canvas)
+                    if (pdfs.lacks(p)) drawLack(canvas)
                     pdfs.page(p, pdfWidth)?.let { canvas.drawBitmap(it, null, spot, picture) }
                     if (camera.scale * PAGE_W > pdfWidth * 1.05) for (t in pdfs.tiles) if (t.page == p.id && t.scale > camera.scale * 0.7) {
                         spot.set(x + t.area.left * s, y + t.area.top * s, x + t.area.right * s, y + t.area.bottom * s)
