@@ -37,6 +37,8 @@ private const val HOLD = 600L
 private const val EXACT = 64
 /** How much of the finger's movement a pull follows. */
 private const val GIVE = 0.7f
+/** The speed of a hand: it starts at once and slows towards the end. */
+private val INKING = android.view.animation.PathInterpolator(.3f, .2f, .5f, 1f)
 private const val MIN_ZOOM = 0.75
 private const val MAX_ZOOM = 6.0
 
@@ -107,8 +109,9 @@ class PageView(context: Context, private val store: Store) :
         private set
     private fun newPdfs() = Pdfs(context) { dry.invalidate(); onPicture() }
     var onPicture: () -> Unit = {}
-    /** The PDF that everybody has, when this note is a shared book. */
-    var book: String? = null
+    /** Read and written by more than one person. In a [strict] one, a book, everybody changes only what he made himself. */
+    var shared = false
+    var strict = false
     val paged get() = stack != null
     /** Zoom at which a sheet fills the width. */
     private val fitScale get() = stack?.fit(width.toDouble(), height.toDouble()) ?: (width / PAGE_W)
@@ -188,7 +191,7 @@ class PageView(context: Context, private val store: Store) :
     private var loadedOnce: () -> Unit = {}
     fun open(id: String) {
         if (id == note) return
-        loadedOnce = {}; links = emptyMap(); memos.close(); tables.close(); words.close(); peeled.clear(); bareTape = false; strip = null
+        loadedOnce = {}; links = emptyMap(); memos.drop(); tables.close(); words.close(); peeled.clear(); bareTape = false; strip = null
         finishText(); unpick(); closePad(); opening?.end(); neat.close(); neat.calm(); maths.forget(); glides.clear()
         stopMotion(); removeCallbacks(sharpen); removeCallbacks(advance); removeCallbacks(held)
         wet.cancelUnfinishedStrokes(); pending.clear()
@@ -196,7 +199,7 @@ class PageView(context: Context, private val store: Store) :
         dropGuide(); removeCallbacks(stillness); laser.clear(); lasing = false
         pdfs.close(); pdfs = newPdfs()
         note = id; loaded = false; covers = emptyList(); glows = emptyList(); glowOn = -1; found = null; scene = Scene(); stack = null; view = DOWN; shifts.clear(); rests.clear(); lastSize = null; nextZ = 1.0
-        paper = Papers.DOTS; tint = -1; book = null; late.clear(); removeCallbacks(catchUp)
+        paper = Papers.DOTS; tint = -1; shared = false; strict = false; coming.clear(); leaving.clear(); late.clear(); removeCallbacks(catchUp)
         undos.clear(); redos.clear(); trail.clear()
         look(Camera.HOME)
         if (width > 0) read()
@@ -206,7 +209,7 @@ class PageView(context: Context, private val store: Store) :
 
     private fun load(id: String, post: (() -> Unit) -> Unit) = store.load(id,
         head = { h -> post {
-            paper = h.paper; tint = h.tint; book = h.book
+            paper = h.paper; tint = h.tint; shared = h.shared > 0; strict = h.shared == 1
             if (h.kind == PAGED) {
                 view = h.view
                 lay(h.pages.ifEmpty { listOf(Page(UUID.randomUUID().toString())) })
@@ -216,7 +219,7 @@ class PageView(context: Context, private val store: Store) :
         } },
         batch = { list ->
             list.forEach { Ink.shape(it) }
-            post { list.forEach { if (book != null && stack?.pages?.none { p -> p.id == it.page } == true) return@forEach; scene.add(it); nextZ = max(nextZ, it.z + 1) }; look(camera) }
+            post { list.forEach { if (shared && stack?.pages?.none { p -> p.id == it.page } == true) return@forEach; scene.add(it); nextZ = max(nextZ, it.z + 1) }; look(camera) }
         },
         done = { post { if (view == ENDLESS) join(); loaded = true; grow(); loadedOnce(); loadedOnce = {}; onChange(); found?.let { found = null; show(it) } } })
 
@@ -246,9 +249,9 @@ class PageView(context: Context, private val store: Store) :
     /** Every change to the sheets goes through here, so all of it can be undone. */
     private fun setPages(pages: List<Page>, removed: List<Item> = emptyList(), added: List<Item> = emptyList()) {
         finishText(); unpick()
-        // In a shared book the PDF stays whole, other files have no place, and nobody's marks are touched by somebody else.
-        if (book != null) { val ids = pages.mapTo(HashSet()) { it.id }
-            val no = if (stack!!.pages.any { it.pdf == book && it.id !in ids }) "The pages of a shared book stay" else if (removed.any { it.by != null }) "Somebody else has written here" else if (pages.any { it.pdf != null && it.pdf != book && !Styles.own(it.pdf) }) "Another PDF can't go into a shared book yet" else null
+        // In a shared book the PDF stays whole, and nobody's marks are touched by somebody else.
+        if (strict) { val ids = pages.mapTo(HashSet()) { it.id }
+            val no = if (stack!!.pages.any { it.pdf != null && !Styles.own(it.pdf) && it.id !in ids }) "The pages of a shared book stay" else if (removed.any { it.held }) "Somebody else has written here" else null
             if (no != null) { inform(no); return } }
         val e = Edit(removed, added, stack!!.pages, tidy(pages, removed, added))
         swap(e.removed, e.added, e.after)
@@ -463,8 +466,8 @@ class PageView(context: Context, private val store: Store) :
     fun redo() { finishText(); unpick(); neat.close(); neat.calm(); glides.clear(); val e = redos.removeLastOrNull() ?: return; edits++; undos.addLast(e); swap(e.removed, e.added, between(e.before, e.after)) }
 
     /** The pages after a step is taken back or done again. In a shared book others may have changed them since. */
-    private fun between(from: List<Page>?, to: List<Page>?): List<Page>? { if (book == null || from == null || to == null) return to
-        return Order.rebase(stack!!.pages, from, to) { id -> scene.items.any { it.page == id && it.by != null } } }
+    private fun between(from: List<Page>?, to: List<Page>?): List<Page>? { if (!shared || from == null || to == null) return to
+        return Order.rebase(stack!!.pages, from, to) { id -> scene.items.any { it.page == id && it.held } } }
 
     // ---- what comes from others
 
@@ -477,17 +480,42 @@ class PageView(context: Context, private val store: Store) :
     fun arrived(n: Store.News) { if (n.note != note || !loaded) return; late.add(n); if (drawing || late.size > 1) again() else catchUp.run() }
     private fun merge(n: Store.News) {
         if (picked.any { it.id in n.gone }) unpick()
-        for (i in scene.items.filter { it.id in n.gone }) { if (memos.open?.id == i.id) memos.close(); if (tables.on?.id == i.id) tables.close(); scene.remove(i) }
+        for (i in scene.items.filter { it.id in n.gone }) { if (memos.open?.id == i.id) memos.close(); if (tables.on?.id == i.id) tables.close(); scene.remove(i); leave(i) }
         if (n.pages != null && n.pages.isNotEmpty() && stack != null) {
             // The same place on the same page stays on screen.
-            val at = stack!!.pages[current].id; val x = camera.x - Big.ZERO - stack!!.lefts[current]; val into = camera.y - Big.ZERO - stack!!.tops[current]
-            lay(n.pages); val k = stack!!.pages.indexOfFirst { it.id == at }
-            if (k >= 0) { opening?.end(); look(Camera(if (side) Big.of(stack!!.lefts[k] + x) else camera.x, Big.of(stack!!.tops[k] + into), camera.scale)) } else jump(min(current, stack!!.pages.size - 1))
+            val at = stack!!.pages[current].id; val x = camera.x - Big.ZERO - stack!!.lefts[current]; val into = camera.y - Big.ZERO - stack!!.tops[current]; val had = stack!!.pages.mapTo(HashSet()) { it.id }
+            opening?.end(); lay(n.pages); val k = stack!!.pages.indexOfFirst { it.id == at }
+            if (k >= 0) look(Camera(if (side) Big.of(stack!!.lefts[k] + x) else camera.x, Big.of(stack!!.tops[k] + into), camera.scale)) else jump(min(current, stack!!.pages.size - 1))
+            // A new page opens up between the others, like one of one's own.
+            val new = stack!!.pages.indices.filter { stack!!.pages[it].id !in had }; if (new.size == 1 && k >= 0 && new[0] > k && new[0] <= k + 2) part(new[0], 0f)
         }
-        val have = scene.items.mapTo(HashSet()) { it.id }; val on = stack?.pages?.mapTo(HashSet()) { it.id }
-        for (i in n.added) { if (i.id in have || on != null && i.page !in on) continue; if (i.mesh == null) Ink.shape(i); scene.add(i); nextZ = max(nextZ, i.z + 1) }
-        look(camera); grow()
+        val have = scene.items.mapTo(HashSet()) { it.id }; val on = stack?.pages?.mapTo(HashSet()) { it.id }; val fresh = ArrayList<Item>()
+        for (i in n.added) { if (i.id in have || on != null && i.page !in on) continue; i.held = strict && i.by != null; if (i.mesh == null) Ink.shape(i); scene.add(i); nextZ = max(nextZ, i.z + 1); fresh.add(i) }
+        write(fresh); look(camera); grow()
     }
+
+    // ---- things that come in and go away
+
+    /** What is just arriving and how much of it can be seen, and what is fading out. */
+    private val coming = HashMap<Item, FloatArray>()
+    private val leaving = LinkedHashMap<Item, FloatArray>()
+    private fun run(map: HashMap<Item, FloatArray>, i: Item, wait: Long, time: Long, curve: android.animation.TimeInterpolator, then: () -> Unit = {}) { val at = floatArrayOf(0f); map[i] = at
+        android.animation.ValueAnimator.ofFloat(0f, 1f).apply { startDelay = wait; duration = time; interpolator = curve; addUpdateListener { at[0] = it.animatedValue as Float; dry.invalidate() }
+            addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(a: android.animation.Animator) { if (map[i] === at) map.remove(i); then(); dry.invalidate() } }); start() } }
+    /** Writing of others is written, stroke after stroke in the order it was made; a lot of it at once goes quickly. */
+    private fun write(l: List<Item>) { if (l.isEmpty() || !isShown) return; val seen = l.filter { scene.visible(it, width.toFloat(), height.toFloat()) }.sortedBy { it.born }; val step = min(110L, 900L / max(1, seen.size))
+        seen.forEachIndexed { n, i -> val long = if (i.inked) ((i.right - i.left + i.bottom - i.top) * scene.k(i) / dp).toFloat() else 0f; run(coming, i, n * step, if (i.inked) (200 + long * .7f).toLong().coerceIn(200, 620) else 300, if (i.inked) INKING else Spring.MOVE) } }
+    private fun leave(i: Item) { if (isShown && scene.visible(i, width.toFloat(), height.toFloat())) run(leaving, i, 0, 220, Ui.EASE) }
+    /** A new table unfolds, one row after the other. */
+    fun unfold(i: Item) = run(coming, i, 0, 420, Ui.EASE)
+    fun fold(i: Item) = leave(i)
+    fun part(i: Item): Float = coming[i]?.get(0) ?: 1f
+    private val reveal = android.graphics.Path(); private val trail1 = android.graphics.Path(); private val wide = Paint().apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    /** The place on the screen that a stroke covers once [part] of it is written. */
+    private fun written(i: Item, part: Float): android.graphics.Path { val k = scene.k(i).toFloat(); val x = scene.ox(i).toFloat(); val y = scene.oy(i).toFloat(); val n = i.pts.size; var all = 0f; for (q in 1 until n) all += hypot(i.pts.x[q] - i.pts.x[q - 1], i.pts.y[q] - i.pts.y[q - 1])
+        trail1.reset(); trail1.moveTo(x + i.pts.x[0] * k, y + i.pts.y[0] * k); trail1.rLineTo(.1f, 0f); var left = all * part
+        for (q in 1 until n) { val d = hypot(i.pts.x[q] - i.pts.x[q - 1], i.pts.y[q] - i.pts.y[q - 1]); if (d <= 0f) continue; if (left <= 0) break; val f = min(1f, left / d); trail1.lineTo(x + (i.pts.x[q - 1] + (i.pts.x[q] - i.pts.x[q - 1]) * f) * k, y + (i.pts.y[q - 1] + (i.pts.y[q] - i.pts.y[q - 1]) * f) * k); left -= d }
+        wide.strokeWidth = max(i.width * k * 2.4f, 6 * dp); reveal.reset(); wide.getFillPath(trail1, reveal); return reveal }
 
     // ---------------------------------------------------------------- touch routing
 
@@ -1072,12 +1100,12 @@ class PageView(context: Context, private val store: Store) :
 
     /** Gives text boxes new words, each where it is. */
     fun retype(new: Map<String, String>, renamed: (String, String) -> Unit = { _, _ -> }): Boolean {
-        finishText(); unpick(); val old = scene.items.filter { it.typed && it.by == null && it.id in new && it.text != new[it.id] }; if (old.isEmpty()) return false
+        finishText(); unpick(); val old = scene.items.filter { it.typed && !it.held && it.id in new && it.text != new[it.id] }; if (old.isEmpty()) return false
         val e = Edit(old, old.map { i -> val t = new.getValue(i.id); val p = i.pts; i.with(text = t, pts = Points(p.x, floatArrayOf(0f, Type.tall(t, i.width, p.x[1], p.y[2]), p.y[2]), p.t, p.pressure, p.tilt, p.orient)).also(Ink::shape) }); swap(e.removed, e.added, null); remember(e); e.removed.zip(e.added).forEach { (a, b) -> renamed(a.id, b.id) }; return true
     }
     /** Puts text in the place of [old] things, in one step. */
     fun replace(old: List<Item>, text: String): Boolean {
-        finishText(); unpick(); val ids = old.map { it.id }.toSet(); val out = scene.items.filter { it.id in ids && it.by == null }; if (out.isEmpty()) return false
+        finishText(); unpick(); val ids = old.map { it.id }.toSet(); val out = scene.items.filter { it.id in ids && !it.held }; if (out.isEmpty()) return false
         out.singleOrNull()?.takeIf { it.typed }?.let { return retype(mapOf(it.id to text)) }
         val s = if (paged) fitScale else camera.scale; val l = out.minOf { scene.ox(it) + it.left * scene.k(it) }; val t = out.minOf { scene.oy(it) + it.top * scene.k(it) }; val r = out.maxOf { scene.ox(it) + it.right * scene.k(it) }
         val like = out.firstOrNull { it.typed }; val size = if (like != null) (like.width * s / like.scale).toFloat() else if (paged) (textSize * s).toFloat() else textSize * .75f * dp; val line = size * 1.35f; val x = worldX(l.toFloat()); val y = worldY(t.toFloat())
@@ -1207,12 +1235,12 @@ class PageView(context: Context, private val store: Store) :
         if (hit != null) pick(listOf(hit)) else { unpick(); onPick(null) }
     }
 
-    private fun pictureAt(x: Float, y: Float, locked: Boolean = false) = scene.items.lastOrNull { i -> i.pictured && i.by == null && i.kind.pinned == locked && scene.k(i).let { k -> k > .005 && Lasso.Loop(FloatArray(4) { (scene.ox(i) + i.pts.x[it] * k).toFloat() }, FloatArray(4) { (scene.oy(i) + i.pts.y[it] * k).toFloat() }).holds(x, y) } }
+    private fun pictureAt(x: Float, y: Float, locked: Boolean = false) = scene.items.lastOrNull { i -> i.pictured && !i.held && i.kind.pinned == locked && scene.k(i).let { k -> k > .005 && Lasso.Loop(FloatArray(4) { (scene.ox(i) + i.pts.x[it] * k).toFloat() }, FloatArray(4) { (scene.oy(i) + i.pts.y[it] * k).toFloat() }).holds(x, y) } }
 
     // ---- locking
 
     /** Locked things ignore every touch but a long press, which offers to unlock them: a finger on a picture with any tool, or the lasso on anything. */
-    private fun pinnedAt(x: Float, y: Float) = scene.items.lastOrNull { i -> !i.pictured && i.by == null && i.kind.pinned && scene.k(i).let { k ->
+    private fun pinnedAt(x: Float, y: Float) = scene.items.lastOrNull { i -> !i.pictured && !i.held && i.kind.pinned && scene.k(i).let { k ->
         val a = ((x - scene.ox(i)) / k).toFloat(); val b = ((y - scene.oy(i)) / k).toFloat()
         k > .02 && if (i.block) a in i.left..i.right && b in i.top..i.bottom else Eraser.hits(i.pts, a, b, a, b, (14 * dp / k).toFloat() + i.width / 2) } } ?: pictureAt(x, y, locked = true)
     var onPinned: (RectF, Item) -> Unit = { _, _ -> }
@@ -1225,7 +1253,7 @@ class PageView(context: Context, private val store: Store) :
     private fun pinned(i: Item, on: Boolean) = i.with(kind = if (on) i.kind or PINNED else i.kind and PINNED.inv()).also { it.mesh = i.mesh; it.detail = i.detail }
     fun lockPicked() { keepStyle(); val old = picked.toList(); change(old, old.map { pinned(it, true) }); unpick() }
     fun unlock(i: Item) { unpick(); change(listOf(i), listOf(pinned(i, false))) }
-    private val lockedHere get() = stack.let { st -> val on = st?.pages?.get(current)?.id; scene.items.filter { it.by == null && it.kind.pinned && it.page == on } }
+    private val lockedHere get() = stack.let { st -> val on = st?.pages?.get(current)?.id; scene.items.filter { !it.held && it.kind.pinned && it.page == on } }
     val anyLocked get() = lockedHere.isNotEmpty()
     fun unlockAll() { val old = lockedHere; if (old.isEmpty()) return; change(old, old.map { pinned(it, false) }); unpick() }
 
@@ -1257,7 +1285,7 @@ class PageView(context: Context, private val store: Store) :
         print()
     }
     /** Somebody else's mark under this point. */
-    private fun theirs(x: Float, y: Float) = scene.items.lastOrNull { i -> i.by != null && scene.k(i).let { k -> val a = ((x - scene.ox(i)) / k).toFloat(); val b = ((y - scene.oy(i)) / k).toFloat(); k in .02..400.0 && if (i.inked || i.taped) Eraser.hits(i.pts, a, b, a, b, (10 * dp / k).toFloat() + i.width / 2) else a in i.left..i.right && b in i.top..i.bottom } }
+    private fun theirs(x: Float, y: Float) = scene.items.lastOrNull { i -> i.held && scene.k(i).let { k -> val a = ((x - scene.ox(i)) / k).toFloat(); val b = ((y - scene.oy(i)) / k).toFloat(); k in .02..400.0 && if (i.inked || i.taped) Eraser.hits(i.pts, a, b, a, b, (10 * dp / k).toFloat() + i.width / 2) else a in i.left..i.right && b in i.top..i.bottom } }
     var onWho: (RectF, Item) -> Unit = { _, _ -> }
     /** Lines over the words that are selected, in the colour of the highlighter. */
     fun markWords(kind: Int, color: Int) { val l = words.lines(); val page = words.typed?.page ?: stack?.pages?.find { p -> val n = stack!!.pages.indexOf(p); l.isNotEmpty() && n == stack!!.at(wx + l[0].centerX() / camera.scale, wy + l[0].centerY() / camera.scale) }?.id; val x0 = leftOf(page); val y0 = topOf(page); words.close(); if (l.isEmpty()) return
@@ -1502,7 +1530,7 @@ class PageView(context: Context, private val store: Store) :
     val typing get() = box != null
     var onTyping: (View?) -> Unit = {}
 
-    fun edit(i: Item) { if (i.by != null) return; finishText(); hidden = i; textColor = i.color; begin(i) }
+    fun edit(i: Item) { if (i.held) return; finishText(); hidden = i; textColor = i.color; begin(i) }
     /** Types into the text under this point, or starts a new one there. */
     fun write(x: Float, y: Float) {
         finishText(); tableAt(x, y)?.let { tables.tap(it, x, y); return }
@@ -1759,17 +1787,21 @@ class PageView(context: Context, private val store: Store) :
     private fun insertPage(at: Int) {
         val st = stack ?: return
         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); opening?.end()
-        val new = another(at); setPages(st.pages.toMutableList().apply { add(at, new) }); openAt = at; room = 0f
+        val new = another(at); setPages(st.pages.toMutableList().apply { add(at, new) })
         // Near the bottom there would be little of it to see, so the pages also move up a bit.
         val all = if (side) width.toFloat() else usable; val strip = ((if (side) stack!!.lefts[at] - wx else stack!!.tops[at] - wy) * camera.scale).toFloat()
-        val up = if (strip > all * .66f && !(side && camera.scale < fitScale * 1.03)) strip - all * .45f else 0f; var done = 0f; val across = side
+        val up = if (strip > all * .66f && !(side && camera.scale < fitScale * 1.03)) strip - all * .45f else 0f
+        part(at, up)
+        onInserted()
+    }
+    /** The pages part where page [at] is, and everything moves [up] meanwhile. */
+    private fun part(at: Int, up: Float) { openAt = at; room = 0f; var done = 0f; val across = side
         opening = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 460; interpolator = android.view.animation.PathInterpolator(.3f, 0f, .1f, 1f)
             addUpdateListener { room = it.animatedValue as Float; if (up > 0) { look((done - up * room).toDouble().let { d -> if (across) camera.pan(d, 0.0) else camera.pan(0.0, d) }); done = up * room }; dry.invalidate() }
             addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(a: android.animation.Animator) { room = 1f; openAt = -1; opening = null; dry.invalidate() } })
             start()
         }
-        onInserted()
     }
     var onInserted: () -> Unit = {}
     private var opening: android.animation.ValueAnimator? = null
@@ -1962,6 +1994,9 @@ class PageView(context: Context, private val store: Store) :
             }
         }
 
+        /** A page of a PDF that hasn't been sent yet. */
+        private fun drawLack(canvas: Canvas) { fill.color = 0xFFF4F4F6.toInt(); canvas.drawRect(spot, fill); val d = lackIcon; val r = (22 * dp).toInt(); val x = spot.centerX().toInt(); val y = spot.centerY().toInt(); d.setBounds(x - r, y - r, x + r, y + r); d.draw(canvas) }
+        private val lackIcon by lazy { context.getDrawable(R.drawable.ic_pdf)!!.mutate().apply { setTint(0xFFB0B0B6.toInt()) } }
         private var budget = 0
         val pdfWidth get() = min(width, 1500)
         private val spot = RectF()
@@ -1990,6 +2025,7 @@ class PageView(context: Context, private val store: Store) :
                 spot.set(x, y, x + wide, y + tall) // uncovered at its own size, never squashed
                 Papers.draw(canvas, p, x, y, s, fill)
                 if (p.pdf != null) {
+                    if (shared && pdfs.lacks(p)) drawLack(canvas)
                     pdfs.page(p, pdfWidth)?.let { canvas.drawBitmap(it, null, spot, picture) }
                     if (camera.scale * PAGE_W > pdfWidth * 1.05) for (t in pdfs.tiles) if (t.page == p.id && t.scale > camera.scale * 0.7) {
                         spot.set(x + t.area.left * s, y + t.area.top * s, x + t.area.right * s, y + t.area.bottom * s)
@@ -2046,7 +2082,7 @@ class PageView(context: Context, private val store: Store) :
 
         private fun drawInk(canvas: Canvas, page: String?, now: (Item) -> Boolean) {
             for (i in scene.items) if (i.under && i.page == page && i !in picked && now(i) && seen(i)) {
-                val k = scene.k(i); if (i.table) { if (!tables.holds(i) || magnified) Extras.table(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), k.toFloat()); continue }; if (max(i.right - i.left, i.bottom - i.top) * k >= .7) Photos.draw(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), k.toFloat())
+                val k = scene.k(i); if (i.table) { if (!tables.holds(i) || magnified) Extras.unfold(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), k.toFloat(), part(i)); continue }; if (max(i.right - i.left, i.bottom - i.top) * k >= .7) settle(canvas, i) { Photos.draw(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), k.toFloat()) }
             }
             // Highlighter goes under the pen, so writing stays dark.
             val turned = neat.sweep?.now; val since = if (turned != null) neat.sweep!!.changedAt else glideAt
@@ -2060,7 +2096,7 @@ class PageView(context: Context, private val store: Store) :
                 val thick = i.width * k / min(width, height)
                 if (thick > 1.2) continue
                 val want = Ink.detailFor(k)
-                if (i.typed) { Type.draw(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), k.toFloat()); continue }
+                if (i.typed) { settle(canvas, i) { Type.draw(canvas, i, scene.ox(i).toFloat(), scene.oy(i).toFloat(), k.toFloat()) }; continue }
                 if (want > i.detail && budget > 0) { budget--; Ink.shape(i, want) }
                 val stroke = i.mesh as? Stroke ?: continue
                 matrix.setScale(k.toFloat(), k.toFloat())
@@ -2068,6 +2104,7 @@ class PageView(context: Context, private val store: Store) :
                 if (rest > 0) { if (i !== first) matrix.preTranslate((first.left - i.left) * rest, (first.top - i.top) * rest) else glides[i]?.let { matrix.preTranslate(it[0] * rest, it[1] * rest) } }
                 if (thick > 0.4) canvas.saveLayerAlpha(null, ((1.2 - thick) / 0.8 * 255).toInt())
                 canvas.save()
+                coming[i]?.let { canvas.clipPath(written(i, it[0])) }
                 canvas.concat(matrix)
                 renderer.draw(canvas, stroke, matrix)
                 canvas.restore()
@@ -2075,9 +2112,14 @@ class PageView(context: Context, private val store: Store) :
             }
             drawGuide(canvas, page)
             // Tape covers writing; notes lie on top of everything.
-            for (sticky in booleanArrayOf(false, true)) for (i in scene.items) if (i.over && i.sticky == sticky && i.page == page && i !in picked && now(i) && seen(i)) { val k = scene.k(i); if (max(i.right - i.left, i.bottom - i.top) * k < .7 || memos.open?.id == i.id) continue
-                val x = scene.ox(i).toFloat(); val y = scene.oy(i).toFloat(); if (i.taped && lifted(i)) Extras.peeled(canvas, i, x, y, k.toFloat()) else Extras.draw(canvas, i, x, y, k.toFloat()) }
+            for (sticky in booleanArrayOf(false, true)) for (i in scene.items) if (i.over && i.sticky == sticky && i.page == page && i !in picked && now(i) && seen(i)) { val k = scene.k(i); if (max(i.right - i.left, i.bottom - i.top) * k < .7 || memos.holds(i)) continue
+                val x = scene.ox(i).toFloat(); val y = scene.oy(i).toFloat(); settle(canvas, i) { if (i.taped && lifted(i)) Extras.peeled(canvas, i, x, y, k.toFloat()) else Extras.draw(canvas, i, x, y, k.toFloat()) } }
+            for ((i, at) in leaving) if (i.page == page && !magnified) { scene.place(i); if (!seen(i)) continue; val k = scene.k(i).toFloat(); val x = scene.ox(i).toFloat(); val y = scene.oy(i).toFloat(); canvas.saveLayerAlpha(null, ((1 - at[0].coerceIn(0f, 1f)) * 255).toInt()); val q = 1 - .06f * at[0]; if (!i.inked) canvas.scale(q, q, x + (i.left + i.right) / 2 * k, y + (i.top + i.bottom) / 2 * k)
+                if (i.typed) Type.draw(canvas, i, x, y, k) else if (i.pictured) Photos.draw(canvas, i, x, y, k) else if (!i.inked) Extras.draw(canvas, i, x, y, k) else (i.mesh as? Stroke)?.let { m -> matrix.setScale(k, k); matrix.postTranslate(x, y); canvas.concat(matrix); renderer.draw(canvas, m, matrix) }; canvas.restore() }
         }
+        /** Something that is just arriving fades in and settles at its size. */
+        private inline fun settle(canvas: Canvas, i: Item, draw: () -> Unit) { val at = coming[i]?.get(0); if (at == null) { draw(); return }; val k = scene.k(i).toFloat(); val q = .88f + .12f * at
+            canvas.saveLayerAlpha(null, (at.coerceIn(0f, 1f) * 255).toInt()); canvas.scale(q, q, scene.ox(i).toFloat() + (i.left + i.right) / 2 * k, scene.oy(i).toFloat() + (i.top + i.bottom) / 2 * k); draw(); canvas.restore() }
 
         private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF27B4F2.toInt(); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
         private val blue = 0xFF3E7BFA.toInt()

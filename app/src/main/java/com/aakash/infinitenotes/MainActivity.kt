@@ -140,7 +140,7 @@ class MainActivity : Activity(), PenDesk {
         page.onArea = { r -> if (toRead) { val b = page.pictureOf(r); val at = RectF(r); page.post { page.unpick(); putBack(); readText(b, at) } } else choices.show(r, listOf("Extract text" to { _ -> val b = page.pictureOf(r); page.unpick(); readText(b, r) }, "Copy" to { _ -> page.copyArea(r); page.unpick(); say("Copied. Press and hold to paste") },
             "Share" to { _ -> Export.share(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))) }, "Save as image" to { _ -> Export.gallery(this, listOf(Export.write(this, page.pictureOf(r), savedTitle + " part"))); page.unpick() })) }
         page.onWho = { r, i -> val q = Sync.person(i.by); val at = if (i.born > 0) " · " + java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.ENGLISH).format(i.born) else ""; choices.show(r, listOf((q?.first ?: "Someone") + at to { _ -> choices.hide() })) }
-        Sync.start(this); Sync.ears.add(heardSync); Sync.onNews = { n -> page.arrived(n) }; Sync.onEnd = { n -> if (page.note == n) { page.reload(); follow(); say("No longer shared. Everything is still here") } }
+        Sync.start(this); Sync.ears.add(heardSync); Sync.onNews = { n -> page.arrived(n) }; Sync.onFile = { n -> if (page.note == n && page.loaded) page.reload() }; Sync.onEnd = { n -> if (page.note == n) { page.reload(); follow(); say("No longer shared. Everything is still here") } }
         page.onPinned = { r, i -> choices.show(r, listOf("Unlock" to { _ -> page.unlock(i) })) }
         page.inform = { say(it) }
         page.onInserted = { snack("Page added", "Undo") { page.undo() } }
@@ -432,7 +432,7 @@ class MainActivity : Activity(), PenDesk {
 
     override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.finishText(); page.save(); Reader.catchUp(applicationContext); sounds.leave(); Course.catchUp(applicationContext); Sync.rest() } }
 
-    override fun onDestroy() { super.onDestroy(); Sync.ears.remove(heardSync); Sync.onEnd = {}; Sync.onNews = {}; if (Course.desk === this) Course.desk = null; if (::sides.isInitialized) sides.end(); if (::page.isInitialized) { page.pdfs.close(); sounds.close() } }
+    override fun onDestroy() { super.onDestroy(); Sync.ears.remove(heardSync); Sync.onEnd = {}; Sync.onNews = {}; Sync.onFile = {}; if (Course.desk === this) Course.desk = null; if (::sides.isInitialized) sides.end(); if (::page.isInitialized) { page.pdfs.close(); sounds.close() } }
     override fun onRequestPermissionsResult(code: Int, what: Array<out String>, how: IntArray) { super.onRequestPermissionsResult(code, what, how); if (code == 16) sounds.allowed(); if (code == 19) { val f = heard; heard = null; if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) f?.invoke() else say("Allow the microphone to speak your answer") } }
 
     @Deprecated("Deprecated in Java")
@@ -584,7 +584,8 @@ class MainActivity : Activity(), PenDesk {
             runOnUiThread { when {
                 made == null -> say("This PDF can't be opened. It may be locked with a password.")
                 page.note != note -> Unit
-                sheets -> page.addSheets(made.first)
+                // The others have the note, but not this file.
+                sheets -> { page.addSheets(made.first); if (page.shared) page.postDelayed({ snack("Others need this PDF too", "Send") { Together(this, frame).send(note) } }, 700) }
                 else -> { page.tool = Tool.LASSO; applyTools(); page.addPictures(made.second, column = true); if (made.first.size > 60) say("Only the first 60 pages were added") }
             } }
         }
@@ -602,18 +603,16 @@ class MainActivity : Activity(), PenDesk {
         })
     }
 
-    /** Reading this book with others, from the menu or the face in the title bar. */
-    private fun collaborate() { page.finishText(); page.save(); val note = sides.subject; if (page.note != note) { say("Open My notes first"); return }
-        store.pdfsOf(note) { l -> if (page.note != note) return@pdfsOf
-            if (page.stack == null || l.isEmpty()) say("Only books can be shared for now: a note with a PDF") else if (l.size > 1) say("This note has ${l.size} PDFs. Only a note with one book can be shared for now")
-            else Together(this, frame).invite(note, l[0], savedTitle) { page.book = l[0]; follow() } } }
+    /** Writing in this note with others, from the menu or the face in the title bar. */
+    private fun collaborate() { page.finishText(); page.save(); val note = sides.subject; if (page.note != note) { say("Open My notes first"); return }; Together(this, frame).collaborate(note) { follow() } }
     /** Follows a shared book while it is open here. */
     private fun follow() { val note = page.note; Sync.start(this); store.share(note) { s -> if (page.note != note || !::faceView.isInitialized) return@share; shared = s
-        if (s != null) { page.book = s.file; if (Net.signed) Sync.watch(note) } else { page.book = null; Sync.rest() }; face() } }
+        page.shared = s != null; page.strict = s != null && !s.free; if (s != null) { if (Net.signed) Sync.watch(note) } else Sync.rest(); face() } }
     private var shared: Store.Share? = null
     private lateinit var faceView: Face
-    private fun face() { val s = shared; val q = Sync.others(s?.book).firstOrNull() ?: Sync.person(s?.owner); val on = s != null && !reader && q != null; faceView.visibility = if (on) View.VISIBLE else View.GONE; if (!on) return
-        faceView.person = q; faceView.dot = when (Sync.state) { Sync.State.FINE -> 0; Sync.State.SENDING -> 0xFF3E7BFA.toInt(); else -> 0xFF9A9A9E.toInt() } }
+    private fun face() { val s = shared; val q = Sync.others(s?.book).firstOrNull(); val on = s != null && !reader && q != null; if (!on) { faceView.visibility = View.GONE; return }
+        // Somebody new has come in.
+        if (faceView.visibility != View.VISIBLE || faceView.person?.id != q!!.id) { faceView.visibility = View.VISIBLE; faceView.pop() }; faceView.person = q; faceView.busy = Sync.state == Sync.State.SENDING; faceView.dot = when (Sync.state) { Sync.State.FINE, Sync.State.SENDING -> 0; else -> 0xFF9A9A9E.toInt() } }
     private val heardSync: () -> Unit = { face() }
 
     private fun more(anchor: View) = Panel.menu(frame, anchor, listOfNotNull(

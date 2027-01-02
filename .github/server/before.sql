@@ -9,4 +9,4 @@ create table storage.buckets(id text primary key, name text, public bool, file_s
 create table storage.objects(bucket_id text, name text); alter table storage.objects enable row level security;
 create function storage.foldername(n text) returns text[] language sql as $$ select string_to_array(n,'/') $$;
 create table public.device(hash text primary key);
-insert into auth.users values ('00000000-0000-4000-8000-00000000000a','{"full_name":"Asha Test"}'),('00000000-0000-4000-8000-00000000000b','{"full_name":"Ben Test"}');
+insert into auth.users values ('00000000-0000-4000-8000-00000000000a','{"full_name":"Asha Test"}'),('00000000-0000-4000-8000-00000000000b','{"full_name":"Ben Test"}'),('00000000-0000-4000-8000-00000000000c','{"full_name":"Cid Test"}');

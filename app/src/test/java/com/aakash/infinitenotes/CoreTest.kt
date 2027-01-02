@@ -518,4 +518,20 @@ class LassoTest {
         // Her colour stays when he takes back something else, his own goes.
         val red = p("b", 5); assertEquals(5, Order.rebase(listOf(a, x, red), listOf(a, x, b), listOf(a, b))[1].tint); assertEquals(-1, Order.rebase(listOf(a, red), listOf(a, red), listOf(a, b))[1].tint)
     }
+
+    /** The file that is sent: a whole PDF with an invitation and further files behind its end. */
+    @Test fun invitationInAPdf() {
+        fun f(b: ByteArray) = java.io.File.createTempFile("pack", ".pdf").apply { writeBytes(b); deleteOnExit() }
+        fun sha(b: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+        val pdf = ("%PDF-1.4\n" + "words ".repeat(50000) + "\nstartxref\n1234\n%%EOF\n").toByteArray(); val two = ByteArray(70000) { (it * 7).toByte() }; val three = ByteArray(0)
+        val to = f(ByteArray(0)); val token = "ab".repeat(24); Pack.write(to, f(pdf), sha(pdf), listOf(Pack.Source(sha(two), f(two), false), Pack.Source(sha(three), f(three), true)), token, "हमारी किताब\nx", "Asha", "https://x/y")
+        assertTrue(to.readText(Charsets.ISO_8859_1).startsWith("%PDF-1.4") && to.readText(Charsets.ISO_8859_1).endsWith("startxref\n1234\n%%EOF\n"))
+        val i = Pack.read(to)!!; assertEquals(token, i.invite); assertEquals("हमारी किताब x", i.title); assertEquals("Asha", i.name); assertEquals(sha(pdf), i.sha); assertEquals(2, i.parts.size)
+        val out = HashMap<String, java.io.File>(); Pack.unpack(to, i) { s, _ -> f(ByteArray(0)).also { out[s] = it } }; for (b in listOf(pdf, two, three)) assertTrue(out.getValue(sha(b)).readBytes().contentEquals(b))
+        // Only what is wanted; a note without a PDF of its own; an ordinary PDF; damage.
+        out.clear(); Pack.unpack(to, i) { s, _ -> if (s == sha(two)) f(ByteArray(0)).also { out[s] = it } else null }; assertTrue(out.size == 1 && out.getValue(sha(two)).readBytes().contentEquals(two))
+        val own = f(ByteArray(0)); Pack.write(own, f(pdf), null, emptyList(), token, "", "", ""); assertNull(Pack.read(own)!!.sha); Pack.unpack(own, Pack.read(own)!!) { _, _ -> error("nothing in it") }
+        assertNull(Pack.read(f(pdf))); assertNull(Pack.read(f(ByteArray(3)))); assertNull(Pack.read(f(to.readBytes().let { it.copyOfRange(10, it.size) })))
+        val bad = to.readBytes(); bad[500] = 'X'.code.toByte(); val b = f(bad); assertTrue(runCatching { Pack.unpack(b, Pack.read(b)!!) { _, _ -> f(ByteArray(0)) } }.isFailure)
+    }
 }

@@ -37,7 +37,7 @@ enum class Sort(val label: String, val sql: String) {
     MODIFIED("Date modified", "updated DESC"), CREATED("Date created", "created DESC"), TITLE("Title", "title COLLATE NOCASE")
 }
 /** Everything about a note except its ink. */
-class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?, val pages: List<Page>, val view: Int = DOWN, /** The PDF everybody has, when the note is a shared book. */ val book: String? = null)
+class NoteHead(val kind: Int, val paper: Int, val tint: Int, val camera: Camera?, val pages: List<Page>, val view: Int = DOWN, /** 0 one's own, 1 shared and everybody changes only what he made, 2 shared and free. */ val shared: Int = 0)
 
 /**
  * Saves each change the moment it happens, off the main thread and in order.
@@ -126,12 +126,15 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             db.execSQL("CREATE TABLE reply(ask TEXT, at INTEGER, score REAL)"); db.execSQL("CREATE INDEX reply_ask ON reply(ask)")
         }
         if (old < 19) {
-            // Shared books. share: how far the server's changes have been read, and whether the PDF is missing (state 0), here (1), or the note was thrown away on this device (2).
-            // queue: what has changed here and is not on the server yet. place: numbers that put pages in order on every device. mark: fingerprints of PDFs.
             db.execSQL("ALTER TABLE item ADD COLUMN hand TEXT")
-            db.execSQL("CREATE TABLE share(note TEXT PRIMARY KEY, book TEXT UNIQUE, who TEXT, owner TEXT, print TEXT, pages INTEGER, look TEXT, file TEXT, seq INTEGER, state INTEGER)")
             db.execSQL("CREATE TABLE queue(n INTEGER PRIMARY KEY AUTOINCREMENT, note TEXT, what INTEGER, id TEXT, UNIQUE(note, what, id))")
             db.execSQL("CREATE TABLE place(page TEXT PRIMARY KEY, pos REAL)"); db.execSQL("CREATE TABLE print(file TEXT PRIMARY KEY, sha TEXT)")
+        }
+        if (old < 20) {
+            // Shared notes. share: how far the server's changes have been read, and whether its PDF is missing (state 0), all is here (1), or the note was thrown away on this device (2). free: everybody may change everything.
+            // queue: what has changed here and is not on the server yet. place: numbers that put pages in order on every device. print: fingerprints of PDFs.
+            db.execSQL("DROP TABLE IF EXISTS share"); db.execSQL("DELETE FROM queue")
+            db.execSQL("CREATE TABLE share(note TEXT PRIMARY KEY, book TEXT UNIQUE, who TEXT, owner TEXT, free INTEGER, seq INTEGER, state INTEGER)")
         }
         if (old < 18) db.execSQL("CREATE TABLE tag(note TEXT, tag TEXT COLLATE NOCASE, made INTEGER, PRIMARY KEY(note,tag))")
         if (old < 17) {
@@ -198,7 +201,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     private val shot = "substr(text,1,instr(text||'|','|')-1)"
 
     /** The next PDF page ("file#number") or picture nobody has read yet, newest first. Runs on the thread that asks. */
-    fun unread(note: String? = null): String? { val mine = if (note == null) "" else " AND note=?"; return writableDatabase.rawQuery("SELECT pdf||'#'||pdfpage AS src, updated AS at FROM page WHERE deleted=0$mine AND pdf IS NOT NULL AND pdf NOT LIKE '${Styles.MARK}%' AND pdf NOT IN (SELECT file FROM share WHERE state=0) AND pdf||'#'||pdfpage NOT IN (SELECT src FROM seen)" +
+    fun unread(note: String? = null): String? { val mine = if (note == null) "" else " AND note=?"; return writableDatabase.rawQuery("SELECT pdf||'#'||pdfpage AS src, updated AS at FROM page WHERE deleted=0$mine AND pdf IS NOT NULL AND pdf NOT LIKE '${Styles.MARK}%' AND pdf||'#'||pdfpage NOT IN (SELECT src FROM seen)" +
         " UNION ALL SELECT $shot, updated FROM item WHERE deleted=0$mine AND (kind&15)=$IMAGE AND $shot NOT IN (SELECT src FROM seen) ORDER BY at DESC, src LIMIT 1", if (note == null) null else arrayOf(note, note)).use { if (it.moveToFirst()) it.getString(0) else null } }
 
     /** What was read on a page before, line by line. */
@@ -559,10 +562,9 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         val now = System.currentTimeMillis()
         db.beginTransaction()
         try {
-            // What somebody else has made is never removed from here.
-            for (i in removed) db.execSQL("UPDATE item SET deleted=1, updated=? WHERE id=? AND hand IS NULL", arrayOf<Any>(now, i.id))
+            for (i in removed) if (!i.held) db.execSQL("UPDATE item SET deleted=1, updated=? WHERE id=?", arrayOf<Any>(now, i.id))
             for (i in added) put(db, note, i, now)
-            if (sharing(db, note)) { for (i in removed) if (i.by == null) queue(db, note, MARKS, i.id); for (i in added) if (i.by == null) queue(db, note, MARKS, i.id) }
+            if (sharing(db, note)) { for (i in removed) if (!i.held) queue(db, note, MARKS, i.id); for (i in added) if (!i.held) queue(db, note, MARKS, i.id) }
             db.execSQL("UPDATE note SET updated=? WHERE id=?", arrayOf<Any>(now, note))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
@@ -592,18 +594,18 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
 
     /** Reads a note in batches so the first ink shows at once. Callbacks run on the save thread. */
     fun load(note: String, head: (NoteHead) -> Unit, batch: (List<Item>) -> Unit, done: () -> Unit) = io.execute {
-        val db = writableDatabase
+        val db = writableDatabase; var strict = false
         val pages = db.rawQuery("SELECT id,h,paper,tint,pdf,pdfpage,mm,grow FROM page WHERE note=? AND deleted=0 ORDER BY ord", arrayOf(note))
             .all { Page(it.getString(0), it.getDouble(1), it.getInt(2), it.getInt(3), it.getString(4), it.getInt(5), it.getDouble(6), it.getInt(7)) }
-        db.rawQuery("SELECT kind,paper,tint,x,y,scale,view,(SELECT file FROM share WHERE note=note.id AND state<2) FROM note WHERE id=?", arrayOf(note)).use {
+        db.rawQuery("SELECT kind,paper,tint,x,y,scale,view,(SELECT 1+free FROM share WHERE note=note.id AND state<2) FROM note WHERE id=?", arrayOf(note)).use {
             if (it.moveToFirst()) head(NoteHead(it.getInt(0), it.getInt(1), it.getInt(2),
-                if (it.isNull(3)) null else Camera(Big.parse(it.getString(3)), Big.parse(it.getString(4)), it.getDouble(5)), pages, it.getInt(6), it.getString(7)))
+                if (it.isNull(3)) null else Camera(Big.parse(it.getString(3)), Big.parse(it.getString(4)), it.getDouble(5)), pages, it.getInt(6), it.getInt(7).also { n -> strict = n == 1 }))
         }
         db.rawQuery("SELECT id,x,y,scale,z,kind,color,width,pts,page,text,born,hand FROM item WHERE note=? AND deleted=0 ORDER BY z",
             arrayOf(note)).use { c ->
             var list = ArrayList<Item>()
             while (c.moveToNext()) {
-                list.add(item(c))
+                list.add(item(c).apply { held = strict && by != null })
                 if (list.size == 200) { batch(list); list = ArrayList() }
             }
             if (list.isNotEmpty()) batch(list)
@@ -613,10 +615,10 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
 
     // ---------------------------------------------------------------- shared books
 
-    /** A book read with others. [who] is the account on this device that belongs to it; [lacks] means its PDF is not here yet. */
-    class Share(val note: String, val book: String, val who: String, val owner: String, val print: String, val pages: Int, val look: String, val file: String, val seq: Long, val state: Int) { val lacks get() = state == 0; val gone get() = state == 2 }
-    private fun share(c: Cursor) = Share(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getInt(5), c.getString(6), c.getString(7), c.getLong(8), c.getInt(9))
-    private val shareSql = "SELECT note,book,who,owner,print,pages,look,file,seq,state FROM share"
+    /** A note written with others. [who] is the account on this device that belongs to it; [free] means that everybody may change everything; [lacks] that its PDF is not here. */
+    class Share(val note: String, val book: String, val who: String, val owner: String, val free: Boolean, val seq: Long, val state: Int) { val lacks get() = state == 0; val gone get() = state == 2 }
+    private fun share(c: Cursor) = Share(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getInt(4) == 1, c.getLong(5), c.getInt(6))
+    private val shareSql = "SELECT note,book,who,owner,free,seq,state FROM share"
     private fun sharing(db: SQLiteDatabase, note: String) = db.rawQuery("SELECT 1 FROM share WHERE note=? AND state<2", arrayOf(note)).use { it.moveToFirst() }
     private fun queue(db: SQLiteDatabase, note: String, what: Int, id: String) { db.execSQL("INSERT OR REPLACE INTO queue(note,what,id) VALUES(?,?,?)", arrayOf<Any>(note, what, id)); Sync.poke(note) }
 
@@ -637,39 +639,57 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun shares() = line { db -> db.rawQuery(shareSql, null).all(::share) }
     fun shareOf(note: String) = line { db -> db.rawQuery("$shareSql WHERE note=? AND state<2", arrayOf(note)).all(::share).firstOrNull() }
     fun share(note: String, done: (Share?) -> Unit) = ask({ db -> db.rawQuery("$shareSql WHERE note=? AND state<2", arrayOf(note)).all(::share).firstOrNull() }, done)
-    /** The PDFs a note shows, apart from page styles. */
-    fun pdfsOf(note: String, done: (List<String>) -> Unit) = ask({ db -> db.rawQuery("SELECT DISTINCT pdf FROM page WHERE note=? AND deleted=0 AND pdf IS NOT NULL AND pdf NOT LIKE '${Styles.MARK}%'", arrayOf(note)).all { it.getString(0) } }, done)
-    fun printOf(file: String) = line { db -> db.rawQuery("SELECT sha FROM print WHERE file=?", arrayOf(file)).use { if (it.moveToFirst()) it.getString(0) else null } }
+    /** The files a note shows, page styles of one's own included, in the order of its pages. */
+    fun files(note: String) = line { db -> db.rawQuery("SELECT pdf FROM page WHERE note=? AND deleted=0 AND pdf IS NOT NULL GROUP BY pdf ORDER BY MIN(ord)", arrayOf(note)).all { it.getString(0) } }
+    private val PRINT = Regex("[0-9a-f]{64}")
+    /** Files that came from others are named by their print. */
+    private fun sha(db: SQLiteDatabase, file: String) = file.removePrefix(Styles.MARK).takeIf { PRINT.matches(it) } ?: db.rawQuery("SELECT sha FROM print WHERE file=?", arrayOf(file)).use { if (it.moveToFirst()) it.getString(0) else null }
+    fun printOf(file: String) = line { db -> sha(db, file) }
     fun putPrint(file: String, sha: String) = line { db -> db.execSQL("INSERT OR REPLACE INTO print VALUES(?,?)", arrayOf(file, sha)) }
+    /** What a file with this print is called here, whether it has arrived or not. */
+    private fun named(db: SQLiteDatabase, sha: String, style: Boolean) = db.rawQuery("SELECT file FROM print WHERE sha=?", arrayOf(sha)).all { it.getString(0) }.firstOrNull { Styles.own(it) == style && Pdfs.file(context, it).exists() } ?: ((if (style) Styles.MARK else "") + sha)
+    fun named(sha: String, style: Boolean) = line { db -> named(db, sha, style) }
+    /** PDFs that shared notes wait for, by their print. */
+    fun awaited() = line { db -> db.rawQuery("SELECT DISTINCT pdf,note FROM page WHERE deleted=0 AND pdf IS NOT NULL AND note IN (SELECT note FROM share WHERE state<2)", null).all { it.getString(0) to it.getString(1) } }.filter { (f, _) -> !Styles.own(f) && !Pdfs.file(context, f).exists() }
+    /** A file has arrived: what shows it can be read and searched now. */
+    fun fileCame(file: String, name: String) = line { db -> db.execSQL("DELETE FROM seen WHERE src LIKE ?||'#%'", arrayOf(file)); db.execSQL("INSERT OR IGNORE INTO file VALUES(?,?)", arrayOf(file, name)) }
+    /** Notes whose PDFs are all missing wait for them; the others can be opened. */
+    fun sift(note: String) = whole { db -> val l = db.rawQuery("SELECT DISTINCT pdf FROM page WHERE note=? AND deleted=0 AND pdf IS NOT NULL AND pdf NOT LIKE '${Styles.MARK}%'", arrayOf(note)).all { it.getString(0) }
+        db.execSQL("UPDATE share SET state=? WHERE note=? AND state<2", arrayOf<Any>(if (l.isNotEmpty() && l.none { Pdfs.file(context, it).exists() }) 0 else 1, note)) }
 
-    /** A note of one's own becomes a shared book: all of it waits to be sent. */
+    /** A note of one's own becomes a shared one: all of it waits to be sent. */
     fun startShare(s: Share) = whole { db ->
-        db.execSQL("INSERT OR REPLACE INTO share VALUES(?,?,?,?,?,?,?,?,0,1)", arrayOf<Any>(s.note, s.book, s.who, s.owner, s.print, s.pages, s.look, s.file))
+        db.execSQL("INSERT OR REPLACE INTO share VALUES(?,?,?,?,?,0,1)", arrayOf<Any>(s.note, s.book, s.who, s.owner, if (s.free) 1 else 0))
         number(db, s.note, emptyList(), pagesNow(s.note))
         for (id in db.rawQuery("SELECT id FROM item WHERE note=? AND deleted=0 ORDER BY z", arrayOf(s.note)).all { it.getString(0) }) queue(db, s.note, MARKS, id) }
-    /** A book somebody shares with the person here. Its marks are kept up to date although the PDF is still missing. */
-    fun joinShare(s: Share, title: String) = whole { db -> val now = System.currentTimeMillis()
+    /** A note somebody shares with the person here. It is shown once its first pages have arrived. */
+    fun joinShare(s: Share, title: String, kind: Int, paper: Int, tint: Int) = whole { db -> val now = System.currentTimeMillis()
         if (db.rawQuery("SELECT 1 FROM share WHERE book=?", arrayOf(s.book)).use { it.moveToFirst() }) return@whole
-        db.execSQL("INSERT INTO note(id,title,folder,kind,created,updated,imported,view) VALUES(?,?,NULL,$PAGED,?,?,?,$DOWN)", arrayOf<Any>(s.note, title, now, now, now))
-        db.execSQL("INSERT INTO share VALUES(?,?,?,?,?,?,?,?,0,0)", arrayOf<Any>(s.note, s.book, s.who, s.owner, s.print, s.pages, s.look, s.file)); db.execSQL("INSERT OR REPLACE INTO file VALUES(?,?)", arrayOf<Any>(s.file, title)) }
-    fun fileCame(note: String) = whole { db -> db.execSQL("UPDATE share SET state=1 WHERE note=? AND state=0", arrayOf(note)); db.execSQL("UPDATE note SET updated=? WHERE id=?", arrayOf<Any>(System.currentTimeMillis(), note)) }
-    /** The book is no longer shared: what is here stays as a note like any other, and all of it can be changed. */
-    fun endShare(note: String) { val empty = whole { db -> val lacks = db.rawQuery("SELECT 1 FROM share WHERE note=? AND state=0", arrayOf(note)).use { it.moveToFirst() }
-        db.execSQL("DELETE FROM share WHERE note=?", arrayOf(note)); db.execSQL("DELETE FROM queue WHERE note=?", arrayOf(note)); db.execSQL("UPDATE item SET hand=NULL WHERE note=?", arrayOf(note)); lacks }
+        db.execSQL("INSERT INTO note(id,title,folder,kind,created,updated,imported,view,paper,tint,deleted) VALUES(?,?,NULL,?,?,?,0,$DOWN,?,?,$COMING)", arrayOf<Any>(s.note, title, kind, now, now, paper, tint))
+        db.execSQL("INSERT INTO share VALUES(?,?,?,?,?,0,1)", arrayOf<Any>(s.note, s.book, s.who, s.owner, if (s.free) 1 else 0)) }
+    /** The kind of a note, its title, and its paper if it is a canvas. */
+    class Front(val title: String, val kind: Int, val paper: Int, val tint: Int)
+    fun front(note: String) = line { db -> db.rawQuery("SELECT title,kind,paper,tint FROM note WHERE id=?", arrayOf(note)).use { it.moveToFirst(); Front(it.getString(0), it.getInt(1), it.getInt(2), it.getInt(3)) } }
+    /** The note is no longer shared: what is here stays as a note like any other, and all of it can be changed. */
+    fun endShare(note: String) { val empty = whole { db -> val none = db.rawQuery("SELECT 1 FROM note JOIN share ON share.note=note.id WHERE note.id=? AND (state=0 OR deleted=$COMING)", arrayOf(note)).use { it.moveToFirst() }
+        db.execSQL("DELETE FROM share WHERE note=?", arrayOf(note)); db.execSQL("DELETE FROM queue WHERE note=?", arrayOf(note)); db.execSQL("UPDATE item SET hand=NULL WHERE note=?", arrayOf(note)); none }
         if (empty) { purge(note); run("DELETE FROM note WHERE id=?", note) } }
+
+    /** A shared note that was thrown away here may come back. */
+    fun forget(note: String) = whole { db -> db.execSQL("DELETE FROM share WHERE note=? AND state=2", arrayOf(note)) }
 
     /** A part of what waits to be sent. [full] says that there is more. */
     class Parcel(val numbers: List<Long>, val pages: org.json.JSONArray, val marks: org.json.JSONArray, val pictures: List<String>, val full: Boolean)
     fun waitingNow(note: String) = writableDatabase.rawQuery("SELECT COUNT(*) FROM queue WHERE note=?", arrayOf(note)).use { it.moveToFirst(); it.getInt(0) }
     fun sharesNow() = writableDatabase.rawQuery(shareSql, null).all(::share)
-    fun parcel(note: String): Parcel = line { db ->
+    fun parcel(note: String): Parcel = line { db -> val free = db.rawQuery("SELECT free FROM share WHERE note=?", arrayOf(note)).use { it.moveToFirst() && it.getInt(0) == 1 }
         val numbers = ArrayList<Long>(); val pages = org.json.JSONArray(); val marks = org.json.JSONArray(); val pictures = ArrayList<String>(); var size = 0; var full = false
         for ((n, what, id) in db.rawQuery("SELECT n,what,id FROM queue WHERE note=? ORDER BY n LIMIT 301", arrayOf(note)).all { Triple(it.getLong(0), it.getInt(1), it.getString(2)) }) {
             if (numbers.size == 300 || size > 600_000) { full = true; break }
             if (what == PAGES) db.rawQuery("SELECT h,paper,tint,pdf,pdfpage,mm,grow,deleted,(SELECT pos FROM place WHERE page=page.id) FROM page WHERE id=?", arrayOf(id)).use { c -> if (!c.moveToFirst()) return@use
                 val j = org.json.JSONObject().put("i", id); if (c.getInt(7) != 0) j.put("g", true) else { val d = org.json.JSONObject().put("h", c.getDouble(0)).put("paper", c.getInt(1)).put("tint", c.getInt(2)).put("mm", c.getDouble(5)).put("grow", c.getInt(6))
-                    if (c.getString(3) != null && !Styles.own(c.getString(3))) d.put("n", c.getInt(4)); j.put("o", c.getDouble(8)).put("d", d) }; pages.put(j); size += 200 }
-            else db.rawQuery("SELECT id,x,y,scale,z,kind,color,width,pts,page,text,born,hand,deleted FROM item WHERE id=?", arrayOf(id)).use { c -> if (!c.moveToFirst() || c.getString(12) != null) return@use
+                    c.getString(3)?.let { f -> sha(db, f)?.let { p -> d.put("f", p).put(if (Styles.own(f)) "s" else "n", c.getInt(4)) } }; j.put("o", c.getDouble(8)).put("d", d) }; pages.put(j); size += 200 }
+            else db.rawQuery("SELECT id,x,y,scale,z,kind,color,width,pts,page,text,born,hand,deleted FROM item WHERE id=?", arrayOf(id)).use { c -> if (!c.moveToFirst() || !free && c.getString(12) != null) return@use
                 val j = org.json.JSONObject().put("i", id); if (c.getInt(13) != 0) j.put("g", true) else { val i = item(c); val d = android.util.Base64.encodeToString(Wire.pack(i), android.util.Base64.NO_WRAP)
                     if (d.length > 1_900_000) { android.util.Log.w("SYNC", "too large to share: $id"); return@use }; if (i.pictured) pictures.add(Photo.of(i.text ?: "").id); j.put("p", i.page ?: "").put("d", d); size += d.length }; marks.put(j) }
             numbers.add(n)
@@ -690,7 +710,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
                 for (t in listOf("leaf", "maths")) db.execSQL("UPDATE $t SET page=? WHERE page=?", arrayOf(other, id)); db.execSQL("UPDATE page SET id=? WHERE id=?", arrayOf(other, id)) }
             if (j.optBoolean("g")) { db.execSQL("UPDATE page SET deleted=1, updated=? WHERE id=?", arrayOf<Any>(now, id)); moved = true; continue }
             val d = j.getJSONObject("d"); val h = d.optDouble("h", A4_H); if (!(h in 20.0..1e9)) continue
-            putPage(db, note, 1_000_000 + k, Page(id, h, d.optInt("paper"), d.optInt("tint", -1), if (d.has("n")) s.file else null, d.optInt("n").coerceIn(0, maxOf(0, s.pages - 1)), d.optDouble("mm", A4_MM).let { if (it in 10.0..5000.0) it else A4_MM }, d.optInt("grow")), now)
+            putPage(db, note, 1_000_000 + k, Page(id, h, d.optInt("paper"), d.optInt("tint", -1), d.optString("f").takeIf { PRINT.matches(it) }?.let { named(db, it, d.has("s")) }, d.optInt(if (d.has("s")) "s" else "n").coerceAtLeast(0), d.optDouble("mm", A4_MM).let { if (it in 10.0..5000.0) it else A4_MM }, d.optInt("grow")), now)
             db.execSQL("INSERT OR REPLACE INTO place VALUES(?,?)", arrayOf<Any>(id, j.getDouble("o"))); moved = true }
         if (moved) db.rawQuery("SELECT page.id FROM page LEFT JOIN place ON place.page=page.id WHERE note=? AND deleted=0 ORDER BY pos, page.id", arrayOf(note)).all { it.getString(0) }.forEachIndexed { n, id -> db.execSQL("UPDATE page SET ord=? WHERE id=?", arrayOf<Any>(n, id)) }
         val added = ArrayList<Item>(); val gone = HashSet<String>()
@@ -702,9 +722,10 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             if (here && there == note) continue
             val i = Wire.open(id, j.getString("p").ifEmpty { null }, android.util.Base64.decode(j.getString("d"), android.util.Base64.DEFAULT)) ?: continue
             if (i.pictured && !Photos.safe(Photo.of(i.text ?: "").id)) continue
-            i.by = j.getString("h").takeIf { it != me }; put(db, note, i, now); added.add(i) }
+            i.by = j.getString("h").takeIf { it != me }; i.held = !s.free && i.by != null; put(db, note, i, now); added.add(i) }
         db.execSQL("UPDATE share SET seq=? WHERE note=?", arrayOf<Any>(seq, note))
         if (moved || added.isNotEmpty() || gone.isNotEmpty()) db.execSQL("UPDATE note SET updated=? WHERE id=?", arrayOf<Any>(now, note))
+        db.execSQL("UPDATE note SET deleted=0 WHERE id=? AND deleted=$COMING", arrayOf(note))
         News(note, if (moved) pagesNow(note) else null, added, gone) }
     /** Pictures that stand on a shared book but are not on this device. */
     fun lacking(note: String) = line { db -> db.rawQuery("SELECT DISTINCT text FROM item WHERE note=? AND deleted=0 AND hand IS NOT NULL AND (kind&15)=$IMAGE", arrayOf(note)).all { it.getString(0).substringBefore('|') } }.filter { Photos.safe(it) && !Photos.file(it).exists() }
@@ -731,7 +752,9 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         const val DRAFT = 3
         /** Sheets an answer is written on. */
         const val ANSWER = 4
-        private const val VERSION = 19
+        /** A shared note whose first pages are still on their way. */
+        const val COMING = 5
+        private const val VERSION = 20
         /** What the queue holds: pages or marks. */
         const val PAGES = 0; const val MARKS = 1
         @Volatile private var one: Store? = null

@@ -26,14 +26,14 @@ class Tables(private val v: PageView) {
 
     fun add(rows: Int, cols: Int) { v.finishText(); v.unpick(); val s = v.unit; val f = if (v.paged) s.toFloat() else (v.width / PAGE_W).toFloat(); val size = if (v.paged) v.textSize * f else v.textSize * .75f * dp; val g = Grid.new(rows, cols, 910f * f, max(78f * f, size * 1.35f + 2 * Extras.padY(size))); val l = Extras.lay(g, size, v.textColor)
         val (x, y, page) = v.roomFor(45f, l.tops.last() / s.toFloat()); val i = Item(UUID.randomUUID().toString(), x, y, s, v.nextLayer(), TABLE, v.textColor, size, Extras.corners(l), page, g.text(), System.currentTimeMillis()).also { it.mesh = l }
-        v.trade(emptyList(), listOf(i), false); on = i; row = 0; col = 0; v.redraw() }
+        v.trade(emptyList(), listOf(i), false); v.unfold(i); on = i; row = 0; col = 0; v.redraw() }
 
     /** Another content or look for the table in hand, as one step for Undo. */
     fun change(g: Grid, size: Float? = null, color: Int? = null) { val i = on ?: return; if (g.rows.isEmpty() || g.cols.isEmpty()) { delete(); return }; v.trade(listOf(i), listOf(made(i, g, size ?: i.width, color ?: i.color)), false) }
     private fun made(i: Item, g: Grid, size: Float, color: Int): Item { val l = Extras.lay(g, size, color); return i.with(text = g.text(), width = size, color = color, pts = Extras.corners(l)).also { it.mesh = l } }
     /** The same, only shown; [change] or [show] with null ends it. */
     fun show(g: Grid?, size: Float = 0f, color: Int = 0) { val i = on ?: return; live = if (g == null) null else made(i, g, size, color).also(v.scene::place); v.redraw() }
-    fun delete() { val i = on ?: return; on = null; live = null; v.trade(listOf(i), emptyList(), false) }
+    fun delete() { val i = on ?: return; v.fold(i); on = null; live = null; v.trade(listOf(i), emptyList(), false) }
     fun addRow(below: Boolean) { grid?.let { change(it.addRow(row + if (below) 1 else 0)) } }
     fun addColumn(right: Boolean) { val i = on ?: return; change(grid!!.addColumn(col + if (right) 1 else 0, most(i))) }
     fun dropRow() { grid?.let { change(it.dropRow(row)) } }
@@ -72,6 +72,8 @@ class Tables(private val v: PageView) {
     /** Whether the page should leave [i] to this, which draws it with its handles. */
     fun holds(i: Item) = on?.id == i.id
     fun draw(c: Canvas) { val i = now ?: return; val k = v.scene.k(i).toFloat(); val x = v.scene.ox(i).toFloat(); val y = v.scene.oy(i).toFloat(); val (b, ends, marks) = spots(i); if (b.bottom < 0 || b.top > v.height) return
+        // The handles come once all rows are there.
+        val part = v.part(i); if (part < 1f) { Extras.unfold(c, i, x, y, k, part); return }
         Extras.table(c, i, x, y, k, if (typing) row to col else null); if (v.reading) return
         p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * dp; p.color = 0xFF3E7BFA.toInt(); val l = Extras.laid(i); c.drawRoundRect(x + l.lefts[col] * k, y + l.tops[row] * k, x + l.lefts[col + 1] * k, y + l.tops[row + 1] * k, 3 * dp, 3 * dp, p)
         val tone = 0xFFBDB9A6.toInt(); p.strokeWidth = 1.4f * dp; p.color = tone; val gx = b.left - 7 * dp; val gy = b.top - 12 * dp; val r = 5 * dp; c.drawRoundRect(gx - r, gy - r, gx + r, gy + r, 1.6f * dp, 1.6f * dp, p); c.drawLine(gx, gy - r, gx, gy + r, p); c.drawLine(gx - r, gy, gx + r, gy, p)

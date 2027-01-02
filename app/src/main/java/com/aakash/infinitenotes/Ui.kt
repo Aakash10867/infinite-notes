@@ -56,6 +56,23 @@ object Ui {
         RippleDrawable(ColorStateList.valueOf(if (dark) 0x33FFFFFF else 0x22000000), back, round(-1, r))
 }
 
+/**
+ * Google's springs for things that move (Material's motion tokens): how strongly they are damped and how stiff they are.
+ * Set as the curve of an animation, together with [time], the time it takes to come to rest.
+ */
+class Spring(private val damping: Float, stiffness: Float) : android.animation.TimeInterpolator {
+    private val w = kotlin.math.sqrt(stiffness); val time = (6.2f / (damping * w) * 1000).toLong()
+    override fun getInterpolation(f: Float): Float { if (f >= 1f) return 1f; val t = f * time / 1000; val d = w * kotlin.math.sqrt(1 - damping * damping); return 1 - kotlin.math.exp(-damping * w * t) * (kotlin.math.cos(d * t) + damping * w / d * kotlin.math.sin(d * t)) }
+    companion object {
+        /** Small things, parts of the screen, the whole screen; and something that should be noticed. */
+        val FAST = Spring(.9f, 1400f); val MOVE = Spring(.9f, 700f); val LARGE = Spring(.9f, 300f); val LIVELY = Spring(.8f, 380f)
+    }
+}
+/** Comes in by growing to its size. */
+fun View.pop(wait: Long = 0) { alpha = 0f; scaleX = .3f; scaleY = .3f; animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(wait).setDuration(Spring.LIVELY.time).setInterpolator(Spring.LIVELY).withEndAction { animate().startDelay = 0 }.start() }
+/** Comes in from a little below. */
+fun View.rise(wait: Long = 0) { alpha = 0f; translationY = 22 * dp; animate().alpha(1f).translationY(0f).setStartDelay(wait).setDuration(Spring.MOVE.time + 60).setInterpolator(Spring.MOVE).withEndAction { animate().startDelay = 0 }.start() }
+
 val View.dp get() = resources.displayMetrics.density
 fun View.px(v: Number) = (v.toFloat() * dp).toInt()
 
@@ -278,7 +295,7 @@ class Panel private constructor(private val host: FrameLayout, content: View, pr
         }
 
         /** Opens in the bottom right corner over a dimmed screen. */
-        fun corner(host: FrameLayout, content: View, width: Int) = Panel(host, content, 0x99000000.toInt()) {}.apply {
+        fun corner(host: FrameLayout, content: View, width: Int, closed: () -> Unit = {}) = Panel(host, content, 0x99000000.toInt(), closed).apply {
             open(host.px(width), Ui.MENU) { w, h, rw, rh -> floatArrayOf(rw - w - 20 * host.dp, rh - h - 14 * host.dp, rw.toFloat(), rh.toFloat()) }
         }
 

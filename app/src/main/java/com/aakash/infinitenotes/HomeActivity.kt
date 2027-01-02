@@ -117,8 +117,10 @@ class HomeActivity : Activity() {
 
     private var ready = false
     private val heard: () -> Unit = { if (!selecting) refresh() }
-    override fun onPause() { super.onPause(); Sync.ears.remove(heard) }
-    override fun onResume() { super.onResume(); if (!ready) return; refresh(); Sync.ears.add(heard); Sync.come(); Reader.news = { if (where is Where.Search && !selecting) refresh() }; Reader.catchUp(applicationContext); Lecture.catchUp(applicationContext); Speech.catchUp(applicationContext) }
+    override fun onPause() { super.onPause(); Sync.ears.remove(heard); window.decorView.removeCallbacks(beat) }
+    /** While the library is open, a note somebody shares appears by itself. */
+    private val beat: Runnable = object : Runnable { override fun run() { Sync.come(); window.decorView.removeCallbacks(this); window.decorView.postDelayed(this, 10_000) } }
+    override fun onResume() { super.onResume(); if (!ready) return; refresh(); Sync.ears.add(heard); beat.run(); Reader.news = { if (where is Where.Search && !selecting) refresh() }; Reader.catchUp(applicationContext); Lecture.catchUp(applicationContext); Speech.catchUp(applicationContext) }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (ready) incoming(i) }
 
     /** "Open with" or "Share to" from another app. */
@@ -469,17 +471,21 @@ class HomeActivity : Activity() {
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
         if (result == RESULT_OK) Export.placed(this, code, data)
-        if (code == 1 && result == RESULT_OK) data?.data?.let { if (wanted) look(it, true) else import(it) }; if (code == 1) wanted = false
+        if (code == 1 && result == RESULT_OK) data?.data?.let { look(it, wanted) { import(it) } }; if (code == 1) wanted = false
     }
 
     /** A PDF from another app is only shown. It becomes a note when the person says so. */
-    private fun look(uri: Uri, only: Boolean = false) {
-        // It may be a book that somebody shared with the person here.
-        if (!Net.signed && !only) { read(uri); return }
-        val turn = android.widget.ProgressBar(this); root.addView(turn, FrameLayout.LayoutParams(px(44), px(44), Gravity.CENTER))
+    private fun look(uri: Uri, only: Boolean = false, otherwise: () -> Unit = { read(uri) }) {
+        val turn = android.widget.ProgressBar(this).apply { pop(250) }; root.addView(turn, FrameLayout.LayoutParams(px(44), px(44), Gravity.CENTER))
         kotlin.concurrent.thread { val f = java.io.File(cacheDir, "came-${System.nanoTime()}.pdf")
-            val note = runCatching { contentResolver.openInputStream(uri)!!.use { a -> f.outputStream().use { a.copyTo(it) } }; Sync.claim(f) }.onFailure { android.util.Log.w("SYNC", "claim", it) }.getOrNull(); f.delete()
-            runOnUiThread { root.removeView(turn); if (note == null && only) Toast.makeText(this, "This isn't the same book", Toast.LENGTH_LONG).show() else if (note == null) read(uri) else startActivity(Intent(this, MainActivity::class.java).putExtra("note", note).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) } } }
+            val got = runCatching { contentResolver.openInputStream(uri)!!.use { a -> f.outputStream().use { a.copyTo(it) } }; Pack.read(f) to if (Pack.read(f) == null) Sync.expected(f) else null }.onFailure { android.util.Log.w("SYNC", "file", it) }.getOrNull(); val i = got?.first; val note = got?.second?.note
+            if (i == null) f.delete()
+            runOnUiThread { root.removeView(turn); when {
+                i != null -> Together(this, root).welcome(f, i, otherwise) { enter(it) }
+                note != null -> enter(note); only -> Toast.makeText(this, "This isn't the file", Toast.LENGTH_LONG).show(); else -> otherwise() } } } }
+    /** Into a shared note that has just arrived. It grows out of the middle, where its card was. */
+    private fun enter(note: String) { val own = getSystemService(android.app.ActivityManager::class.java).appTasks.any { runCatching { it.taskInfo.taskId == taskId }.getOrDefault(false) }; refresh()
+        startActivity(Intent(this, MainActivity::class.java).putExtra("note", note).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or if (own) 0 else Intent.FLAG_ACTIVITY_NEW_TASK), ActivityOptions.makeScaleUpAnimation(root, root.width / 4, root.height / 4, root.width / 2, root.height / 2).toBundle()); if (!own) finish() }
     private fun read(uri: Uri) { val id = UUID.randomUUID().toString(); val own = getSystemService(android.app.ActivityManager::class.java).appTasks.any { runCatching { it.taskInfo.taskId == taskId }.getOrDefault(false) }
         store.background {
             val note = runCatching { val file = Pdfs.file(this, id)

@@ -86,6 +86,11 @@ object Extras {
         for (r in l.texts.indices) for (q in l.texts[r].indices) { if (skip != null && skip.first == r && skip.second == q) continue; val t = l.texts[r][q]; if (t.text.isEmpty()) continue; c.save(); c.translate(l.lefts[q] + padX(s), l.tops[r] + (l.tops[r + 1] - l.tops[r] - t.height) / 2); t.draw(c); c.restore() }
         c.restore() }
 
+    /** A table that is opening: its rows slide out from under each other, one after the other. [part] goes from 0 to 1. */
+    fun unfold(c: Canvas, i: Item, x: Float, y: Float, k: Float, part: Float) { if (part >= 1f) { table(c, i, x, y, k); return }; val l = laid(i); val rows = l.tops.size - 1; val n = minOf(rows, 8); val lag = .55f / n; val w = l.lefts.last() * k; val m = 3 * k.coerceAtLeast(1f)
+        for (b in 0 until n) { val q = ((part - b * lag) / (1 - (n - 1) * lag)).coerceIn(0f, 1f).let { 1 - (1 - it) * (1 - it) * (1 - it) }; if (q <= 0f) continue; val t = l.tops[b * rows / n] * k; val e = l.tops[(b + 1) * rows / n] * k; val high = e - t
+            c.save(); c.clipRect(x - m, y + t - (if (b == 0) m else 0f), x + w + m, y + e + if (b == n - 1) m else 0f); c.saveLayerAlpha(x - m, y + t - m, x + w + m, y + e + m, (q * 255).toInt()); table(c, i, x, y - (1 - q) * high * .7f, k); c.restore(); c.restore() } }
+
     /** Any of the three, where it lies on the page. */
     fun draw(c: Canvas, i: Item, x: Float, y: Float, k: Float) = when { i.taped -> tape(c, i.pts, i.width, i.color, pattern(i), x, y, k, unit(i)); i.sticky -> icon(c, i, x, y, k); else -> table(c, i, x, y, k) }
     fun peeled(c: Canvas, i: Item, x: Float, y: Float, k: Float) = tape(c, i.pts, i.width, i.color, pattern(i), x, y, k, unit(i), 46)

@@ -33,15 +33,24 @@ class Memos(private val v: PageView) {
         if (v.paged) { val s = v.camera.scale; val a = ((v.leftOf(i.page) - (v.camera.x - Big.ZERO)) * s).toFloat(); val b = a + (PAGE_W * s).toFloat(); val g = (13 * s).toFloat(); l = l.coerceIn(a + g, max(a + g, b - g - w)); val page = v.stack!!.pages.find { it.id == i.page }; if (page != null) { val top = ((v.topOf(i.page) - (v.camera.y - Big.ZERO)) * s).toFloat(); t = t.coerceIn(top, max(top, top + (page.h * s).toFloat() - h)) } }
         return RectF(l + dx, t + dy, l + dx + w, t + dy + h) }
 
-    fun open(i: Item) { v.finishText(); v.unpick(); open = i; live = null; dx = 0f; dy = 0f; v.redraw(); v.onChange() }
-    fun close() { if (open == null) return; if (typing != null) v.finishText(); open = null; live = null; v.redraw(); v.onChange() }
+    fun open(i: Item) { v.finishText(); v.unpick(); val again = last?.takeIf { it.born == i.born }; last = null; open = i; live = null; dx = 0f; dy = 0f; move(if (again != null) at else 0f, 1f, Spring.LIVELY); v.redraw(); v.onChange() }
+    /** It goes back into its icon. */
+    fun close() { val i = open ?: return; if (typing != null) v.finishText(); val now = open ?: i; lastBox = box(); last = now; thrown = false; open = null; live = null; move(at, 0f, Spring.MOVE) { last = null }; v.redraw(); v.onChange() }
+    /** Another note is opened: nothing is left to see of this one. */
+    fun drop() { motion?.cancel(); motion = null; last = null; if (open != null) { if (typing != null) v.finishText(); open = null; live = null }; at = 1f }
+
+    /** How far the note has come out of its icon, and the one that is on its way back or being thrown away. */
+    private var at = 1f; private var motion: android.animation.ValueAnimator? = null; private var last: Item? = null; private var lastBox: RectF? = null; private var thrown = false
+    fun holds(i: Item) = open?.id == i.id || last?.id == i.id
+    private fun move(from: Float, to: Float, s: Spring, end: () -> Unit = {}) { motion?.cancel(); at = from; motion = android.animation.ValueAnimator.ofFloat(from, to).apply { duration = s.time; interpolator = s; addUpdateListener { at = it.animatedValue as Float; v.redraw() }
+        addListener(object : android.animation.AnimatorListenerAdapter() { var off = false; override fun onAnimationCancel(a: android.animation.Animator) { off = true }; override fun onAnimationEnd(a: android.animation.Animator) { if (!off) { motion = null; end(); v.redraw() } } }); start() } }
     /** Something replaced items on the page: Undo, or this note's own change. */
     fun follow(gone: List<Item>, new: List<Item>) { val i = open ?: return; if (gone.none { it.id == i.id }) return; open = new.firstOrNull { it.sticky && it.born == i.born }; live = null; if (open == null) v.onChange() }
 
-    private fun change(m: Memo) { val i = open ?: return; if (i.by != null) { live = null; v.redraw(); return }; val new = i.with(text = m.text()).also { it.mesh = m }; live = null; v.trade(listOf(i), listOf(new), false) }
+    private fun change(m: Memo) { val i = open ?: return; if (i.held) { live = null; v.redraw(); return }; val new = i.with(text = m.text()).also { it.mesh = m }; live = null; v.trade(listOf(i), listOf(new), false) }
     fun tint(n: Int) { memo?.let { change(it.with(tint = n)) } }
     val tint get() = memo?.tint ?: 0
-    fun delete() { val i = open ?: return; if (i.by != null) return; open = null; v.trade(listOf(i), emptyList(), false) }
+    fun delete() { val i = open ?: return; if (i.held) return; lastBox = box(); last = i; thrown = true; move(1f, 0f, Spring.MOVE) { last = null }; open = null; v.trade(listOf(i), emptyList(), false) }
 
     /** A new note at this point of the screen, opened at once. */
     fun add(x: Float, y: Float) { v.finishText(); v.unpick(); val s = v.unit; val u = if (v.paged) 1f else (v.width / PAGE_W / s).toFloat(); val side = 49f * u * s.toFloat(); val m = Memo(0, 584f * u * s.toFloat(), 584f * u * s.toFloat(), emptyList()); val (px, py, page) = v.placeAt(x, y, side / s)
@@ -56,11 +65,11 @@ class Memos(private val v: PageView) {
     fun touch(e: MotionEvent, writes: Boolean, erases: Boolean): Boolean { val b = box() ?: return false; val x = e.x; val y = e.y
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downX = x; downY = y; lastX = x; lastY = y; grip = Grip.NONE
-                if (!b.contains(x, y)) { if (open!!.by == null && b.top - 26 * dp < y && y <= b.top && kotlin.math.abs(x - b.centerX()) < 50 * dp) { grip = Grip.MOVE; return true }; close(); grip = Grip.TAP; downX = -1f; return true }
+                if (!b.contains(x, y)) { if (!open!!.held && b.top - 26 * dp < y && y <= b.top && kotlin.math.abs(x - b.centerX()) < 50 * dp) { grip = Grip.MOVE; return true }; close(); grip = Grip.TAP; downX = -1f; return true }
                 if (v.typing && typing != null) v.finishText()
                 if (hypot(x - small(b)[0], y - small(b)[1]) < 21 * dp) { close(); downX = -1f; grip = Grip.TAP; return true }
                 // Somebody else's note is only read.
-                if (open!!.by != null) { downX = -1f; grip = Grip.TAP; return true }
+                if (open!!.held) { downX = -1f; grip = Grip.TAP; return true }
                 if (hypot(x - dots(b)[0], y - dots(b)[1]) < 21 * dp) { downX = -1f; grip = Grip.TAP; val d = dots(b); onMenu(RectF(d[0] - 8 * dp, d[1] - 8 * dp, d[0] + 8 * dp, d[1] + 8 * dp)); return true }
                 if (y > b.bottom - 22 * dp && kotlin.math.abs(x - b.centerX()) < 60 * dp) { grip = Grip.TALL; live = memo; return true }
                 if (y < b.top + 50 * dp) { grip = Grip.MOVE; return true }
@@ -96,7 +105,16 @@ class Memos(private val v: PageView) {
     // ---- drawing it
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG); private val m = android.graphics.Matrix()
-    fun draw(c: Canvas) { val i = open ?: return; val b = box() ?: return; val k = k(i); val memo = memo!!; val tint = Memo.TINTS[memo.tint.coerceIn(0, 3)]
+    fun draw(c: Canvas) {
+        last?.let { i -> val b = lastBox ?: return@let; v.scene.place(i); val q = at.coerceIn(0f, 1f)
+            // Thrown away it shrinks where it is; closed it goes back to where it came from.
+            if (thrown) { c.saveLayerAlpha(null, (q * 255).toInt()); val s = .7f + .3f * q; c.scale(s, s, b.centerX(), b.centerY()); sheet(c, i, Extras.memo(i), b); c.restore() } else from(c, i, Extras.memo(i), b) }
+        val i = open ?: return; val b = box() ?: return; if (motion != null) from(c, i, memo!!, b) else sheet(c, i, memo!!, b) }
+    /** Between the icon and the full note: the one turns into the other. */
+    private fun from(c: Canvas, i: Item, m: Memo, b: RectF) { val k = k(i); val x = v.scene.ox(i).toFloat(); val y = v.scene.oy(i).toFloat(); val s = i.pts.x[1] * k; fun mix(a: Float, z: Float) = a + (z - a) * at; val l = mix(x, b.left); val t = mix(y, b.top); val sx = mix(s / b.width(), 1f).coerceAtLeast(.01f); val sy = mix(s / b.height(), 1f).coerceAtLeast(.01f); val seen = (at * 3.2f).coerceIn(0f, 1f)
+        if (seen < 1f) { c.saveLayerAlpha(null, ((1 - seen) * 255).toInt()); Extras.icon(c, i, x, y, k); c.restore() }
+        c.saveLayerAlpha(null, (seen * 255).toInt()); c.translate(l, t); c.scale(sx, sy); c.translate(-b.left, -b.top); sheet(c, i, m, b); c.restore() }
+    private fun sheet(c: Canvas, i: Item, memo: Memo, b: RectF) { val k = k(i); val tint = Memo.TINTS[memo.tint.coerceIn(0, 3)]
         p.style = Paint.Style.FILL; p.color = 0x22000000; c.drawRect(b.left, b.top + 3 * dp, b.right + 1 * dp, b.bottom + 4 * dp, p); p.color = tint; c.drawRect(b, p)
         c.save(); c.clipRect(b); contents(c, memo, b.left, b.top, k, hidden); c.restore()
         // The strip of tape it hangs from.

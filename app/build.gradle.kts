@@ -10,7 +10,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "3.0"
+        versionName = "3.0.1"
         // Where shared books are kept. These are public names, not keys: the server itself decides who may see what.
         fun text(name: String, value: String) = buildConfigField("String", name, "\"$value\"")
         text("SHARED_URL", providers.gradleProperty("shared.url").getOrElse(""))

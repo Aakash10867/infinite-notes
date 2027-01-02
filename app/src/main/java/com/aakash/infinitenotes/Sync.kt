@@ -3,15 +3,11 @@ package com.aakash.infinitenotes
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Matrix
-import android.graphics.pdf.PdfRenderer
+import com.aakash.infinitenotes.core.*
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
 import android.os.Looper
-import android.os.ParcelFileDescriptor
-import android.util.Base64
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,14 +19,13 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
-import kotlin.math.abs
 
 /**
  * Keeps shared books the same everywhere. What changes here waits in a queue in the database and is sent as soon as
  * there is internet; what others did is fetched every few seconds while the book is open, and whenever the library is shown.
  */
 object Sync {
-    class Book(val id: String, val owner: String, val title: String, val print: String, val pages: Int, val look: String, val members: List<Person>)
+    class Book(val id: String, val owner: String, val title: String, val kind: Int, val free: Boolean, val paper: Int, val tint: Int, val members: List<Person>)
     enum class State { FINE, SENDING, OFFLINE, OUT }
 
     private lateinit var app: Context
@@ -53,11 +48,11 @@ object Sync {
         runCatching { app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { slow = 0; come() } }) } }
 
     private fun read(j: JSONObject) { self = Person.of(j.getJSONObject("me")); people = list(j.getJSONArray("people")).map(Person::of)
-        books = list(j.getJSONArray("books")).map { b -> Book(b.getString("id"), b.getString("owner"), b.getString("title"), b.getString("print"), b.getInt("pages"), b.optString("look"), list(b.optJSONArray("members") ?: JSONArray()).map(Person::of)) } }
+        books = list(j.getJSONArray("books")).map { b -> Book(b.getString("id"), b.getString("owner"), b.getString("title"), b.getInt("kind"), b.getBoolean("free"), b.getInt("paper"), b.getInt("tint"), list(b.optJSONArray("members") ?: JSONArray()).map(Person::of)) } }
     private fun list(a: JSONArray) = (0 until a.length()).map { a.getJSONObject(it) }
     fun person(id: String?) = self?.takeIf { it.id == id } ?: people.find { it.id == id } ?: books.firstNotNullOfOrNull { b -> b.members.find { it.id == id } }
     fun book(id: String?) = books.find { it.id == id }
-    /** The others who read a book. */
+    /** The others who have a note. */
     fun others(book: String?) = book(book)?.members?.filter { it.id != Net.me } ?: emptyList()
 
     // ---- the rounds
@@ -83,7 +78,7 @@ object Sync {
 
     /** Asks for people and books, and brings every shared book up to date. */
     fun come() { if (!::app.isInitialized || !Net.signed) return; synchronized(asked) { if (!asked.add("*")) return }
-        work.execute { synchronized(asked) { asked.remove("*") }; run { hello(); for (s in store.shares()) if (!s.gone && s.note != open) round(s.note); find() } } }
+        work.execute { synchronized(asked) { asked.remove("*") }; run { hello(); for (s in store.shares()) if (!s.gone && s.note != open) round(s.note) } } }
 
     private fun run(f: () -> Unit) {
         try { if (!Net.signed) throw SignedOut(); f(); slow = 0; state = State.FINE }
@@ -97,7 +92,7 @@ object Sync {
         prefs.edit().putString("hello", j.toString()).apply(); read(j); var new = false
         val had = store.shares()
         // Books others have shared with the person here. One that was thrown away on this device stays away.
-        for (b in books) if (had.none { it.book == b.id }) { store.joinShare(Store.Share(UUID.randomUUID().toString(), b.id, me, b.owner, b.print, b.pages, b.look, UUID.randomUUID().toString(), 0, 0), b.title); new = true }
+        for (b in books) if (had.none { it.book == b.id }) { store.joinShare(Store.Share(UUID.randomUUID().toString(), b.id, me, b.owner, b.free, 0, 1), b.title, b.kind, b.paper, b.tint); new = true }
         for (s in had) if (s.who == me && !s.gone && books.none { it.id == s.book }) { ended(s.note); new = true }
         if (new) Log.i("SYNC", "books: ${books.size}"); tell() }
 
@@ -110,12 +105,16 @@ object Sync {
         var more = true
         while (more) {
             val s = store.shareOf(note) ?: return; val me = Net.me ?: throw SignedOut(); if (s.who != me) return
+            for (f in store.files(note)) printed(f)
             val out = store.parcel(note); if (out.numbers.isNotEmpty() && out.full) state = State.SENDING
             for (p in out.pictures.distinct()) send(s.book, p)
             val r = Net.ask("sync", "p_book" to s.book, "p_since" to s.seq, "p_pages" to out.pages, "p_marks" to out.marks)
             if (r.optBoolean("gone")) { ended(note); return }
             val news = store.take(note, me, out, r.getLong("seq"), r.getJSONArray("pages"), r.getJSONArray("marks"))
             if (out.numbers.isNotEmpty() || news.any) Log.i("SYNC", "sent ${out.numbers.size}, got ${news.added.size} marks, ${news.gone.size} gone, pages ${news.pages?.size}")
+            if (news.pages != null) { store.sift(note); tell() }
+            // Somebody has come in, or left.
+            if (r.optInt("people") != (book(s.book)?.members?.size ?: 0)) hello()
             if (news.any) { news.added.forEach { runCatching { Ink.shape(it) } }; main.post { onNews(news) } }
             if (news.added.any { it.pictured } || first.add(note)) fetch(s.book, note)
             more = out.full || r.optBoolean("more")
@@ -140,36 +139,48 @@ object Sync {
     // ---- recognising a book
 
     fun print(f: File): String { val d = MessageDigest.getInstance("SHA-256"); val b = ByteArray(1 shl 16); f.inputStream().use { i -> while (true) { val n = i.read(b); if (n < 0) break; d.update(b, 0, n) } }; return d.digest().joinToString("") { "%02x".format(it) } }
-    private fun printed(file: String) = store.printOf(file) ?: print(Pdfs.file(app, file)).also { store.putPrint(file, it) }
+    private fun printed(file: String): String? = store.printOf(file) ?: Pdfs.file(app, file).takeIf { it.exists() }?.let { f -> print(f).also { store.putPrint(file, it) } }
 
-    private const val LW = 32; private const val LH = 44
-    /** Number of pages, and five of them as tiny grey pictures. Apps on the way may change a file without changing how it looks. */
-    private fun look(f: File): Pair<Int, ByteArray> = PdfRenderer(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)).use { d ->
-        val n = d.pageCount; val out = ByteArrayOutputStream()
-        for (k in 0 until 5) d.openPage((n - 1) * k / 4).use { p -> val b = Bitmap.createBitmap(LW * 8, LH * 8, Bitmap.Config.ARGB_8888); Canvas(b).drawColor(-1); p.render(b, null, Matrix().apply { setScale(LW * 8f / p.width, LH * 8f / p.height) }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-            val px = IntArray(b.width * b.height); b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
-            for (y in 0 until LH) for (x in 0 until LW) { var s = 0; for (v in 0 until 8) for (u in 0 until 8) s += px[(y * 8 + v) * b.width + x * 8 + u] shr 8 and 255; out.write(s / 64) } }
-        n to out.toByteArray() }
-    /** The same pages, by eye. Strict: pages of two books printed alike still differ by far more. */
-    private fun alike(a: ByteArray, b: ByteArray): Boolean { if (a.size != b.size || a.isEmpty()) return false; val one = LW * LH; var diff = 0L; for (k in a.indices) diff += abs((a[k].toInt() and 255) - (b[k].toInt() and 255))
-        // Nearly empty pages prove nothing.
-        val ink = a.sumOf { (255 - (it.toInt() and 255)).toLong() }; return ink > one * 5L && diff * 25 < ink }
+    /** What came of a file from another app: the note it opens, or why it opens none. Both null: it is an ordinary PDF. */
+    class Arrival(val note: String?, val trouble: String? = null, val shut: Boolean = false)
+    /** A PDF that no invitation came with, but that a shared note here is waiting for. Not for the main thread. */
+    fun expected(f: File): Arrival { val l = store.awaited(); if (l.isEmpty()) return Arrival(null); val sha = print(f); val (file, note) = l.find { it.first == sha } ?: return Arrival(null); val part = File(Pdfs.file(app, file).path + ".part"); f.copyTo(part, true); if (!part.renameTo(Pdfs.file(app, file))) throw IOException("no room"); came(file, sha, f.name, listOf(note)); return Arrival(note) }
+    private fun came(file: String, sha: String, name: String, notes: List<String>) { store.putPrint(file, sha); store.fileCame(file, name.removeSuffix(".pdf")); for (n in notes) store.sift(n); main.post { notes.forEach { onFile(it) } }; tell() }
+    /** A PDF of this note has just arrived. */
+    var onFile: (String) -> Unit = {}
+
+    /** Goes through the door an invitation opens, and takes the files it brought. Whoever belongs to the note already only takes the files. */
+    fun enter(f: File, i: Pack.Info, done: (Arrival) -> Unit) { var got: Arrival? = null
+        task({ t -> done(got ?: Arrival(null, t)) }) {
+            // Only files for a note that is here already: no door to go through.
+            val wait = store.awaited(); val mine = wait.filter { (n, _) -> n == i.sha || i.parts.any { it.sha == n } }
+            if (mine.isNotEmpty()) { Pack.unpack(f, i) { sha, _ -> if (mine.any { it.first == sha }) Pdfs.file(app, sha) else null }; for ((n, l) in mine.groupBy({ it.first }, { it.second })) came(n, n, i.title, l); got = Arrival(mine.first().second); return@task null }
+            val r = Net.ask("join_note", "p_token" to i.invite)
+            if (r.optBoolean("used")) { got = Arrival(null, "Somebody else has used this invitation", true); return@task null }; if (r.optBoolean("wrong")) { got = Arrival(null, "This invitation is no longer open", true); return@task null }
+            val id = r.getString("book"); val came = ArrayList<Pair<String, String>>()
+            Pack.unpack(f, i) { sha, style -> val name = store.named(sha, style); val to = Pdfs.file(app, name); if (to.exists()) null else to.also { came.add(name to sha) } }
+            for ((n, sha) in came) { store.putPrint(n, sha); store.fileCame(n, i.title) }
+            hello(); val s = store.shares().find { it.book == id } ?: return@task "That didn't work"
+            // Thrown away here before, and now wanted again.
+            val note = if (!s.gone) s.note else { store.forget(s.note); hello(); store.shares().first { it.book == id }.note }
+            store.trash(note, false); round(note); store.sift(note); Log.i("SYNC", "came in, with ${came.size} files"); main.post { onFile(note) }; tell(); got = Arrival(note); null } }
 
     /**
-     * A PDF that came from another app: the note of the shared book it belongs to, or null. The file counts only if
-     * somebody has shared that book with the person here; having the same PDF lets nobody in. May ask the server; not for the main thread.
+     * The file that is sent: the whole PDF of the note with an invitation in it. A note with a PDF in it is that PDF, one that is
+     * written by hand becomes one. [drawn] makes that on its own thread.
      */
-    fun claim(f: File): String? {
-        val all = store.shares(); if (!Net.signed && all.isEmpty()) return null
-        val sha = print(f); fun here() = store.shares().filter { it.print == sha && !it.gone && (it.state == 1 || it.who == Net.me) }.let { l -> l.lastOrNull { it.lacks } ?: l.lastOrNull() }
-        var s = here(); if (s == null && Net.signed && System.currentTimeMillis() - met > 10_000) { runCatching { work.submit { run { hello() } }.get(7, TimeUnit.SECONDS) }; s = here() }
-        if (s == null) { val open = store.shares().filter { it.lacks && it.who == Net.me && it.look.isNotEmpty() }; if (open.isNotEmpty()) runCatching { val (n, l) = look(f); s = open.find { it.pages == n && alike(Base64.decode(it.look, Base64.DEFAULT), l) }; if (s != null) Log.i("SYNC", "known by its look") } }
-        val t = s ?: return null
-        if (t.lacks) give(t, f, sha); return t.note }
-    private fun give(s: Store.Share, f: File, sha: String) { val to = Pdfs.file(app, s.file); val part = File(to.path + ".part"); f.copyTo(part, true); if (!part.renameTo(to)) throw IOException("no room"); store.putPrint(s.file, sha); store.fileCame(s.note); Log.i("SYNC", "the book is here"); poke(s.note); tell() }
-    /** A PDF that lies in another note on this device already needn't be sent. */
-    private fun find() { val open = store.shares().filter { it.lacks && it.who == Net.me }; if (open.isEmpty()) return
-        for (f in Pdfs.file(app, "x").parentFile!!.listFiles() ?: return) { if (f.extension != "pdf" || Styles.own(f.name)) continue; val sha = printed(f.nameWithoutExtension); open.filter { it.print == sha }.forEach { s -> if (store.shares().any { it.note == s.note && it.lacks }) give(s, f, sha) } } }
+    fun wrap(note: String, drawn: (String, (File?) -> Unit) -> Unit, done: (File?, String?) -> Unit) { var out: File? = null
+        task({ done(out, it) }) {
+            val s = begin(note); // Only the owner lets people in. What somebody else sends carries files for those who are in already.
+            val invite = if (s.owner == Net.me) Net.call("invite_new", "p_book" to s.book) as String else "0".repeat(48); val front = store.front(note); val all = store.files(note).filter { Pdfs.file(app, it).exists() }; val own = all.firstOrNull { !Styles.own(it) }
+            val base: File; if (own != null) base = Pdfs.file(app, own) else { val wait = java.util.concurrent.CountDownLatch(1); var made: File? = null; drawn(note) { made = it; wait.countDown() }; wait.await(120, TimeUnit.SECONDS); val m = made ?: return@task "This note couldn't be turned into a file"; base = File(app.cacheDir, "drawn-${System.nanoTime()}.pdf"); m.copyTo(base, true) }
+            val to = File(Export.folder(app), front.title.replace(Regex("[^\\p{L}\\p{M}\\p{N} ._-]+"), " ").trim().take(80).ifEmpty { "Note" } + ".pdf")
+            try { Pack.write(to, base, own?.let { printed(it) }, all.filter { it != own }.map { Pack.Source(printed(it)!!, Pdfs.file(app, it), Styles.own(it)) }, invite, front.title, self?.name ?: "", self?.picture ?: "") } finally { if (own == null) base.delete() }
+            out = to; poke(note); null } }
+    /** Makes a note of one's own a shared one, unless it is already. With a PDF in it everybody changes only his own marks, otherwise all is everybody's. */
+    private fun begin(note: String): Store.Share { store.shareOf(note)?.let { return it }; val me = Net.me ?: throw SignedOut(); val front = store.front(note); val files = store.files(note); for (f in files) printed(f); val free = files.all { Styles.own(it) }
+        val id = Net.call("note_new", "p_title" to front.title, "p_kind" to front.kind, "p_free" to free, "p_paper" to front.paper, "p_tint" to front.tint) as String
+        return Store.Share(note, id, me, me, free, 0, 1).also { store.startShare(it); hello() } }
 
     // ---- what a person does. Each answers on the main thread, with null when it worked or else with what to say.
 
@@ -177,21 +188,12 @@ object Sync {
 
     fun entered(done: (String?) -> Unit) = task(done) { hello(); state = State.FINE; come(); null }
     fun leaveAccount() { rest(); Net.signOut(); prefs.edit().clear().apply(); people = emptyList(); books = emptyList(); self = null; first.clear(); state = State.OUT; tell() }
-    fun code(done: (String?, String?) -> Unit) { var c: String? = null; task({ done(c, it) }) { c = Net.ask("code_new").getString("code"); null } }
-    /** Looks whether somebody has used the code. */
-    fun look() = work.execute { runCatching { hello() } }
-    fun use(code: String, done: (Person?, String?) -> Unit) { var p: Person? = null; task({ done(p, it) }) { val r = Net.ask("code_use", "p_code" to code)
-        if (r.has("person")) { p = Person.of(r.getJSONObject("person")); hello(); null } else if (r.optBoolean("wait")) "Too many tries. Wait 15 minutes" else if (r.optBoolean("own")) "This is your own code" else "This code isn't right, or it is too old" } }
     fun untie(who: String, done: (String?) -> Unit) = task(done) { Net.call("untie", "p_who" to who); hello(); null }
 
-    /** Makes the book in this note a shared one, if it isn't yet, and lets [who] in. */
-    fun invite(note: String, file: String, title: String, who: String?, done: (String?) -> Unit) = task(done) {
-        val me = Net.me ?: throw SignedOut(); var s = store.shareOf(note)
-        if (s == null) { val f = Pdfs.file(app, file); val sha = printed(file); val (n, l) = look(f); val look = Base64.encodeToString(l, Base64.NO_WRAP)
-            val id = Net.call("book_new", "p_title" to title.ifEmpty { "Book" }, "p_print" to sha, "p_pages" to n, "p_look" to look) as String
-            s = Store.Share(note, id, me, me, sha, n, look, file, 0, 1); store.startShare(s) }
-        if (who != null) Net.call("invite", "p_book" to s.book, "p_who" to who)
-        hello(); poke(note); null }
+    /** Lets somebody in who is known already: the note appears in their library by itself. */
+    fun invite(note: String, who: String, done: (String?) -> Unit) = task(done) { val s = begin(note); Net.call("invite", "p_book" to s.book, "p_who" to who); hello(); round(note); null }
+    /** Whether somebody who was let in still has to be sent a PDF. */
+    fun needsFile(note: String, done: (Boolean) -> Unit) = work.execute { val yes = runCatching { store.files(note).any { !Styles.own(it) } }.getOrDefault(false); main.post { done(yes) } }
     fun end(note: String, done: (String?) -> Unit) = task(done) { store.shareOf(note)?.let { s -> Net.call("leave", "p_book" to s.book); ended(note); hello() }; null }
 
     /** For tests: waits until everything asked for so far is done. */

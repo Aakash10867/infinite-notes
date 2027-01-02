@@ -28,6 +28,10 @@ class Pdfs(private val context: Context, private val ready: () -> Unit) {
         private set
     @Volatile private var wanted = 0
 
+    private val gone = HashMap<String, Boolean>()
+    /** The file isn't on this device. */
+    fun lacks(p: Page) = gone.getOrPut(p.pdf!!) { !file(context, p.pdf).exists() }
+
     fun page(p: Page, width: Int): Bitmap? {
         val key = "${p.pdf}/${p.pdfPage}/$width"
         whole.get(key)?.let { return it }
