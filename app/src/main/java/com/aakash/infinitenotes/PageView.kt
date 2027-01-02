@@ -469,12 +469,12 @@ class PageView(context: Context, private val store: Store) :
     // ---- what comes from others
 
     private val late = ArrayList<Store.News>()
-    private val catchUp = Runnable { while (late.isNotEmpty()) { if (busy) { again(); break }; merge(late.removeAt(0)) } }
+    private val catchUp = Runnable { while (late.isNotEmpty()) { if (drawing) { again(); break }; merge(late.removeAt(0)) } }
     private fun again() { removeCallbacks(catchUp); postDelayed(catchUp, 250) }
     /** A hand is on the page. */
-    private val busy get() = inkId != null || pending.isNotEmpty() || erasing || styling || guide != null || strip != null || choosing && grip != NONE || fingers > 1
+    private val drawing get() = inkId != null || pending.isNotEmpty() || erasing || styling || guide != null || strip != null || choosing && grip != NONE || fingers > 1
     /** Changes from other devices. They wait while something is being drawn, and are no steps for Undo. */
-    fun arrived(n: Store.News) { if (n.note != note || !loaded) return; late.add(n); if (busy || late.size > 1) again() else catchUp.run() }
+    fun arrived(n: Store.News) { if (n.note != note || !loaded) return; late.add(n); if (drawing || late.size > 1) again() else catchUp.run() }
     private fun merge(n: Store.News) {
         if (picked.any { it.id in n.gone }) unpick()
         for (i in scene.items.filter { it.id in n.gone }) { if (memos.open?.id == i.id) memos.close(); if (tables.on?.id == i.id) tables.close(); scene.remove(i) }
