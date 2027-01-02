@@ -88,7 +88,10 @@ class HomeActivity : Activity() {
             layoutManager = layout; adapter = cards; clipToPadding = false; isVerticalScrollBarEnabled = false
             itemAnimator?.apply { addDuration = 200; removeDuration = 140; moveDuration = 260; changeDuration = 120 }
             addOnScrollListener(object : RecyclerView.OnScrollListener() {
-                override fun onScrolled(v: RecyclerView, dx: Int, dy: Int) { scrolled = if (!v.canScrollVertically(-1)) 0 else max(0, scrolled + dy); moveHead() }
+                override fun onScrolled(v: RecyclerView, dx: Int, dy: Int) {
+                    // A note that comes in above the others is seen: who was at the top stays there.
+                    if (dy == 0 && scrolled == 0 && v.canScrollVertically(-1)) v.post { v.scrollToPosition(0) }
+                    scrolled = if (!v.canScrollVertically(-1)) 0 else max(0, scrolled + dy); moveHead() }
             })
         }
         body.addView(grid, FrameLayout.LayoutParams(-1, -1))

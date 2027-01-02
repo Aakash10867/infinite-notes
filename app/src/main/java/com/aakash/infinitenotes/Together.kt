@@ -121,7 +121,7 @@ class Together(private val act: Activity, private val host: FrameLayout) {
                     // Without internet the same file works a moment later; a door that is shut stays shut, but the PDF can be read.
                     slot.addView(if (a.shut) button("Open as PDF", false) { p.close(); pdf() }.apply { rise(60) } else button("Try again") { come() }.apply { rise(60) }, FrameLayout.LayoutParams(-1, -1)) } } }
         ask = { slot.removeAllViews(); slot.addView(google { come() }.apply { rise(160) }, FrameLayout.LayoutParams(-1, -1)) }
-        p = Panel.middle(host, box, 340) { open = false; if (!at) f.delete() }; if (Net.signed) come() else ask() }
+        p = Panel.middle(host, android.widget.ScrollView(act).apply { isVerticalScrollBarEnabled = false; addView(box) }, 340) { open = false; if (!at) f.delete() }; if (Net.signed) come() else ask() }
     private var ask: () -> Unit = {}
 
     private fun stop(note: String, owner: Boolean) = sure(if (owner) "Stop sharing this note?" else "Leave this note?", "Everything written stays on each device.", if (owner) "Stop" else "Leave") { Sync.end(note) { t -> if (t != null) say(t) } }
