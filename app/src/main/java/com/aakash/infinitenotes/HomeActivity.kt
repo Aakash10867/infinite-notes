@@ -182,7 +182,7 @@ class HomeActivity : Activity() {
         (title.layoutParams as FrameLayout.LayoutParams).topMargin = px(if (short) 24 else 92)
         (subtitle.layoutParams as FrameLayout.LayoutParams).topMargin = px(if (short) 66 else 138)
         body.requestLayout()
-        cards.notifyDataSetChanged(); moveHead()
+        cards.notifyDataSetChanged(); if (scrolled == 0) grid.scrollToPosition(0); moveHead()
         rail.settle()
     }
     private var cardW = 0
