@@ -527,7 +527,7 @@ class PageView(context: Context, private val store: Store) :
             val done = if (o.left > 0 && o.seen > 0) max(o.left, o.seen) + LINGER else Long.MAX_VALUE; if (now > done + 700) { lit = null; post { onLook() }; return }
             // It rises, breathes twice so that the eye finds it, and then stays calm.
             val rise = Ui.EASE.getInterpolation((t / 380f).coerceAtMost(1f)); val breath = if (t < 3200) .24f * kotlin.math.sin(t / 1600f * 2 * Math.PI).toFloat() * (1 - t / 3200f) else 0f; val a = (.66f + breath) * rise * (if (now > done) 1 - (now - done) / 700f else 1f)
-            val m = ((now - changed) / 150f).coerceAtMost(1f); val b = before; if (b != null && m < 1) { drawCloud(canvas, b, a * (1 - m)); drawCloud(canvas, o, a * m) } else { before = null; drawCloud(canvas, o, a) }
+            val m = ((now - changed) / 150f).coerceAtMost(1f); val b = paler; if (b != null && m < 1) { drawCloud(canvas, b, a * (1 - m)); drawCloud(canvas, o, a * m) } else { paler = null; drawCloud(canvas, o, a) }
             if (t < 3200 || m < 1 || now > done) postInvalidateOnAnimation() else if (o.left > 0) postInvalidateDelayed(120) }
         private fun drawStop(canvas: Canvas) { if (stopFade <= .01f) return; val p = stopAt() ?: return; if (p.y < -4 * dp || p.y > height + 4 * dp) return; val l = max(0f, ((stack!!.lefts[stopPage] - wx) * camera.scale).toFloat()) + 14 * dp; val end = p.x - 52 * dp; if (end <= l) return; line.reset(); line.moveTo(end, p.y); line.lineTo(end - (end - l) * stopFade, p.y); dots.alpha = (255 * stopFade).toInt(); canvas.drawPath(line, dots) }
         override fun onDraw(canvas: Canvas) { drawLook(canvas); drawStop(canvas); if (growing.isEmpty() || showHers <= .01f) { if (growing.isNotEmpty()) tidyUp(); return }; val st = stack; var moving = false
@@ -594,7 +594,7 @@ class PageView(context: Context, private val store: Store) :
     class Look(val who: String, val page: String?, val x: Big, val y: Big, val scale: Double, val parts: List<RectF>, val round: Boolean, val text: String) {
         val all = RectF(parts[0]).apply { parts.forEach { union(it) } }; var since = SystemClock.uptimeMillis(); var seen = 0L; var left = 0L; var cloud: android.graphics.Bitmap? = null; var fine = 0f; var edge = 0f }
     var lit: Look? = null; private set
-    private var before: Look? = null; private var changed = 0L
+    private var paler: Look? = null; private var changed = 0L
     /** Something to point at has come, was seen or is over. */
     var onLook: () -> Unit = {}
     /** These places on the screen, as the others can find them. */
@@ -609,7 +609,7 @@ class PageView(context: Context, private val store: Store) :
         val p = j.optString("p").ifEmpty { null }; if ((p == null) != (stack == null) || p != null && stack!!.pages.none { it.id == p }) return; val s = j.optDouble("s", 1.0); if (!(s > 0) || !s.isFinite()) return
         val new = runCatching { Look(who, p, Big.parse(j.getString("x")), Big.parse(j.getString("y")), s, l, j.optInt("c") == 1, j.optString("t").take(60)) }.getOrNull() ?: return; if (j.optInt("o") == 1) new.left = new.since
         // Stretched: it goes on glowing and only changes its shape.
-        val was = lit; if (was != null && was.who == who && was.page == p && was.left == 0L && RectF.intersects(was.all, new.all)) { new.since = was.since; new.seen = was.seen; before = was } else before = null; changed = SystemClock.uptimeMillis(); lit = new; near.invalidate(); onLook() }
+        val was = lit; if (was != null && was.who == who && was.page == p && was.left == 0L && RectF.intersects(was.all, new.all)) { new.since = was.since; new.seen = was.seen; paler = was } else paler = null; changed = SystemClock.uptimeMillis(); lit = new; near.invalidate(); onLook() }
     fun lookOver() { lit = null; near.invalidate(); onLook() }
     private fun lookFrame(o: Look): FloatArray? { val st = stack; if (o.page == null) { if (st != null) return null; val k = camera.scale / o.scale; return if (k in 1e-6..1e6) floatArrayOf(((o.x - camera.x) * camera.scale).toFloat(), ((o.y - camera.y) * camera.scale).toFloat(), k.toFloat()) else null }
         val n = st?.pages?.indexOfFirst { it.id == o.page } ?: -1; if (n < 0) return null; return floatArrayOf(((st!!.lefts[n] - wx) * camera.scale).toFloat(), ((st.tops[n] - wy) * camera.scale).toFloat(), camera.scale.toFloat()) }
