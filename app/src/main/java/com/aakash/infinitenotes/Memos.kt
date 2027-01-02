@@ -111,7 +111,7 @@ class Memos(private val v: PageView) {
             if (thrown) { c.saveLayerAlpha(null, (q * 255).toInt()); val s = .7f + .3f * q; c.scale(s, s, b.centerX(), b.centerY()); sheet(c, i, Extras.memo(i), b); c.restore() } else from(c, i, Extras.memo(i), b) }
         val i = open ?: return; val b = box() ?: return; if (motion != null) from(c, i, memo!!, b) else sheet(c, i, memo!!, b) }
     /** Between the icon and the full note: the one turns into the other. */
-    private fun from(c: Canvas, i: Item, m: Memo, b: RectF) { val k = k(i); val x = v.scene.ox(i).toFloat(); val y = v.scene.oy(i).toFloat(); val s = i.pts.x[1] * k; fun mix(a: Float, z: Float) = a + (z - a) * at; val l = mix(x, b.left); val t = mix(y, b.top); val sx = mix(s / b.width(), 1f).coerceAtLeast(.01f); val sy = mix(s / b.height(), 1f).coerceAtLeast(.01f); val seen = (at * 3.2f).coerceIn(0f, 1f)
+    private fun from(c: Canvas, i: Item, m: Memo, b: RectF) { val k = k(i); val x = v.scene.ox(i).toFloat(); val y = v.scene.oy(i).toFloat(); val s = i.pts.x[1] * k; fun mix(a: Float, z: Float): Float { return a + (z - a) * at }; val l = mix(x, b.left); val t = mix(y, b.top); val sx = mix(s / b.width(), 1f).coerceAtLeast(.01f); val sy = mix(s / b.height(), 1f).coerceAtLeast(.01f); val seen = (at * 3.2f).coerceIn(0f, 1f)
         if (seen < 1f) { c.saveLayerAlpha(null, ((1 - seen) * 255).toInt()); Extras.icon(c, i, x, y, k); c.restore() }
         c.saveLayerAlpha(null, (seen * 255).toInt()); c.translate(l, t); c.scale(sx, sy); c.translate(-b.left, -b.top); sheet(c, i, m, b); c.restore() }
     private fun sheet(c: Canvas, i: Item, memo: Memo, b: RectF) { val k = k(i); val tint = Memo.TINTS[memo.tint.coerceIn(0, 3)]
