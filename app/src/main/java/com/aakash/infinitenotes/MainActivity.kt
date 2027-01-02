@@ -682,7 +682,7 @@ class MainActivity : Activity(), PenDesk {
     /** The page both have open, and since when. */
     private var side: Pair<String, Long>? = null
     private fun company() { val here = Live.here; val now = android.os.SystemClock.elapsedRealtime(); val had = met.isNotEmpty(); met.retainAll(here.map { it.device }.toSet())
-        if (here.isEmpty()) { if (had) alone = now; side = null; movedStop = false; offerStop = false; if (page.looked != null) page.lookOver(); page.removeCallbacks(watch); nudge(); return }
+        if (here.isEmpty()) { if (had) alone = now; side = null; movedStop = false; offerStop = false; if (page.lit != null) page.lookOver(); page.removeCallbacks(watch); nudge(); return }
         val first = met.isEmpty(); for (g in here) if (met.add(g.device)) page.stop?.let { Live.stop(it, false) }
         // Only when somebody really comes, not after a short break of the line.
         if (first) { if (alone == 0L || now - alone > 90_000) page.postDelayed({ if (Live.here.isNotEmpty()) { offerStop = true; nudge() } }, 1100); page.removeCallbacks(watch); page.postDelayed(watch, 1000) } }
@@ -706,7 +706,7 @@ class MainActivity : Activity(), PenDesk {
 
     private var nudged: LinearLayout? = null; private var nudgeFor = ""
     /** One small card for both: somebody points at a line that can't be seen from here, or there is a place to go on from. A tap leads there, a swipe puts it away. */
-    private fun nudge() { if (!::faceView.isInitialized || !::area.isInitialized) return; if (shared != null || nudged != null || stopView.visibility != View.GONE) placeStop(); val o = page.looked?.takeIf { it.seen == 0L && !page.lookInSight() }; val at = page.stopPage
+    private fun nudge() { if (!::faceView.isInitialized || !::area.isInitialized) return; if (shared != null || nudged != null || stopView.visibility != View.GONE) placeStop(); val o = page.lit?.takeIf { it.seen == 0L && !page.lookInSight() }; val at = page.stopPage
         if (offerStop && (at < 0 || at == page.current)) offerStop = false
         val key = if (shared == null || reader) "" else if (o != null) "look" else if (offerStop && page.loaded && !(at == 0 && page.stop!!.y <= 14.0)) "stop" else ""
         if (key.isEmpty()) { if (nudged != null) unnudge(0f); return }
