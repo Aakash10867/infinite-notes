@@ -82,7 +82,10 @@ class Item(
     /** In a shared book only its maker can change it. */
     @JvmField var held = false
     /** Nothing on the page can select, move, erase or recolour it. */
-    val fixed get() = kind.pinned || held
+    val fixed get() = kind.pinned || held || veiled
+    /** Put out of sight with the eye, for now. */
+    val veiled get() = if (by == null) eye == HERS else eye == MINE
+    companion object { /** Whose writing is shown in the note that is open. */ @JvmStatic @Volatile var eye = BOTH; const val BOTH = 0; const val MINE = 1; const val HERS = 2 }
 
     // Position relative to the scene's current reference point; see Scene.
     @JvmField var rx = 0.0

@@ -534,4 +534,22 @@ class LassoTest {
         assertNull(Pack.read(f(pdf))); assertNull(Pack.read(f(ByteArray(3)))); assertNull(Pack.read(f(to.readBytes().let { it.copyOfRange(10, it.size) })))
         val bad = to.readBytes(); bad[500] = 'X'.code.toByte(); val b = f(bad); assertTrue(runCatching { Pack.unpack(b, Pack.read(b)!!) { _, _ -> f(ByteArray(0)) } }.isFailure)
     }
+
+    /** A line that is watched while it grows. */
+    @Test fun growingLine() {
+        val n = 300; val x = FloatArray(n) { 100 + it * 3.3f }; val y = FloatArray(n) { 900 - it * 1.7f }; val t = IntArray(n) { it * 4 }; val p = FloatArray(n) { if (it < 5) -1f else .5f }; val q = FloatArray(n) { .6f }
+        val a = Piece.pack(x, y, t, p, q, 0, 200); val b = Piece.pack(x, y, t, p, q, 200, n); assertTrue("small: ${a.size}", a.size < 200 * 9)
+        val one = Piece.open(a)!!; val two = Piece.open(b)!!; assertEquals(200, one.size); assertEquals(100, two.size); for (k in 0 until n) { val o = if (k < 200) one else two; val i = if (k < 200) k else k - 200; assertEquals(x[k], o.x[i], .02f); assertEquals(y[k], o.y[i], .02f); assertEquals(t[k], o.t[i]); assertEquals(p[k], o.pressure[i], .002f) }
+        assertNull(Piece.open(a.copyOf(a.size - 1).also { it[it.size - 1] = -1 })); assertEquals(0, Piece.open(ByteArray(0))!!.size)
+        // Pieces come every 75 ms, one of them late. The line never stands still for long, never jumps, and ends where it should.
+        val play = Play(); var at = 0.0; var still = 0; var most = 0.0; var now = 0L
+        while (!play.done && now < 5000) { if (now % 75 < 15 && now !in 300..480) play.grew(minOf(1200, now.toInt())); if (now >= 1300) { play.grew(1200); play.end() }; val h = play.at(now); if (now > 200) { most = maxOf(most, h - at); if (h == at) still++ }; at = h; now += 15 }
+        assertTrue("in the end: $now", play.done && now < 1700); assertEquals(1200.0, at, .01); assertTrue("jump $most", most < 45); assertTrue("still $still", still < 13)
+    }
+    /** Strokes made while one was away are counted as words. */
+    @Test fun newMarksTogether() {
+        fun m(id: String, page: Int, x: Double, y: Double, born: Long) = Batch.Companion.Mark(id, page, x, y, x + 20, y + 30, born)
+        val l = (0..5).map { m("a$it", 2, 100.0 + it * 25, 300.0, 1000L + it * 500) } + (0..3).map { m("b$it", 0, 100.0 + it * 25, 50.0, 90_000L + it * 500) } + m("c", 2, 120.0, 900.0, 4000) + m("d", 2, 110.0, 310.0, 9_000_000)
+        val g = Batch.of(l, 40.0); assertEquals(listOf(4, 6, 1, 1), g.map { it.ids.size }); assertEquals(listOf(0, 2, 2, 2), g.map { it.page }); assertEquals(0, Batch.of(emptyList(), 40.0).size)
+    }
 }

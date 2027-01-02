@@ -45,7 +45,7 @@ object Sync {
 
     fun start(c: Context) { if (::app.isInitialized) return; app = c.applicationContext; Net.start(app)
         runCatching { prefs.getString("hello", null)?.let { read(JSONObject(it)) } }
-        runCatching { app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { slow = 0; come() } }) } }
+        runCatching { app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { slow = 0; come(); Live.wake(); open?.let { nudge(it) } } }) } }
 
     private fun read(j: JSONObject) { self = Person.of(j.getJSONObject("me")); people = list(j.getJSONArray("people")).map(Person::of)
         books = list(j.getJSONArray("books")).map { b -> Book(b.getString("id"), b.getString("owner"), b.getString("title"), b.getInt("kind"), b.getBoolean("free"), b.getInt("paper"), b.getInt("tint"), list(b.optJSONArray("members") ?: JSONArray()).map(Person::of)) } }
@@ -65,16 +65,20 @@ object Sync {
     @Volatile private var slow = 0
     /** Seconds between two looks at the server while a book is open. */
     private const val PACE = 2500L
+    /** While the live line is up, everybody says when there is something to fetch. */
+    private const val CALM = 9000L
+    /** There is something new for the note on screen. */
+    fun nudge(note: String) { synchronized(asked) { if (!asked.add("!$note")) return }; work.execute { synchronized(asked) { asked.remove("!$note") }; if (open == note) run { round(note) } } }
 
     fun watch(note: String) { if (open == note && beat != null) return; rest(); open = note; slow = 0
-        fun again() { beat = work.schedule({ if (open == note) { run { round(note) }; if (open == note) again() } }, if (slow == 0) PACE else minOf(30_000L, PACE shl slow), TimeUnit.MILLISECONDS) }
+        fun again() { beat = work.schedule({ if (open == note) { run { round(note) }; if (open == note) again() } }, if (slow == 0) { if (Live.up) CALM else PACE } else minOf(30_000L, PACE shl slow), TimeUnit.MILLISECONDS) }
         work.execute { run { round(note) }; if (open == note) again() } }
     fun rest() { open = null; beat?.cancel(false); beat = null }
 
     private val asked = HashSet<String>()
     /** Something changed here: it goes out in a moment, together with what follows at once. */
     fun poke(note: String) { if (!::app.isInitialized || !Net.signed) return; synchronized(asked) { if (!asked.add(note)) return }
-        work.schedule({ synchronized(asked) { asked.remove(note) }; if (slow == 0) run { round(note) } }, 600, TimeUnit.MILLISECONDS) }
+        work.schedule({ synchronized(asked) { asked.remove(note) }; if (slow == 0) run { round(note) } }, if (Live.up) 180 else 600, TimeUnit.MILLISECONDS) }
 
     /** Asks for people and books, and brings every shared book up to date. */
     fun come() { if (!::app.isInitialized || !Net.signed) return; synchronized(asked) { if (!asked.add("*")) return }
@@ -96,7 +100,7 @@ object Sync {
         for (s in had) if (s.who == me && !s.gone && books.none { it.id == s.book }) { ended(s.note); new = true }
         if (new) Log.i("SYNC", "books: ${books.size}"); tell() }
 
-    private fun ended(note: String) { store.endShare(note); Log.i("SYNC", "no longer shared: $note"); main.post { onEnd(note) }; tell() }
+    private fun ended(note: String) { known.remove(note); store.endShare(note); Log.i("SYNC", "no longer shared: $note"); main.post { onEnd(note) }; tell() }
     /** A note has become an ordinary one. */
     var onEnd: (String) -> Unit = {}
 
@@ -112,6 +116,7 @@ object Sync {
             if (r.optBoolean("gone")) { ended(note); return }
             val news = store.take(note, me, out, r.getLong("seq"), r.getJSONArray("pages"), r.getJSONArray("marks"))
             if (out.numbers.isNotEmpty() || news.any) Log.i("SYNC", "sent ${out.numbers.size}, got ${news.added.size} marks, ${news.gone.size} gone, pages ${news.pages?.size}")
+            if (out.numbers.isNotEmpty() && note == open) Live.news()
             if (news.pages != null) { store.sift(note); tell() }
             // Somebody has come in, or left.
             if (r.optInt("people") != (book(s.book)?.members?.size ?: 0)) hello()
@@ -119,8 +124,10 @@ object Sync {
             if (news.added.any { it.pictured } || first.add(note)) fetch(s.book, note)
             more = out.full || r.optBoolean("more")
         }
+        if (known.add(note)) store.caughtUp(note)
     }
     private val first = HashSet<String>()
+    private val known = HashSet<String>()
 
     // ---- pictures, made smaller for the way
 

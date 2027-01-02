@@ -106,6 +106,9 @@ class PagesPanel(private val host: FrameLayout, private val page: PageView, priv
     }
     private fun follow() = postDelayed({ (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(page.current, px(20)) }, 350)
 
+    /** Somebody has moved to another page. */
+    fun people() { for (i in 0 until list.childCount) (list.getChildAt(i) as? Sheet)?.people() }
+
     fun redraw() { for (i in 0 until list.childCount) (list.getChildAt(i) as? Sheet)?.fresh() }
 
     private inner class Sheet : FrameLayout(this@PagesPanel.context) {
@@ -126,7 +129,12 @@ class PagesPanel(private val host: FrameLayout, private val page: PageView, priv
             })
         }.apply { background = Ui.ripple(Ui.oval(0x99606064.toInt()), 13 * dp) }
 
-        init { setWillNotDraw(false); springy(.96f); addView(more, LayoutParams(px(26), px(26))) }
+        /** Who is on this page right now. */
+        private val face = Face(context, null).apply { visibility = GONE; elevation = 2 * dp }
+        fun people() { val q = pages.getOrNull(n)?.let { p -> page.guests.firstOrNull { it.second == p.id }?.first }; if (q == null) { if (face.visibility == VISIBLE && face.alpha == 1f) face.animate().alpha(0f).scaleX(.4f).scaleY(.4f).setDuration(160).withEndAction { if (face.alpha == 0f) face.visibility = GONE }.start(); return }
+            val new = face.visibility != VISIBLE || face.alpha < 1f || face.person?.id != q.id; face.person = q; if (new) { face.visibility = VISIBLE; face.pop() } }
+
+        init { setWillNotDraw(false); springy(.96f); addView(face, LayoutParams(px(28), px(28))); addView(more, LayoutParams(px(26), px(26))) }
 
         fun fresh() { if (n < pages.size) ink = page.inkOn(pages[n].id); invalidate() }
 
@@ -138,6 +146,7 @@ class PagesPanel(private val host: FrameLayout, private val page: PageView, priv
             r.set((px(wide) - w) / 2f, 4 * dp, (px(wide) + w) / 2f, 4 * dp + h)
             (more.layoutParams as LayoutParams).apply { leftMargin = (r.right - px(31)).toInt(); topMargin = (r.bottom - px(31)).toInt() }
             more.visibility = if (n < pages.size) VISIBLE else GONE
+            (face.layoutParams as LayoutParams).apply { leftMargin = (r.left - px(10)).toInt(); topMargin = (r.top - px(2)).toInt().coerceAtLeast(0) }; people()
             contentDescription = if (n < pages.size) "Page ${n + 1}" else "Add page at the end"
             setOnClickListener { if (n < pages.size) page.goTo(n) else { page.addPage(pages.size); list.smoothScrollToPosition(tiles.itemCount) } }
             fresh()

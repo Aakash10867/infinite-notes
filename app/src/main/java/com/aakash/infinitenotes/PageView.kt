@@ -89,6 +89,8 @@ class PageView(context: Context, private val store: Store) :
 
     private val dp = resources.displayMetrics.density
     private val dry = Dry(context)
+    /** Lines that somebody else is drawing right now. */
+    private val near = NearView(context)
     private val wet = InProgressStrokesView(context).apply { textureBitmapStore = Ink.textures }
     val laser = Laser(context)
     private val predictor by lazy { MotionEventPredictor.newInstance(this) }
@@ -171,6 +173,7 @@ class PageView(context: Context, private val store: Store) :
     init {
         setBackgroundColor(Color.WHITE)
         addView(dry, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(near, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(wet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(laser, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         wet.addFinishedStrokesListener(this)
@@ -199,7 +202,7 @@ class PageView(context: Context, private val store: Store) :
         dropGuide(); removeCallbacks(stillness); laser.clear(); lasing = false
         pdfs.close(); pdfs = newPdfs()
         note = id; loaded = false; covers = emptyList(); glows = emptyList(); glowOn = -1; found = null; scene = Scene(); stack = null; view = DOWN; shifts.clear(); rests.clear(); lastSize = null; nextZ = 1.0
-        paper = Papers.DOTS; tint = -1; shared = false; strict = false; coming.clear(); leaving.clear(); late.clear(); removeCallbacks(catchUp)
+        paper = Papers.DOTS; tint = -1; shared = false; strict = false; coming.clear(); leaving.clear(); late.clear(); removeCallbacks(catchUp); growing.clear(); near.invalidate(); Item.eye = Item.BOTH; showMine = 1f; showHers = 1f; fresh.clear(); shining.clear(); reach = 0; removeCallbacks(looking); counted()
         undos.clear(); redos.clear(); trail.clear()
         look(Camera.HOME)
         if (width > 0) read()
@@ -221,14 +224,15 @@ class PageView(context: Context, private val store: Store) :
             list.forEach { Ink.shape(it) }
             post { list.forEach { if (shared && stack?.pages?.none { p -> p.id == it.page } == true) return@forEach; scene.add(it); nextZ = max(nextZ, it.z + 1) }; look(camera) }
         },
-        done = { post { if (view == ENDLESS) join(); loaded = true; grow(); loadedOnce(); loadedOnce = {}; onChange(); found?.let { found = null; show(it) } } })
+        done = { post { if (view == ENDLESS) join(); loaded = true; grow(); askFresh(); loadedOnce(); loadedOnce = {}; onChange(); found?.let { found = null; show(it) } } })
 
     private fun look(c: Camera) {
         val was = camera
         camera = stack?.bound(c, width.toDouble(), usable.toDouble()) ?: c
         scene.look(camera)
         if (paged && (if (side) was.x - camera.x else was.y - camera.y) != 0.0) barAt = SystemClock.uptimeMillis()
-        dry.invalidate()
+        dry.invalidate(); if (growing.isNotEmpty()) near.invalidate()
+        if (fresh.isNotEmpty() || current > reach) { removeCallbacks(looking); postDelayed(looking, 350) }
         placeBox()
         if (picked.isNotEmpty() && grip == NONE) tell()
         if (paged) { removeCallbacks(sharpen); postDelayed(sharpen, 130) }
@@ -489,10 +493,118 @@ class PageView(context: Context, private val store: Store) :
             // A new page opens up between the others, like one of one's own.
             val new = stack!!.pages.indices.filter { stack!!.pages[it].id !in had }; if (new.size == 1 && k >= 0 && new[0] > k && new[0] <= k + 2) part(new[0], 0f)
         }
-        val have = scene.items.mapTo(HashSet()) { it.id }; val on = stack?.pages?.mapTo(HashSet()) { it.id }; val fresh = ArrayList<Item>()
-        for (i in n.added) { if (i.id in have || on != null && i.page !in on) continue; i.held = strict && i.by != null; if (i.mesh == null) Ink.shape(i); scene.add(i); nextZ = max(nextZ, i.z + 1); fresh.add(i) }
-        write(fresh); look(camera); grow()
+        for (id in n.gone) { growing.remove(id); fresh.remove(id) }
+        val have = scene.items.mapTo(HashSet()) { it.id }; val on = stack?.pages?.mapTo(HashSet()) { it.id }; val came = ArrayList<Item>()
+        for (i in n.added) { if (i.id in have || on != null && i.page !in on) continue; i.held = strict && i.by != null; if (i.mesh == null) Ink.shape(i); scene.add(i); nextZ = max(nextZ, i.z + 1); came.add(i) }
+        // What was watched while it was drawn takes the place of the line; only the rest is written now.
+        for (i in came) growing[i.id]?.let { it.real = true; near.invalidate() }; for (g in growing.values.toList()) if (g.over && !g.real && came.any { it.by == g.head.by && it.born > g.head.born && it.id !in growing }) g.fade()
+        write(came.filter { it.id !in growing && !it.veiled }); look(camera); grow(); if (came.any { it.by != null }) { for (i in came) if (i.by != null && loaded && tracks) { if (onScreen(i)) store.seen(listOf(i.id)) else fresh.add(i.id) }; counted() }
     }
+
+    // ---- lines that grow under the hand of somebody else
+
+    private inner class Growing(var head: Item) { val play = Play(); val x = ArrayList<Float>(); val y = ArrayList<Float>(); val t = ArrayList<Int>(); val p = ArrayList<Float>(); val tilt = ArrayList<Float>(); var used = 0; var over = false; var overAt = 0L; var real = false; var restedAt = 0L
+        val ink = androidx.ink.strokes.InProgressStroke(); var begun = false; var clean: Item? = null; var was: Item? = null; var cleanAt = 0L; var alpha = 1f; private var fading = false
+        fun fade() { if (fading) return; fading = true; android.animation.ValueAnimator.ofFloat(1f, 0f).apply { duration = 200; addUpdateListener { alpha = it.animatedValue as Float; near.invalidate() }; addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(a: android.animation.Animator) { if (growing[head.id] === this@Growing) growing.remove(head.id); near.invalidate(); dry.invalidate() } }); start() } }
+        fun lift() { if (!over) { over = true; overAt = SystemClock.uptimeMillis(); play.end() } } }
+    private val growing = LinkedHashMap<String, Growing>()
+    /** A piece of a line from somebody who is here. */
+    fun watched(who: String, j: org.json.JSONObject) { if (!loaded || !shared) return; val id = j.optString("i"); if (id.length !in 8..80) return
+        if (j.optInt("c") == 1) { growing[id]?.let { it.lift(); it.fade() }; return }
+        fun item(key: String) = j.optString(key).takeIf { it.length in 1..400_000 }?.let { b -> runCatching { Wire.open(id, j.optString("p").ifEmpty { null }, android.util.Base64.decode(b, android.util.Base64.DEFAULT)) }.getOrNull() }?.takeIf { it.inked && (stack == null) == (it.page == null) }?.also { it.by = who }
+        var g = growing[id]; if (g == null) { if (growing.size > 40 || scene.items.any { it.id == id }) return; g = Growing(item("b") ?: item("a") ?: return); growing[id] = g }
+        item("a")?.let { i -> Ink.shape(i); g.was = g.clean; g.clean = i; g.cleanAt = SystemClock.uptimeMillis(); g.head = i }
+        j.optString("q").takeIf { it.length in 1..60_000 }?.let { b -> runCatching { Piece.open(android.util.Base64.decode(b, android.util.Base64.DEFAULT)) }.getOrNull() }?.let { q -> for (n in 0 until q.size) { if (g.t.isNotEmpty() && q.t[n] < g.t.last() || !q.x[n].isFinite()) continue; g.x.add(q.x[n]); g.y.add(q.y[n]); g.t.add(q.t[n]); g.p.add(q.pressure[n]); g.tilt.add(q.tilt[n]) }; g.t.lastOrNull()?.let { g.play.grew(it) } }
+        if (j.optInt("e") == 1) g.lift(); near.invalidate() }
+
+    /** Lies over the page and is drawn anew with every frame while a line grows, which leaves the page itself in peace. */
+    private inner class NearView(context: Context) : View(context) { private val renderer by lazy { CanvasStrokeRenderer.create(Ink.textures) }; private val matrix = Matrix(); private val none by lazy { androidx.ink.strokes.MutableStrokeInputBatch() }
+        override fun onDraw(canvas: Canvas) { if (growing.isEmpty() || showHers <= .01f) { if (growing.isNotEmpty()) tidyUp(); return }; val st = stack; var moving = false
+            for (g in growing.values) { val i = g.head; scene.place(i); val k = scene.k(i).toFloat(); val x = scene.ox(i).toFloat(); val y = scene.oy(i).toFloat(); val a = g.alpha * showHers; canvas.save()
+                if (st != null) { val n = st.pages.indexOfFirst { it.id == i.page }; if (n < 0) { canvas.restore(); continue }; val s = camera.scale; val l = ((st.lefts[n] - wx) * s).toFloat(); val u = ((st.tops[n] - wy) * s).toFloat(); canvas.clipRect(l, u, l + (PAGE_W * s).toFloat(), u + (st.pages[n].h * s).toFloat()) }
+                if (a < 1) canvas.saveLayerAlpha(null, (a * 255).toInt()); matrix.setScale(k, k); matrix.postTranslate(x, y); canvas.concat(matrix)
+                val c = g.clean
+                if (c != null) { val f = ((SystemClock.uptimeMillis() - g.cleanAt) / 80f).coerceAtMost(1f); val w = g.was
+                    // Between two states of a shape it moves, as it does under the hand that draws it.
+                    val now = if (w != null && f < 1 && w.pts.size == c.pts.size) c.with(pts = Points(FloatArray(c.pts.size) { w.pts.x[it] + (c.pts.x[it] - w.pts.x[it]) * f }, FloatArray(c.pts.size) { w.pts.y[it] + (c.pts.y[it] - w.pts.y[it]) * f }, c.pts.t, c.pts.pressure, c.pts.tilt, c.pts.orient)).also { Ink.shape(it) } else c
+                    (now.mesh as? Stroke)?.let { renderer.draw(canvas, it, matrix) }; if (f < 1) moving = true }
+                else runCatching { if (!g.begun) { g.ink.start(Ink.brush(i.kind, i.color, i.width)); g.begun = true }; val head = g.play.at(SystemClock.uptimeMillis()); val more = androidx.ink.strokes.MutableStrokeInputBatch(); val press = g.p.firstOrNull()?.let { it >= 0 } == true; val lean = g.tilt.firstOrNull()?.let { it >= 0 } == true
+                    while (g.used < g.t.size && g.t[g.used] <= head) { val n = g.used++; more.add(androidx.ink.brush.InputToolType.STYLUS, g.x[n], g.y[n], g.t[n].toLong(), pressure = if (press) g.p[n].coerceIn(0f, 1f) else androidx.ink.strokes.StrokeInput.NO_PRESSURE, tiltRadians = if (lean) g.tilt[n].coerceIn(0f, 1.57f) else androidx.ink.strokes.StrokeInput.NO_TILT, orientationRadians = androidx.ink.strokes.StrokeInput.NO_ORIENTATION) }
+                    if (more.size > 0) { g.ink.enqueueInputs(more, none); drawnPieces++ }; g.ink.updateShape(head.toLong()); renderer.draw(canvas, g.ink, matrix); if (!g.play.rests) moving = true }.onFailure { android.util.Log.w("LIVE", "line: $it"); g.lift(); g.fade() }
+                if (a < 1) canvas.restore(); canvas.restore() }
+            tidyUp(); if (moving) postInvalidateOnAnimation() else if (growing.isNotEmpty()) postInvalidateDelayed(300) }
+        /** A line that is done gives way to the real thing. If that never comes, it fades. */
+        private fun tidyUp() { val l = growing.values.iterator(); while (l.hasNext()) { val g = l.next(); val rests = g.clean != null && SystemClock.uptimeMillis() - g.cleanAt > 80 || g.play.done || showHers <= .01f
+            if (g.real && rests) { l.remove(); dry.invalidate() } else if (!g.real && g.over && SystemClock.uptimeMillis() - g.overAt > 7000) g.fade() else if (!g.over && g.t.isNotEmpty() && g.play.rests) { if (g.restedAt == 0L) g.restedAt = SystemClock.uptimeMillis() else if (SystemClock.uptimeMillis() - g.restedAt > 20_000) g.lift() } else g.restedAt = 0L } }
+    }
+    /** How many times a growing line was seen to grow, for the tests. */
+    internal var drawnPieces = 0
+    internal val watching get() = growing.size
+
+    // ---- where one is, and going where somebody else is
+
+    /** The middle of the screen. */
+    fun spot(): Live.Spot? { if (!loaded || width == 0) return null; val s = camera.scale; val st = stack ?: return Live.Spot("", camera.x.plus(width / 2.0 / s, s), camera.y.plus(height / 2.0 / s, s), s / width); val n = current
+        return Live.Spot(st.pages[n].id, Big.of(wx + width / 2.0 / s - st.lefts[n]), Big.of(wy + usable / 2.0 / s - st.tops[n]), s / width) }
+    /** Until then the page moves because of somebody else. */
+    private var ledUntil = 0L
+    val led get() = SystemClock.uptimeMillis() < ledUntil
+    private fun aim(o: Live.Spot): Camera? { val st = stack; val s = camera.scale
+        if (st == null) { if (o.page.isNotEmpty()) return null; val z = o.scale * width; return Camera(o.x.plus(-width / 2.0 / z, z), o.y.plus(-height / 2.0 / z, z), z) }
+        val n = st.pages.indexOfFirst { it.id == o.page }; if (n < 0) return null
+        return st.bound(Camera(if (st.side) Big.of(st.stop(n, width.toDouble(), s)) else camera.x, Big.of(st.tops[n] + (o.y - Big.ZERO) - usable / 2.0 / s), s), width.toDouble(), usable.toDouble()) }
+    /** Whether that place can be seen from here. */
+    fun inSight(o: Live.Spot): Boolean { val st = stack; val s = camera.scale
+        if (st == null) { if (o.page.isNotEmpty()) return true; val z = o.scale * width / s; val x = (o.x - camera.x) * s / width; val y = (o.y - camera.y) * s / height; return z in 0.4..2.5 && x in 0.1..0.9 && y in 0.1..0.9 }
+        val n = st.pages.indexOfFirst { it.id == o.page }; if (n < 0) return true; if (st.side) return n == current || view == PAIR && n / 2 == current / 2
+        return abs(st.tops[n] + (o.y - Big.ZERO) - (wy + usable / 2.0 / s)) < usable / s * .42 }
+    private var chasing: Camera? = null
+    /** Glides to where somebody else is. Called again on the way, it just goes on to the new place, without a jerk. */
+    fun goSee(o: Live.Spot) { if (!loaded) return; val to = aim(o) ?: return; ledUntil = SystemClock.uptimeMillis() + 1500
+        if (stack == null) { flyTo(to); return }
+        if (chasing != null) { chasing = to; return }
+        // Over many pages only the last stretch is seen.
+        val down = (to.y - camera.y) * camera.scale; val over = (to.x - camera.x) * camera.scale; val far = 1.6 * height; val wide = 1.6 * width
+        if (abs(down) > far * 1.5 || abs(over) > wide * 1.5) { look(Camera(to.x.plus(-over.coerceIn(-wide, wide) / camera.scale, camera.scale), to.y.plus(-down.coerceIn(-far, far) / camera.scale, camera.scale), camera.scale)); dry.alpha = .25f; dry.animate().alpha(1f).setDuration(320).start() }
+        var was = 0.0; animate { t -> val a = chasing ?: return@animate false; val f = 1 - exp(-(t - was) * 8.5); was = t; ledUntil = SystemClock.uptimeMillis() + 700; val dx = a.x - camera.x; val dy = a.y - camera.y
+            if (max(abs(dx), abs(dy)) * camera.scale < .7) { look(Camera(a.x, a.y, camera.scale)); chasing = null; false } else { look(Camera(camera.x.plus(dx * f, camera.scale), camera.y.plus(dy * f, camera.scale), camera.scale)); true } }
+        chasing = to }
+    /** A hand is on the page, or was a moment ago. */
+    val busyHere get() = drawing || fingers > 0 || padOpen || typing || SystemClock.uptimeMillis() - handledAt < 1300
+    /** Who else is in this note, and on which page. */
+    var guests: List<Pair<Person, String>> = emptyList()
+
+    // ---- the eye
+
+    private var showMine = 1f; private var showHers = 1f
+    val anyTheirs get() = scene.items.any { it.by != null }
+    /** Shows everybody's writing, only one's own, or only that of others. */
+    fun setEye(v: Int) { if (v == Item.eye) return; unpick(); finishText(); memos.close(); tables.close(); Item.eye = v; val m = showMine; val h = showHers; val toM = if (v == Item.HERS) 0f else 1f; val toH = if (v == Item.MINE) 0f else 1f
+        android.animation.ValueAnimator.ofFloat(0f, 1f).apply { duration = 240; interpolator = Ui.EASE; addUpdateListener { val f = it.animatedValue as Float; if (Item.eye == v) { showMine = m + (toM - m) * f; showHers = h + (toH - h) * f; dry.invalidate(); near.invalidate() } }; start() }; removeCallbacks(looking); postDelayed(looking, 350); onEye() }
+    var onEye: () -> Unit = {}
+
+    // ---- what is new since the last visit
+
+    private val fresh = HashSet<String>(); private val shining = LinkedHashMap<Item, Long>(); private var reach = 0
+    /** Shared with somebody, so there can be something new. */
+    private val tracks get() = shared
+    private fun onScreen(i: Item) = isShown && hasWindowFocus() && !i.veiled && scene.k(i) > .02 && scene.visible(i, width.toFloat(), usable, -8 * dp)
+    private fun askFresh() { if (!shared) return; val id = note; store.unseen(id) { u -> if (note != id) return@unseen; fresh.addAll(u.ids); reach = max(reach, u.reach); counted(); removeCallbacks(looking); postDelayed(looking, 420) } }
+    private val looking: Runnable = Runnable { if (!loaded || !shared) return@Runnable; if (current > reach) { reach = current; store.reached(note, reach); counted() }; if (fresh.isEmpty()) return@Runnable
+        val now = scene.items.filter { it.id in fresh && onScreen(it) }; if (now.isEmpty()) return@Runnable; val at = SystemClock.uptimeMillis(); now.sortedBy { it.born }.forEachIndexed { n, i -> shining[i] = at + min(600, n * 18); fresh.remove(i.id) }; store.seen(now.map { it.id }); dry.invalidate(); counted() }
+    /** New writing that can be visited, and how much there is on pages that were never reached. */
+    var news: List<Batch> = emptyList(); private set
+    var ahead = 0; private set
+    var onFresh: () -> Unit = {}
+    private fun counted() { if (fresh.isEmpty() && news.isEmpty() && ahead == 0) return; val at = HashMap<String?, Int>(); stack?.pages?.forEachIndexed { n, p -> at[p.id] = n }; val st = stack
+        val l = Batch.of(scene.items.filter { it.id in fresh && !it.veiled }.map { i -> Batch.Companion.Mark(i.id, at[i.page] ?: 0, i.rx + i.left / i.scale, i.ry + i.top / i.scale, i.rx + i.right / i.scale, i.ry + i.bottom / i.scale, i.born) }, if (st != null) 45.0 else 60.0 * dp / (scene.items.firstOrNull { it.id in fresh }?.scale ?: 1.0))
+        news = l.filter { st == null || it.page <= reach }; ahead = l.size - news.size; onFresh() }
+    /** Whether the next new thing lies further up. */
+    fun newsAbove(): Boolean { val b = nextNews() ?: return false; return stack != null && b.page < current }
+    private fun nextNews(): Batch? { val n = current; return news.firstOrNull { it.page >= n } ?: news.firstOrNull() }
+    fun visitNews() { val b = nextNews() ?: return; val st = stack; val set = b.ids.toHashSet(); val l = scene.items.filter { it.id in set }; if (l.isEmpty()) return
+        if (st == null) { flyTo(scene.fit(l, width.toDouble(), height.toDouble())); return }
+        val n = st.pages.indexOfFirst { it.id == l[0].page }; if (n < 0) return; goSee(Live.Spot(st.pages[n].id, Big.ZERO, Big.of((b.top + b.bottom) / 2 - st.tops[n]), 1.0)); ledUntil = 0 }
 
     // ---- things that come in and go away
 
@@ -568,7 +680,7 @@ class PageView(context: Context, private val store: Store) :
 
     // ---------------------------------------------------------------- pen
 
-    private class Pending(val camera: Camera, val page: Page?, val left: Double, val top: Double, val kind: Int, val color: Int, val width: Float, val pad: Boolean = false)
+    private class Pending(val camera: Camera, val page: Page?, val left: Double, val top: Double, val kind: Int, val color: Int, val width: Float, val pad: Boolean = false) { /** The name of what becomes of it, which whoever watches knows from the start. */ val id: String = UUID.randomUUID().toString() }
     private var lasing = false
 
     // ---- tape
@@ -582,7 +694,7 @@ class PageView(context: Context, private val store: Store) :
     var bareTape = false; set(v) { field = v; peeled.clear(); dry.invalidate() }
     val anyTape get() = scene.items.any { it.taped }
     fun removeTape() { val l = scene.items.filter { it.taped && !it.fixed }; if (l.isNotEmpty()) { finishText(); unpick(); trade(l, emptyList(), false) } }
-    private fun tapeAt(x: Float, y: Float) = scene.items.lastOrNull { i -> i.taped && scene.k(i).let { k -> val a = ((x - scene.ox(i)) / k).toFloat(); val b = ((y - scene.oy(i)) / k).toFloat(); k > .005 && Eraser.hits(i.pts, a, b, a, b, i.width / 2) } }
+    private fun tapeAt(x: Float, y: Float) = scene.items.lastOrNull { i -> i.taped && !i.veiled && scene.k(i).let { k -> val a = ((x - scene.ox(i)) / k).toFloat(); val b = ((y - scene.oy(i)) / k).toFloat(); k > .005 && Eraser.hits(i.pts, a, b, a, b, i.width / 2) } }
     private fun peel(i: Item) { performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); if (!peeled.add(i.id)) peeled.remove(i.id); dry.invalidate() }
     private fun lifted(i: Item) = bareTape != (i.id in peeled)
     private fun stick(ev: MotionEvent) {
@@ -616,7 +728,7 @@ class PageView(context: Context, private val store: Store) :
 
     // ---- sticky notes and tables
 
-    private fun stickyAt(x: Float, y: Float) = scene.items.lastOrNull { i -> i.sticky && scene.k(i).let { k -> val m = 6 * dp / k; k > .05 && (x - scene.ox(i)) / k in i.left - m..i.right + m && (y - scene.oy(i)) / k in i.top - m..i.bottom + m } }
+    private fun stickyAt(x: Float, y: Float) = scene.items.lastOrNull { i -> i.sticky && !i.veiled && scene.k(i).let { k -> val m = 6 * dp / k; k > .05 && (x - scene.ox(i)) / k in i.left - m..i.right + m && (y - scene.oy(i)) / k in i.top - m..i.bottom + m } }
     private fun tableAt(x: Float, y: Float) = scene.items.lastOrNull { i -> i.table && !i.fixed && scene.k(i).let { k -> k > .05 && (x - scene.ox(i)) / k in i.left.toDouble()..i.right.toDouble() && (y - scene.oy(i)) / k in i.top.toDouble()..i.bottom.toDouble() } }
     fun nextLayer() = nextZ++
     /** The place on a page for something [side] wide and tall, in page units, whose corner is to be at this point of the screen. */
@@ -677,7 +789,7 @@ class PageView(context: Context, private val store: Store) :
                 if (erase && inkId != null) { finishInk(ev, id); startErase(ev) }
                 else if (erasing) moveErase(ev)
                 else inkId?.let {
-                    follow(ev)
+                    follow(ev); pending[it]?.let { p -> feed(ev, p.id) }
                     val guess = predictor.predict()
                     wet.addToStroke(ev, id, it, guess)
                     guess?.recycle()
@@ -696,7 +808,7 @@ class PageView(context: Context, private val store: Store) :
                 if (lasing) { lasing = false; laser.up() }
                 dropGuide()
                 if (erasing || styling) { styling = false; endErase() }
-                inkId?.let { pending.remove(it); wet.cancelStroke(it, ev) }
+                inkId?.let { pending.remove(it)?.let { p -> Live.cancel(p.id) }; wet.cancelStroke(it, ev) }
                 inkId = null
             }
         }
@@ -712,7 +824,9 @@ class PageView(context: Context, private val store: Store) :
         // In the writing pad it is as thick as the page there is magnified.
         val grow = if (st == null) (camera.scale / this.camera.scale).toFloat() else (camera.scale / inkScale).toFloat()
         val p = Pending(camera, st?.pages?.get(n), st?.lefts?.get(n) ?: 0.0, st?.tops?.get(n) ?: 0.0, kind, color, thickness * grow, padding)
+        if (Item.eye == Item.HERS) setEye(Item.BOTH)
         if (straight) { guide = Line(p, ev.x, ev.y, ev.pressure); return }
+        if (told) { penAt = ev.downTime; Live.begin(item(p, p.kind, Points(floatArrayOf(ev.x), floatArrayOf(ev.y), intArrayOf(0), floatArrayOf(ev.pressure), floatArrayOf(-1f), floatArrayOf(-1f)), id = p.id)); feed(ev, p.id) }
         inkId = wet.startStroke(ev, id, Ink.brush(p.kind, p.color, p.width)).also { pending[it] = p }
         trace("start ${pending.size}")
         traceX.clear(); traceY.clear(); press = ev.pressure
@@ -723,13 +837,18 @@ class PageView(context: Context, private val store: Store) :
 
     private fun finishInk(ev: MotionEvent, id: Int) {
         removeCallbacks(stillness)
-        trace("lift $inkId")
+        trace("lift $inkId"); pending[inkId]?.let { feed(ev, it.id); Live.lift(it.id) }
         inkId?.let { wet.finishStroke(ev, id, it) }
         inkId = null
     }
 
-    private fun item(p: Pending, kind: Int, pts: Points, width: Float = p.width) =
-        Item(UUID.randomUUID().toString(), if (p.page == null) p.camera.x else p.camera.x.plus(-p.left, p.camera.scale), if (p.page == null) p.camera.y else p.camera.y.plus(-p.top, p.camera.scale),
+    /** Somebody is here to watch the line grow. Writing on a sticky note is not shown until it is done. */
+    private val told get() = shared && Live.someone && memos.open == null
+    private var penAt = 0L
+    private fun feed(ev: MotionEvent, id: String) { if (!Live.someone) return; val tilt = ev.getAxisValue(MotionEvent.AXIS_TILT)
+        for (h in 0 until ev.historySize) Live.more(id, ev.getHistoricalX(h), ev.getHistoricalY(h), (ev.getHistoricalEventTime(h) - penAt).toInt(), ev.getHistoricalPressure(h).coerceIn(0f, 1f), tilt); Live.more(id, ev.x, ev.y, (ev.eventTime - penAt).toInt(), ev.pressure.coerceIn(0f, 1f), tilt) }
+    private fun item(p: Pending, kind: Int, pts: Points, width: Float = p.width, id: String = p.id) =
+        Item(id, if (p.page == null) p.camera.x else p.camera.x.plus(-p.left, p.camera.scale), if (p.page == null) p.camera.y else p.camera.y.plus(-p.top, p.camera.scale),
             p.camera.scale, nextZ++, kind, p.color, width, pts, p.page?.id, null, System.currentTimeMillis() - (pts.t.lastOrNull() ?: 0).coerceIn(0, 60_000))
 
     /** Live ink is done: hand it to the page in the same frame, so nothing flickers. */
@@ -747,7 +866,7 @@ class PageView(context: Context, private val store: Store) :
             commit(item); if (inkId == null) { neat.wrote(item); neat.penUp() } else neat.wrote(item)
             if (fixShapes && !p.kind.high) Shapes.find(item.pts.x, item.pts.y, item.pts.size, false, dp)?.let {
                 // A step of its own, so Undo gives the rough drawing back.
-                val e = Edit(listOf(item), listOf(item(p, p.kind or EXACT, outline(it, press)).also(Ink::shape)))
+                val e = Edit(listOf(item), listOf(item(p, p.kind or EXACT, outline(it, press), id = UUID.randomUUID().toString()).also(Ink::shape)))
                 swap(e.removed, e.added, null); remember(e)
             }
         }
@@ -816,10 +935,10 @@ class PageView(context: Context, private val store: Store) :
         var ghost: Item? = null
         abstract fun to(x: Float, y: Float)
         fun show(s: Shapes.Shape) {
-            ghost = item(p, p.kind or EXACT, outline(s, pressure)).also { Ink.shape(it); scene.place(it) }
+            ghost = item(p, p.kind or EXACT, outline(s, pressure)).also { Ink.shape(it); scene.place(it); if (told) Live.whole(it) }
             dry.invalidate()
         }
-        fun finish() { guide = null; ghost?.let { g -> commit(if (p.kind.high && fitText && !p.pad) cover(p, g.pts) ?: g else g) }; dry.invalidate() }
+        fun finish() { guide = null; Live.lift(p.id); ghost?.let { g -> commit(if (p.kind.high && fitText && !p.pad) cover(p, g.pts) ?: g else g) }; dry.invalidate() }
     }
     private inner class Line(p: Pending, val x0: Float, val y0: Float, pressure: Float) : Guide(p, pressure) {
         override fun to(x: Float, y: Float) {
@@ -839,7 +958,7 @@ class PageView(context: Context, private val store: Store) :
         }
     }
     private var guide: Guide? = null
-    private fun dropGuide() { if (guide != null) { guide = null; dry.invalidate() } }
+    private fun dropGuide() { guide?.let { Live.cancel(it.p.id); guide = null; dry.invalidate() } }
 
     // ---------------------------------------------------------------- eraser
 
@@ -1285,7 +1404,7 @@ class PageView(context: Context, private val store: Store) :
         print()
     }
     /** Somebody else's mark under this point. */
-    private fun theirs(x: Float, y: Float) = scene.items.lastOrNull { i -> i.held && scene.k(i).let { k -> val a = ((x - scene.ox(i)) / k).toFloat(); val b = ((y - scene.oy(i)) / k).toFloat(); k in .02..400.0 && if (i.inked || i.taped) Eraser.hits(i.pts, a, b, a, b, (10 * dp / k).toFloat() + i.width / 2) else a in i.left..i.right && b in i.top..i.bottom } }
+    private fun theirs(x: Float, y: Float) = scene.items.lastOrNull { i -> i.held && !i.veiled && scene.k(i).let { k -> val a = ((x - scene.ox(i)) / k).toFloat(); val b = ((y - scene.oy(i)) / k).toFloat(); k in .02..400.0 && if (i.inked || i.taped) Eraser.hits(i.pts, a, b, a, b, (10 * dp / k).toFloat() + i.width / 2) else a in i.left..i.right && b in i.top..i.bottom } }
     var onWho: (RectF, Item) -> Unit = { _, _ -> }
     /** Lines over the words that are selected, in the colour of the highlighter. */
     fun markWords(kind: Int, color: Int) { val l = words.lines(); val page = words.typed?.page ?: stack?.pages?.find { p -> val n = stack!!.pages.indexOf(p); l.isNotEmpty() && n == stack!!.at(wx + l[0].centerX() / camera.scale, wy + l[0].centerY() / camera.scale) }?.id; val x0 = leftOf(page); val y0 = topOf(page); words.close(); if (l.isEmpty()) return
@@ -1897,7 +2016,7 @@ class PageView(context: Context, private val store: Store) :
 
     private var motion: Choreographer.FrameCallback? = null
 
-    private fun stopMotion() { motion?.let { Choreographer.getInstance().removeFrameCallback(it) }; motion = null }
+    private fun stopMotion() { chasing = null; motion?.let { Choreographer.getInstance().removeFrameCallback(it) }; motion = null }
 
     /** Calls [step] each frame with seconds since start, until it returns false. */
     private fun animate(step: (Double) -> Boolean) {
@@ -2075,6 +2194,9 @@ class PageView(context: Context, private val store: Store) :
         private fun seen(i: Item): Boolean { val k = scene.k(i); val x = scene.ox(i) + slipX; val y = scene.oy(i) + slipY; return x + i.right * k > 0 && x + i.left * k < width && y + i.bottom * k > 0 && y + i.top * k < height }
 
         private fun drawInk(canvas: Canvas, page: String?) {
+            if (shining.isNotEmpty()) drawShine(canvas, page)
+            // The eye: one's own writing and that of others come and go apart from each other.
+            if (showMine < 1 || showHers < 1) { for (theirs in booleanArrayOf(false, true)) { val a = if (theirs) showHers else showMine; if (a <= .01f) continue; if (a < 1) canvas.saveLayerAlpha(null, (a * 255).toInt()); drawInk(canvas, page) { (it.by != null) == theirs }; if (a < 1) canvas.restore() }; return }
             val late = later; if (late == null) { drawInk(canvas, page) { true }; return }
             drawInk(canvas, page) { !late(it) }
             canvas.saveLayerAlpha(null, 60); drawInk(canvas, page) { late(it) }; canvas.restore()
@@ -2089,7 +2211,7 @@ class PageView(context: Context, private val store: Store) :
             val rest = Ui.EASE.getInterpolation(((SystemClock.uptimeMillis() - since) / 320f).coerceIn(0f, 1f)).let { 1 - it }
             if (rest > 0) postInvalidateOnAnimation() else if (glides.isNotEmpty()) glides.clear()
             for (high in booleanArrayOf(true, false)) for (first in scene.items) { val i = turned?.get(first) ?: first
-                if (i.under || i.over || i.kind.high != high || i.page != page || i === hidden || i in picked || !now(i) || !seen(i)) continue
+                if (i.under || i.over || i.kind.high != high || i.page != page || i === hidden || i in picked || !now(i) || !seen(i) || growing.isNotEmpty() && i.id in growing) continue
                 val k = scene.k(i)
                 if (max(i.right - i.left, i.bottom - i.top) * k < 0.7) continue
                 // Diving into the line itself: fade it out, or the screen would just be ink.
@@ -2117,6 +2239,14 @@ class PageView(context: Context, private val store: Store) :
             for ((i, at) in leaving) if (i.page == page && !magnified) { scene.place(i); if (!seen(i)) continue; val k = scene.k(i).toFloat(); val x = scene.ox(i).toFloat(); val y = scene.oy(i).toFloat(); canvas.saveLayerAlpha(null, ((1 - at[0].coerceIn(0f, 1f)) * 255).toInt()); val q = 1 - .06f * at[0]; if (!i.inked) canvas.scale(q, q, x + (i.left + i.right) / 2 * k, y + (i.top + i.bottom) / 2 * k)
                 if (i.typed) Type.draw(canvas, i, x, y, k) else if (i.pictured) Photos.draw(canvas, i, x, y, k) else if (!i.inked) Extras.draw(canvas, i, x, y, k) else (i.mesh as? Stroke)?.let { m -> matrix.setScale(k, k); matrix.postTranslate(x, y); canvas.concat(matrix); renderer.draw(canvas, m, matrix) }; canvas.restore() }
         }
+        /** What is new since the last visit glows once, in the colour of a warm lamp. */
+        private fun drawShine(canvas: Canvas, page: String?) { val now = SystemClock.uptimeMillis(); val it = shining.entries.iterator()
+            while (it.hasNext()) { val (i, from) = it.next(); val t = (now - from) / 2200f; if (t >= 1) { it.remove(); continue }; if (i.page != page || i.veiled) continue; val a = if (t < .22f) Ui.EASE.getInterpolation(t / .22f) else 1 - Ui.EASE.getInterpolation((t - .22f) / .78f); val k = scene.k(i).toFloat(); val x = scene.ox(i).toFloat(); val y = scene.oy(i).toFloat()
+                if (i.inked) { path.reset(); for (n in 0 until i.pts.size) { val u = x + i.pts.x[n] * k; val v = y + i.pts.y[n] * k; if (n == 0) { path.moveTo(u, v); path.lineTo(u + .1f, v) } else path.lineTo(u, v) }; for (m in 3 downTo 1) { shine.strokeWidth = i.width * k + m * 7 * dp; shine.alpha = (a * 46).toInt(); canvas.drawPath(path, shine) } }
+                else for (m in 3 downTo 1) { fill.color = 0xFFFFB300.toInt(); fill.alpha = (a * 46).toInt(); val g = m * 4 * dp; canvas.drawRoundRect(x + i.left * k - g, y + i.top * k - g, x + i.right * k + g, y + i.bottom * k + g, g + 4 * dp, g + 4 * dp, fill) }; fill.alpha = 255 }
+            if (shining.isNotEmpty()) postInvalidateOnAnimation() }
+        private val shine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFB300.toInt(); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+
         /** Something that is just arriving fades in and settles at its size. */
         private inline fun settle(canvas: Canvas, i: Item, draw: () -> Unit) { val at = coming[i]?.get(0); if (at == null) { draw(); return }; val k = scene.k(i).toFloat(); val q = .88f + .12f * at
             canvas.saveLayerAlpha(null, (at.coerceIn(0f, 1f) * 255).toInt()); canvas.scale(q, q, scene.ox(i).toFloat() + (i.left + i.right) / 2 * k, scene.oy(i).toFloat() + (i.top + i.bottom) / 2 * k); draw(); canvas.restore() }

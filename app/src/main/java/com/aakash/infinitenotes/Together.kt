@@ -30,13 +30,17 @@ class Face(c: Context, p: Person?, private val ring: Int = 0) : View(c) {
     var person: Person? = null
         set(v) { if (v?.id == field?.id && v?.picture == field?.picture) return; field = v; bitmap = null; contentDescription = v?.name ?: ""; invalidate(); if (v != null && v.picture.startsWith("https://")) load(this, v) }
     /** A small dot at the edge: what state things are in. 0 for none. */
-    var dot = 0; set(v) { if (v != field) { field = v; invalidate() } }
+    var dot = 0; set(v) { if (v != field) { val new = field == 0; field = v; if (new && isLaidOut) android.animation.ValueAnimator.ofFloat(0f, 1f).apply { duration = Spring.LIVELY.time; interpolator = Spring.LIVELY; addUpdateListener { dotted = it.animatedValue as Float; invalidate() } }.start() else dotted = 1f; invalidate() } }
     /** A ring that turns while something is on its way. */
     var busy = false; set(v) { if (v != field) { field = v; if (v) began = android.os.SystemClock.uptimeMillis(); invalidate() } }
     private var began = 0L; private val arc = RectF()
     /** In the corner: 1 a plus, 2 a tick. A new one grows into its place. */
     var badge = 0; set(v) { if (v != field) { field = v; if (!isLaidOut) { grown = 1f; invalidate(); return }; android.animation.ValueAnimator.ofFloat(0f, 1f).apply { duration = Spring.LIVELY.time; interpolator = Spring.LIVELY; addUpdateListener { grown = it.animatedValue as Float; invalidate() } }.start() } }
     private var grown = 1f
+    /** Pages are turned together: a ring around the picture, with a link in the corner. */
+    var tied = false; set(v) { if (v != field) { field = v; android.animation.ValueAnimator.ofFloat(ties, if (v) 1f else 0f).apply { duration = Spring.LIVELY.time; interpolator = Spring.LIVELY; addUpdateListener { ties = it.animatedValue as Float; invalidate() } }.start() } }
+    private var ties = 0f
+    private var dotted = 1f
     init { person = p }
 
     override fun onDraw(c: Canvas) {
@@ -44,7 +48,8 @@ class Face(c: Context, p: Person?, private val ring: Int = 0) : View(c) {
         if (b != null) { paint.color = Color.BLACK; paint.shader = BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(Matrix().apply { val s = 2 * r / minOf(b.width, b.height); setScale(s, s); postTranslate(x - b.width * s / 2, y - b.height * s / 2) }) }; c.drawCircle(x, y, r, paint); paint.shader = null }
         else { paint.color = COLOURS[(q.id.hashCode() and 0x7fffffff) % COLOURS.size]; c.drawCircle(x, y, r, paint); paint.color = Color.WHITE; paint.textSize = r * 1.05f; paint.textAlign = Paint.Align.CENTER; paint.typeface = Ui.medium; c.drawText(q.first.take(1).uppercase(), x, y - (paint.ascent() + paint.descent()) / 2, paint) }
         if (ring != 0) { paint.style = Paint.Style.STROKE; paint.strokeWidth = 2 * dp; paint.color = ring; c.drawCircle(x, y, r - dp, paint); paint.style = Paint.Style.FILL }
-        if (dot != 0) { val d = r * .3f; paint.color = Color.WHITE; c.drawCircle(x + r - d, y + r - d, d + 1.5f * dp, paint); paint.color = dot; c.drawCircle(x + r - d, y + r - d, d, paint) }
+        if (ties > .01f) { paint.style = Paint.Style.STROKE; paint.strokeWidth = r * .3f * ties; paint.color = Color.WHITE; c.drawCircle(x, y, r - r * .15f * ties, paint); paint.strokeWidth = r * .17f * ties; paint.color = 0xFF3E7BFA.toInt(); c.drawCircle(x, y, r - r * .085f * ties, paint); paint.style = Paint.Style.FILL }
+        if (dot != 0) { val d = r * .3f * dotted; paint.color = Color.WHITE; c.drawCircle(x + r - d, y + r - d, d + 1.5f * dp * dotted, paint); paint.color = dot; c.drawCircle(x + r - d, y + r - d, d, paint) }
         if (busy) { val t = android.os.SystemClock.uptimeMillis() - began; val w = (r * .09f).coerceAtLeast(1.6f * dp); arc.set(x - r + w / 2, y - r + w / 2, x + r - w / 2, y + r - w / 2); paint.style = Paint.Style.STROKE; paint.strokeWidth = w; paint.strokeCap = Paint.Cap.ROUND
             paint.color = 0xB0FFFFFF.toInt(); c.drawArc(arc, 0f, 360f, false, paint); paint.color = 0xFF3E7BFA.toInt(); c.drawArc(arc, t * .36f % 360, 70 + 50 * kotlin.math.sin(t / 380f), false, paint); paint.style = Paint.Style.FILL; postInvalidateOnAnimation() }
         if (badge != 0) { val d = r * .34f * grown; val a = x + r * .72f; val b = y + r * .72f; paint.color = Ui.PANEL; c.drawCircle(a, b, d * 1.22f, paint); paint.color = if (badge == 2) 0xFF35B45A.toInt() else 0xFF3E7BFA.toInt(); c.drawCircle(a, b, d, paint); paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.ROUND; paint.strokeJoin = Paint.Join.ROUND; paint.strokeWidth = d * .2f; paint.color = Color.WHITE

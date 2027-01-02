@@ -5,7 +5,7 @@ who = lambda c: "00000000-0000-4000-8000-00000000000" + c
 def key(c):
     t = b(b'{"alg":"HS256","typ":"JWT"}') + "." + b(json.dumps({"role": "authenticated", "sub": who(c), "exp": 4102444800, "app_metadata": {"provider": "google"}}).encode())
     return t + "." + b(hmac.new(KEY, t.encode(), hashlib.sha256).digest())
-def call(c, name, **a): return json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8787/rest/v1/rpc/" + name, json.dumps(a).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + key(c)})))
+def call(c, name, **a): return json.loads(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8787/rest/v1/rpc/" + name, json.dumps(a).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + key(c)})).read() or b"null")
 async def join(c, topic):
     w = await websockets.connect("ws://127.0.0.1:8787/realtime/v1/websocket?apikey=x&vsn=1.0.0")
     await w.send(json.dumps({"topic": "realtime:" + topic, "event": "phx_join", "ref": "1", "join_ref": "1", "payload": {"config": {"private": True, "broadcast": {"ack": False, "self": False}, "presence": {"enabled": False}}, "access_token": key(c)}}))
