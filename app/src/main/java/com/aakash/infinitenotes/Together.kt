@@ -57,6 +57,8 @@ class Face(c: Context, p: Person?, private val ring: Int = 0) : View(c) {
     }
 
     companion object {
+        /** The colour that stands for a person. */
+        fun colour(id: String) = COLOURS[(id.hashCode() and 0x7fffffff) % COLOURS.size]
         private val COLOURS = intArrayOf(0xFF5B8DEF.toInt(), 0xFFE0709A.toInt(), 0xFF3FA796.toInt(), 0xFFB07CE8.toInt(), 0xFFE08A3C.toInt())
         private val have = HashMap<String, Bitmap>()
         private fun load(v: Face, p: Person) { have[p.picture]?.let { v.bitmap = it; v.invalidate(); return }; val c = v.context.applicationContext

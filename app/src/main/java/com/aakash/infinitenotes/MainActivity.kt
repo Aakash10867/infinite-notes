@@ -432,7 +432,7 @@ class MainActivity : Activity(), PenDesk {
 
     override fun onPause() { super.onPause(); if (::page.isInitialized) { sheet?.close(); page.finishText(); page.save(); Reader.catchUp(applicationContext); sounds.leave(); Course.catchUp(applicationContext); Sync.rest(); Live.close() } }
 
-    override fun onDestroy() { super.onDestroy(); Sync.ears.remove(heardSync); Sync.onEnd = {}; Sync.onNews = {}; Sync.onFile = {}; Live.onHere = { _, _ -> }; Live.onTogether = {}; Live.onPen = { _, _ -> }; Live.onNews = {}; if (Course.desk === this) Course.desk = null; if (::sides.isInitialized) sides.end(); if (::page.isInitialized) { page.pdfs.close(); sounds.close() } }
+    override fun onDestroy() { super.onDestroy(); Sync.ears.remove(heardSync); Sync.onEnd = {}; Sync.onNews = {}; Sync.onFile = {}; Live.onHere = { _, _ -> }; Live.onLook = { _, _ -> }; Live.onStop = { _, _ -> }; Live.onTogether = {}; Live.onPen = { _, _ -> }; Live.onNews = {}; if (Course.desk === this) Course.desk = null; if (::sides.isInitialized) sides.end(); if (::page.isInitialized) { page.pdfs.close(); sounds.close() } }
     override fun onRequestPermissionsResult(code: Int, what: Array<out String>, how: IntArray) { super.onRequestPermissionsResult(code, what, how); if (code == 16) sounds.allowed(); if (code == 19) { val f = heard; heard = null; if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) f?.invoke() else say("Allow the microphone to speak your answer") } }
 
     @Deprecated("Deprecated in Java")
@@ -612,7 +612,7 @@ class MainActivity : Activity(), PenDesk {
     /** Follows a shared book while it is open here. */
     private fun follow() { val note = page.note; Sync.start(this); store.share(note) { s -> if (page.note != note || !::faceView.isInitialized) return@share; shared = s
         page.shared = s != null; page.strict = s != null && !s.free; if (s != null && Net.signed && !reader) { Sync.watch(note); Live.open(s.book); page.spot()?.let { Live.at(it, false) } } else { if (s == null) Sync.rest(); Live.close() }; face() } }
-    private var shared: Store.Share? = null
+    private var shared: Store.Share? = null; set(v) { if (v?.note != field?.note) { met.clear(); offerStop = false; movedStop = false; alone = 0L; side = null; if (v != null) store.stop(v.note) { s -> if (shared?.note == v.note && s != null && s.after(page.stop)) { page.stop = s; nudge() } } }; field = v }
     private lateinit var faceView: Face
     private lateinit var cloud: ImageView
     private lateinit var whereView: TextView
@@ -656,8 +656,12 @@ class MainActivity : Activity(), PenDesk {
     private var toldSpot: Live.Spot? = null
     private fun tellWhere() { if (shared == null || !page.loaded) return; val s = page.spot() ?: return; val w = toldSpot; if (w != null && w.page == s.page && kotlin.math.abs(w.y - s.y) * page.camera.scale < 2 && kotlin.math.abs(w.x - s.x) * page.camera.scale < 2 && w.scale == s.scale) return; toldSpot = s; if (page.led) { Live.at(s, false) } else { led = null; Live.at(s, true) }; whereabouts(Live.here.maxByOrNull { it.heard }) }
     private fun listen() {
-        Live.onHere = { g, hand -> face(); if (g != null && hand && Live.together && g.who != Net.me) g.spot?.let(::go) }
+        Live.onHere = { g, hand -> face(); company(); if (g != null && hand && Live.together && g.who != Net.me) g.spot?.let(::go) }
         Live.onTogether = { g -> faceView.tied = Live.together; if (g != null) { faceView.pop(); faceView.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK); val n = Sync.person(g.who)?.first ?: "Someone"; if (Live.together) snack("$n turns pages with you", "Stop") { Live.together(false); tied() } } }
+        Live.onLook = { g, j -> if (g.who != Net.me) page.shownTo(g.who, j) }; page.onLook = { nudge() }
+        Live.onStop = { _, j -> val s = Store.Stop(j.optString("p"), j.optDouble("y", 0.0), j.optInt("r")); if (s.page.isNotEmpty() && s.y.isFinite() && s.after(page.stop)) { keepStop(s, j.optInt("m") == 1); nudge() } }
+        page.words.onShow = { on -> if (on && shared != null) { val l = page.words.lines(); val t = page.words.found?.text ?: ""; if (l.isNotEmpty()) Live.look { page.pointAt(l, page.words.on, this); put("t", t.replace(Regex("\\s+"), " ").trim().take(60)) } } else Live.lookAway() }
+        page.onPoint = { l, round -> if (shared != null) Live.look { page.pointAt(l, page.pageAt(l[0]), this); put("o", 1); if (round) put("c", 1) } }
         Live.onPen = { g, j -> page.watched(g.who, j) }; Live.onNews = { shared?.let { Sync.nudge(it.note) } }
         page.onFresh = { news() }; page.onEye = { face(); eyeButton.background = if (com.aakash.infinitenotes.core.Item.eye != 0) Ui.ripple(Ui.oval(0xFFD6D6DA.toInt()), 22 * dp, false) else Ui.ripple(null, 22 * dp, false) } }
 
@@ -669,6 +673,58 @@ class MainActivity : Activity(), PenDesk {
                 l.forEachIndexed { n, z -> addView(Face(this@MainActivity, z), FrameLayout.LayoutParams(px(40), px(40), Gravity.CENTER_VERTICAL).apply { leftMargin = px(if (l.size == 2) 10 + n * 26 else 10) }) }
                 setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK); p.close(); page.setEye(v) }; pop(30L + v * 40) }, LinearLayout.LayoutParams(px(w), px(60)).apply { if (v > 0) marginStart = px(4) }) }
         p = Panel.at(frame, anchor, row) }
+
+    // ---- pointing, and where both stopped
+
+    private val met = HashSet<String>(); private var alone = 0L; private var offerStop = false
+    /** The place has moved on while both are here: then the line would only be in the way. */
+    private var movedStop = false
+    /** The page both have open, and since when. */
+    private var side: Pair<String, Long>? = null
+    private fun company() { val here = Live.here; val now = android.os.SystemClock.elapsedRealtime(); val had = met.isNotEmpty(); met.retainAll(here.map { it.device }.toSet())
+        if (here.isEmpty()) { if (had) alone = now; side = null; movedStop = false; offerStop = false; if (page.looked != null) page.lookOver(); page.removeCallbacks(watch); nudge(); return }
+        val first = met.isEmpty(); for (g in here) if (met.add(g.device)) page.stop?.let { Live.stop(it, false) }
+        // Only when somebody really comes, not after a short break of the line.
+        if (first) { if (alone == 0L || now - alone > 90_000) page.postDelayed({ if (Live.here.isNotEmpty()) { offerStop = true; nudge() } }, 1100); page.removeCallbacks(watch); page.postDelayed(watch, 1000) } }
+    /** Both on the same page for a while: that is where they are. It only ever goes forward by itself. */
+    private val watch: Runnable = object : Runnable { override fun run() { page.postDelayed(this, 1500); val g = Live.here.maxByOrNull { it.heard }; val mine = page.spot()?.page; val now = android.os.SystemClock.elapsedRealtime(); val both = if (g != null && !mine.isNullOrEmpty() && g.spot?.page == mine) mine else null
+        if (both == null) { side = null; return }; if (side?.first != both) side = both to now
+        if (now - side!!.second < settled || page.current <= page.stopPage || g!!.device < Live.device) return; val s = Store.Stop(both, 14.0, (page.stop?.rev ?: 0) + 1); keepStop(s, true); Live.stop(s, true); nudge() } }
+    /** How long both have to stay on a page until it counts. */
+    internal var settled = 30_000L
+    private fun keepStop(s: Store.Stop, moved: Boolean) { val note = shared?.note ?: return; page.stop = s; store.putStop(note, s); if (moved) { movedStop = true; offerStop = false } }
+
+    private val stopView by lazy { val me = Sync.self; val v = FrameLayout(this).apply { contentDescription = "Where we stopped"; visibility = View.GONE; for (n in 0..1) addView(Face(this@MainActivity, null).apply { elevation = 2 * dp }, FrameLayout.LayoutParams(px(22), px(22), Gravity.CENTER_VERTICAL).apply { leftMargin = px(4 + n * 14) }) }
+        (v.getChildAt(1) as Face).person = me; var from = 0f
+        // It can be put at the exact line by hand.
+        v.setOnTouchListener { _, e -> when (e.actionMasked) { MotionEvent.ACTION_DOWN -> { from = e.rawY - v.translationY; v.parent.requestDisallowInterceptTouchEvent(true); v.animate().scaleX(1.2f).scaleY(1.2f).setDuration(120).start(); v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }
+            MotionEvent.ACTION_MOVE -> page.placeAt(e.rawY - from + v.height / 2f)?.let { (p, y) -> page.stop = Store.Stop(p, y, page.stop?.rev ?: 0); placeStop() }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.animate().scaleX(1f).scaleY(1f).setDuration(Spring.LIVELY.time).setInterpolator(Spring.LIVELY).start(); page.stop?.let { s -> val n = Store.Stop(s.page, s.y, s.rev + 1); keepStop(n, false); Live.stop(n, false) } } }; true }
+        area.addView(v, 1, FrameLayout.LayoutParams(px(44), px(40), Gravity.TOP or Gravity.START)); v }
+    private fun placeStop() { val at = page.stopAt(); val on = shared != null && !reader && at != null && !movedStop && !page.padOpen && page.stopPage >= 0 && !(page.stopPage == 0 && page.stop!!.y <= 14.0); page.showStop(on); if (!on) { if (at == null || shared == null || reader) { if (stopView.visibility != View.GONE) stopView.visibility = View.GONE } else if (stopView.visibility == View.VISIBLE && stopView.alpha == 1f) stopView.animate().alpha(0f).scaleX(.4f).scaleY(.4f).setDuration(180).withEndAction { stopView.visibility = View.GONE }.start(); return }
+        (stopView.getChildAt(0) as Face).person = Sync.others(shared?.book).firstOrNull(); stopView.translationX = at!!.x - px(48); stopView.translationY = at.y - px(20); val seen = at.y > -px(20) && at.y < page.height + px(20); if (!seen) stopView.visibility = View.INVISIBLE else if (stopView.visibility == View.GONE) { stopView.visibility = View.VISIBLE; stopView.pop() } else stopView.visibility = View.VISIBLE }
+
+    private var nudged: LinearLayout? = null; private var nudgeFor = ""
+    /** One small card for both: somebody points at a line that can't be seen from here, or there is a place to go on from. A tap leads there, a swipe puts it away. */
+    private fun nudge() { if (!::faceView.isInitialized || !::area.isInitialized) return; if (shared != null || nudged != null || stopView.visibility != View.GONE) placeStop(); val o = page.looked?.takeIf { it.seen == 0L && !page.lookInSight() }; val at = page.stopPage
+        if (offerStop && (at < 0 || at == page.current)) offerStop = false
+        val key = if (shared == null || reader) "" else if (o != null) "look" else if (offerStop && page.loaded && !(at == 0 && page.stop!!.y <= 14.0)) "stop" else ""
+        if (key.isEmpty()) { if (nudged != null) unnudge(0f); return }
+        if (nudged != null && nudgeFor != key) unnudge(0f); nudgeFor = key
+        val v = nudged ?: card().also { nudged = it }; val q = if (o != null) Sync.person(o.who) else Sync.others(shared?.book).firstOrNull(); val faces = v.getChildAt(0) as FrameLayout; (faces.getChildAt(0) as Face).person = q; (faces.getChildAt(1) as Face).apply { visibility = if (key == "stop") View.VISIBLE else View.GONE; person = Sync.self }
+        val t = if (o != null) o.text.ifEmpty { page.lookPage().let { if (it >= 0) "Page ${it + 1}" else "" } } else "Page ${at + 1}"; (v.getChildAt(1) as TextView).apply { if (text != t) text = t; visibility = if (t.isEmpty()) View.GONE else View.VISIBLE }; v.contentDescription = if (key == "look") "Look here: $t" else "Go on from page ${at + 1}"
+        val way = if (o != null) page.lookWay() else if (at < page.current) 0f else 180f; (v.getChildAt(2) as ImageView).let { if (it.tag != way) { if (it.tag == null) it.rotation = way else it.animate().rotation(way).setDuration(220).start(); it.tag = way } }
+        val top = px(if (newsView != null) 62 else 12); (v.layoutParams as FrameLayout.LayoutParams).let { if (it.topMargin != top) { it.topMargin = top; v.requestLayout() } } }
+    private fun unnudge(to: Float) { val v = nudged ?: return; nudged = null; if (to != 0f) v.animate().translationX(to).alpha(0f).setDuration(180).withEndAction { area.removeView(v) }.start() else v.animate().alpha(0f).scaleX(.7f).scaleY(.7f).setDuration(160).withEndAction { area.removeView(v) }.start() }
+    private fun putAway() { if (nudgeFor == "look") page.lookOver() else offerStop = false }
+    private fun card() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; background = Ui.round(0xF02F2F32.toInt(), 25 * dp); elevation = 9 * dp; setPadding(px(8), 0, px(12), 0)
+        addView(FrameLayout(context).apply { for (n in 0..1) addView(Face(context, null), FrameLayout.LayoutParams(px(34), px(34), Gravity.CENTER_VERTICAL).apply { leftMargin = px(n * 20) }) }, LinearLayout.LayoutParams(-2, -1)); addView(label("", 15.5f, Color.WHITE, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = px(if (narrow) 180 else 300) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(11) })
+        addView(ImageView(context).apply { setImageResource(R.drawable.ic_up); imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) }, LinearLayout.LayoutParams(px(24), px(24)).apply { marginStart = px(8) })
+        var x0 = 0f; var moved = false; val slop = 10 * dp; setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK); if (nudgeFor == "look") page.goLook() else { page.goStop(); offerStop = false }; nudge() }
+        setOnTouchListener { v, e -> when (e.actionMasked) { MotionEvent.ACTION_DOWN -> { x0 = e.rawX; moved = false; v.animate().scaleX(.95f).scaleY(.95f).setDuration(90).start() }
+            MotionEvent.ACTION_MOVE -> { if (kotlin.math.abs(e.rawX - x0) > slop) moved = true; if (moved) { v.translationX = e.rawX - x0; v.alpha = (1 - kotlin.math.abs(v.translationX) / (v.width * 1.3f)).coerceIn(.2f, 1f) } }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.animate().scaleX(1f).scaleY(1f).setDuration(200).start(); if (!moved && e.actionMasked == MotionEvent.ACTION_UP) v.performClick() else if (kotlin.math.abs(v.translationX) > 70 * dp) { unnudge(kotlin.math.sign(v.translationX) * v.width * 1.6f); putAway() } else v.animate().translationX(0f).alpha(1f).setDuration(Spring.LIVELY.time).setInterpolator(Spring.LIVELY).start() } }; true }
+        area.addView(this, FrameLayout.LayoutParams(-2, px(50), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = px(12) }); alpha = 0f; translationY = -34 * dp; scaleX = .8f; scaleY = .8f; animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(Spring.LIVELY.time).setInterpolator(Spring.LIVELY).start(); performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK) }
 
     // ---- what is new
 
@@ -1185,7 +1241,7 @@ class MainActivity : Activity(), PenDesk {
         pagesButton.visibility = if (sheets && (sides.desk == null || answering != null)) View.VISIBLE else View.GONE
         back.visibility = if (sheets) View.GONE else View.VISIBLE
         fit.visibility = back.visibility; tail.visibility = back.visibility
-        pages?.refresh(); tellWhere()
+        pages?.refresh(); tellWhere(); nudge()
         for ((v, on) in listOf(undo to page.canUndo, redo to page.canRedo, back to page.canReturn)) if (v.isEnabled != on || v.alpha == 1f != on) {
             v.isEnabled = on; v.alpha = if (on) 1f else 0.35f
         }

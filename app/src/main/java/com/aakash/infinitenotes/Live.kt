@@ -63,7 +63,7 @@ object Live {
     class Guest(val device: String, val who: String) { var spot: Spot? = null; var heard = 0L }
 
     private val main = Handler(Looper.getMainLooper())
-    private val device = UUID.randomUUID().toString().take(8)
+    val device = UUID.randomUUID().toString().take(8)
     private var line: Wireline? = null; private var book: String? = null
     private val guests = LinkedHashMap<String, Guest>()
     /** The others who have this note open now. One's own second device counts for the pen, but not as company. */
@@ -77,6 +77,9 @@ object Live {
     var onHere: (Guest?, Boolean) -> Unit = { _, _ -> }
     var onTogether: (Guest?) -> Unit = {}
     var onPen: (Guest, JSONObject) -> Unit = { _, _ -> }
+    /** Somebody points at something, or keeps the place where both are. */
+    var onLook: (Guest, JSONObject) -> Unit = { _, _ -> }
+    var onStop: (Guest, JSONObject) -> Unit = { _, _ -> }
     /** Somebody has sent something to the server: it can be fetched. */
     var onNews: () -> Unit = {}
 
@@ -97,6 +100,8 @@ object Live {
         when (k) {
             "hi", "at" -> { j.optString("y").takeIf { it.isNotEmpty() }?.let { y -> runCatching { g.spot = Spot(j.optString("p"), Big.parse(j.getString("x")), Big.parse(y), j.optDouble("s", 1.0).let { if (it > 0 && it.isFinite()) it else 1.0 }) } }; if (new && g.who != Net.me) Log.i("LIVE", "somebody is here"); onHere(g, j.optInt("m") == 1) }
             "pen" -> { if (new) onHere(g, false); onPen(g, j) }
+            "look" -> { if (new) onHere(g, false); onLook(g, j) }
+            "stop" -> { if (new) onHere(g, false); onStop(g, j) }
             "new" -> { if (new) onHere(g, false); onNews() }
             "tog" -> { val on = j.optBoolean("on"); if (on != together) { together = on; onTogether(g) } }
         } }
@@ -110,6 +115,15 @@ object Live {
     /** The page on screen has moved, by [hand] or because it follows somebody. */
     fun at(s: Spot, hand: Boolean) { spot = s; if (!up || guests.isEmpty()) return; byHand = byHand || hand; main.removeCallbacks(later); main.postDelayed(later, (220 - (SystemClock.uptimeMillis() - toldAt)).coerceIn(0, 220)) }
     fun together(on: Boolean) { if (on == together) return; together = on; line?.send(say("tog").put("on", on)); if (on) tell("at", true) }
+    // ---- pointing
+
+    private var pointing: JSONObject? = null; private var pointed = false; private var pointedAt = 0L
+    private val point = Runnable { pointing?.let { line?.send(it); pointed = true; pointedAt = SystemClock.uptimeMillis() }; pointing = null }
+    /** What is being selected here glows for the others, and grows with the selection. */
+    fun look(f: JSONObject.() -> Unit) { if (!up || guests.isEmpty()) return; pointing = say("look").apply(f); main.removeCallbacks(point); main.postDelayed(point, (110 - (SystemClock.uptimeMillis() - pointedAt)).coerceIn(0, 110)) }
+    /** The selection is over. */
+    fun lookAway() { if (pointing != null) { main.removeCallbacks(point); point.run() }; if (pointed) { pointed = false; line?.send(say("look").put("g", 1)) } }
+    fun stop(s: Store.Stop, moved: Boolean) { if (up && guests.isNotEmpty()) line?.send(say("stop").put("p", s.page).put("y", s.y).put("r", s.rev).apply { if (moved) put("m", 1) }) }
     fun news() { main.post { if (up && guests.isNotEmpty()) line?.send(say("new")) } }
 
     // ---- the pen in one's own hand

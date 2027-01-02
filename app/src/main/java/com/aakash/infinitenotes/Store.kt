@@ -141,6 +141,8 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
             db.execSQL("CREATE TABLE fresh(item TEXT PRIMARY KEY, note TEXT)"); db.execSQL("CREATE TABLE reach(note TEXT PRIMARY KEY, page INTEGER)")
             if (old == 20) db.execSQL("INSERT INTO reach SELECT note, 0 FROM share")
         }
+        // Where two people last read together. The higher number is the newer place.
+        if (old < 22) db.execSQL("CREATE TABLE stop(note TEXT PRIMARY KEY, page TEXT, y REAL, rev INTEGER)")
         if (old < 18) db.execSQL("CREATE TABLE tag(note TEXT, tag TEXT COLLATE NOCASE, made INTEGER, PRIMARY KEY(note,tag))")
         if (old < 17) {
             // What he answered. Flashcards with their dates. Signs: what cards and covered words say about a topic. Weak spots that were found (state 1: repaired). Words to cover on AI notes.
@@ -677,10 +679,14 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
     fun front(note: String) = line { db -> db.rawQuery("SELECT title,kind,paper,tint FROM note WHERE id=?", arrayOf(note)).use { it.moveToFirst(); Front(it.getString(0), it.getInt(1), it.getInt(2), it.getInt(3)) } }
     /** The note is no longer shared: what is here stays as a note like any other, and all of it can be changed. */
     fun endShare(note: String) { val empty = whole { db -> val none = db.rawQuery("SELECT 1 FROM note JOIN share ON share.note=note.id WHERE note.id=? AND (state=0 OR deleted=$COMING)", arrayOf(note)).use { it.moveToFirst() }
-        db.execSQL("DELETE FROM share WHERE note=?", arrayOf(note)); db.execSQL("DELETE FROM queue WHERE note=?", arrayOf(note)); db.execSQL("UPDATE item SET hand=NULL WHERE note=?", arrayOf(note)); for (t in listOf("fresh", "reach")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(note)); none }
+        db.execSQL("DELETE FROM share WHERE note=?", arrayOf(note)); db.execSQL("DELETE FROM queue WHERE note=?", arrayOf(note)); db.execSQL("UPDATE item SET hand=NULL WHERE note=?", arrayOf(note)); for (t in listOf("fresh", "reach", "stop")) db.execSQL("DELETE FROM $t WHERE note=?", arrayOf(note)); none }
 
         if (empty) { purge(note); run("DELETE FROM note WHERE id=?", note) } }
 
+    /** The place on a page, counted from its top, where people last were together. */
+    class Stop(val page: String, val y: Double, val rev: Int) { fun after(o: Stop?) = o == null || rev > o.rev || rev == o.rev && "$page $y" > "${o.page} ${o.y}" }
+    fun stop(note: String, done: (Stop?) -> Unit) = ask({ db -> db.rawQuery("SELECT page,y,rev FROM stop WHERE note=?", arrayOf(note)).use { if (it.moveToFirst()) Stop(it.getString(0), it.getDouble(1), it.getInt(2)) else null } }, done)
+    fun putStop(note: String, s: Stop) = run("INSERT OR REPLACE INTO stop VALUES(?,?,?,?)", note, s.page, s.y, s.rev)
     /** What others have made here and nobody has looked at yet; [reach] is the furthest page that was looked at. */
     class Unseen(val ids: Set<String>, val reach: Int)
     fun unseen(note: String, done: (Unseen) -> Unit) = ask({ db -> Unseen(db.rawQuery("SELECT item FROM fresh JOIN item ON item.id=fresh.item WHERE fresh.note=? AND item.deleted=0", arrayOf(note)).all { it.getString(0) }.toSet(), db.rawQuery("SELECT page FROM reach WHERE note=?", arrayOf(note)).use { if (it.moveToFirst()) it.getInt(0) else 0 }) }, done)
@@ -768,7 +774,7 @@ class Store private constructor(private val context: Context) : SQLiteOpenHelper
         const val ANSWER = 4
         /** A shared note whose first pages are still on their way. */
         const val COMING = 5
-        private const val VERSION = 21
+        private const val VERSION = 22
         /** What the queue holds: pages or marks. */
         const val PAGES = 0; const val MARKS = 1
         @Volatile private var one: Store? = null

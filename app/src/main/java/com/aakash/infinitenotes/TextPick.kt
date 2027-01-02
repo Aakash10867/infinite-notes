@@ -22,11 +22,13 @@ class TextPick(private val v: PageView) {
     val active get() = found != null
     /** The selection settled at this place; null when it is being changed or gone. */
     var onText: (RectF?) -> Unit = {}
+    /** The selection has changed, also while it is being stretched; or it is over. */
+    var onShow: (Boolean) -> Unit = {}
     private val dp = v.resources.displayMetrics.density; private var end = 0; private var turn = 0; private var offX = 0f; private var offY = 0f
     private val work = Executors.newSingleThreadExecutor()
     val typed get() = item?.let { i -> v.scene.items.find { it.id == i.id } }
 
-    fun close() { turn++; val was = found != null; source = null; found = null; item = null; page = null; end = 0; if (was) { v.redraw(); onText(null) } }
+    fun close() { turn++; val was = found != null; source = null; found = null; item = null; page = null; end = 0; if (was) { v.redraw(); onText(null); onShow(false) } }
 
     /** In a text box. */
     fun start(i: Item, x: Float, y: Float) { close(); item = i; val l = i.mesh as? StaticLayout ?: Type.lay(i); val t = l.text.toString(); if (t.isBlank()) return
@@ -44,7 +46,7 @@ class TextPick(private val v: PageView) {
         work.execute { val s = runCatching { open(app, p) }.also { android.util.Log.i("AI", "text layer: ${it.getOrNull() != null}") }.onFailure { android.util.Log.i("AI", "no text layer: $it") }.getOrNull(); var use = s; var f = runCatching { s?.pick(at, at) }.getOrNull(); if (f == null) { use = runCatching { seen(app, p) }.getOrNull(); f = use?.pick(at, at) }
             v.post { if (turn != mine) return@post; if (f == null) { end = 0; page = null; none() } else { source = use; show(f); if (end == 0) onText(box()) } } } }
 
-    private fun show(f: Found?) { if (f != null) { found = f; v.redraw() } }
+    private fun show(f: Found?) { if (f != null) { found = f; v.redraw(); onShow(true) } }
     fun all() { val s = source ?: return; val mine = turn; val go = { val f = runCatching { s.all() }.getOrNull(); v.post { if (turn == mine && f != null) { show(f); onText(box()) } }; Unit }; if (item != null) go() else work.execute { go() } }
 
     private var doc: PdfRenderer? = null; private var name = ""
@@ -73,6 +75,8 @@ class TextPick(private val v: PageView) {
 
     private fun frame(): FloatArray? { item?.let { val i = typed ?: return null; val k = v.scene.k(i).toFloat(); return floatArrayOf(v.scene.ox(i).toFloat(), v.scene.oy(i).toFloat(), k, k) }; val p = v.stack?.pages?.find { it.id == page } ?: return null; val s = v.camera.scale
         return floatArrayOf(((v.leftOf(p.id) - (v.camera.x - Big.ZERO)) * s).toFloat(), ((v.topOf(p.id) - (v.camera.y - Big.ZERO)) * s).toFloat(), (PAGE_W * s).toFloat(), (p.h * s).toFloat()) }
+    /** The page it is on. */
+    val on get() = page ?: typed?.page
     private fun screen(r: RectF, f: FloatArray) = RectF(f[0] + r.left * f[2], f[1] + r.top * f[3], f[0] + r.right * f[2], f[1] + r.bottom * f[3])
     fun lines(): List<RectF> { val f = frame() ?: return emptyList(); return found?.lines?.map { screen(it, f) } ?: emptyList() }
     fun box(): RectF? { val l = lines(); if (l.isEmpty()) return null; val o = RectF(l[0]); l.forEach(o::union); return o }
