@@ -526,7 +526,7 @@ class PageView(context: Context, private val store: Store) :
             if (inside && o.seen == 0L && t > 0) { o.seen = now; post { onLook() } }
             val done = if (o.left > 0 && o.seen > 0) max(o.left, o.seen) + LINGER else Long.MAX_VALUE / 2; if (now > done + 700) { lit = null; post { onLook() }; return }
             // It rises, breathes twice so that the eye finds it, and then stays calm.
-            val rise = Ui.EASE.getInterpolation((t / 380f).coerceAtMost(1f)); val breath = if (t < 3200) .24f * kotlin.math.sin(t / 1600f * 2 * Math.PI).toFloat() * (1 - t / 3200f) else 0f; val a = (.66f + breath) * rise * (if (now > done) 1 - (now - done) / 700f else 1f)
+            val rise = Ui.EASE.getInterpolation((t / 380f).coerceAtMost(1f)); val breath = if (t < 3200) .24f * kotlin.math.sin(t / 1600f * 2 * Math.PI).toFloat() * (1 - t / 3200f) else 0f; val a = (.6f + breath) * rise * (if (now > done) 1 - (now - done) / 700f else 1f)
             val m = ((now - changed) / 150f).coerceAtMost(1f); val b = paler; if (b != null && m < 1) { drawCloud(canvas, b, a * (1 - m)); drawCloud(canvas, o, a * m) } else { paler = null; drawCloud(canvas, o, a) }
             if (t < 3200 || m < 1 || now > done) postInvalidateOnAnimation() else if (o.left > 0) postInvalidateDelayed(120) }
         private fun drawStop(canvas: Canvas) { if (stopFade <= .01f) return; val p = stopAt() ?: return; if (p.y < -4 * dp || p.y > height + 4 * dp) return; val l = max(0f, ((stack!!.lefts[stopPage] - wx) * camera.scale).toFloat()) + 14 * dp; val end = p.x - 52 * dp; if (end <= l) return; line.reset(); line.moveTo(end, p.y); line.lineTo(end - (end - l) * stopFade, p.y); dots.alpha = (255 * stopFade).toInt(); canvas.drawPath(line, dots) }
@@ -609,7 +609,7 @@ class PageView(context: Context, private val store: Store) :
         val p = j.optString("p").ifEmpty { null }; if ((p == null) != (stack == null) || p != null && stack!!.pages.none { it.id == p }) return; val s = j.optDouble("s", 1.0); if (!(s > 0) || !s.isFinite()) return
         val new = runCatching { Look(who, p, Big.parse(j.getString("x")), Big.parse(j.getString("y")), s, l, j.optInt("c") == 1, j.optString("t").take(60)) }.getOrNull() ?: return; if (j.optInt("o") == 1) new.left = new.since
         // Stretched: it goes on glowing and only changes its shape.
-        val was = lit; if (was != null && was.who == who && was.page == p && was.left == 0L && RectF.intersects(was.all, new.all)) { new.since = was.since; new.seen = was.seen; paler = was } else paler = null; changed = SystemClock.uptimeMillis(); lit = new; near.invalidate(); onLook() }
+        val was = lit; if (was != null && was.who == who && was.page == p && was.left == 0L && RectF.intersects(was.all, new.all)) { new.since = was.since; new.seen = was.seen; paler = was } else paler = null; changed = SystemClock.uptimeMillis(); lit = new; near.invalidate(); lookPage().let { if (it >= 0 && it != current) prepare(it) }; onLook() }
     fun lookOver() { lit = null; near.invalidate(); onLook() }
     private fun lookFrame(o: Look): FloatArray? { val st = stack; if (o.page == null) { if (st != null) return null; val k = camera.scale / o.scale; return if (k in 1e-6..1e6) floatArrayOf(((o.x - camera.x) * camera.scale).toFloat(), ((o.y - camera.y) * camera.scale).toFloat(), k.toFloat()) else null }
         val n = st?.pages?.indexOfFirst { it.id == o.page } ?: -1; if (n < 0) return null; return floatArrayOf(((st!!.lefts[n] - wx) * camera.scale).toFloat(), ((st.tops[n] - wy) * camera.scale).toFloat(), camera.scale.toFloat()) }
@@ -626,10 +626,10 @@ class PageView(context: Context, private val store: Store) :
 
     /** A soft cloud of light in the shape of the words, without any edge. */
     private fun cloud(o: Look, k: Float): android.graphics.Bitmap { o.cloud?.let { if (k / 3 < o.fine * 2.2f || o.fine * o.all.width() > 500) return it }
-        val line = if (o.round) o.all.height() * .5f else o.parts.minOf { it.height() }.coerceAtLeast(4f / k); o.edge = line * 1.5f; o.fine = min(k / 3, 560f / (o.all.width() + 2 * o.edge)).coerceAtMost(560f / (o.all.height() + 2 * o.edge)); val f = o.fine
+        val line = if (o.round) o.all.height() * .5f else o.parts.minOf { it.height() }.coerceAtLeast(4f / k); o.edge = line * 2.1f; o.fine = min(k / 3, 560f / (o.all.width() + 2 * o.edge)).coerceAtMost(560f / (o.all.height() + 2 * o.edge)); val f = o.fine
         val b = android.graphics.Bitmap.createBitmap(((o.all.width() + 2 * o.edge) * f).toInt().coerceIn(4, 700), ((o.all.height() + 2 * o.edge) * f).toInt().coerceIn(4, 700), android.graphics.Bitmap.Config.ALPHA_8); val c = Canvas(b); val p = android.graphics.Path(); c.scale(f, f); c.translate(o.edge - o.all.left, o.edge - o.all.top)
-        if (o.round) p.addCircle(o.all.centerX(), o.all.centerY(), o.all.height() * .36f, android.graphics.Path.Direction.CW) else for (r in o.parts) { val g = line * .12f; p.addRoundRect(r.left - g, r.top - g, r.right + g, r.bottom + g, line * .5f, line * .5f, android.graphics.Path.Direction.CW) }
-        c.drawPath(p, Paint(Paint.ANTI_ALIAS_FLAG).apply { maskFilter = android.graphics.BlurMaskFilter((line * (if (o.round) .5f else .48f)).coerceAtLeast(1f / f), android.graphics.BlurMaskFilter.Blur.NORMAL) }); o.cloud = b; return b }
+        if (o.round) p.addCircle(o.all.centerX(), o.all.centerY(), o.all.height() * .36f, android.graphics.Path.Direction.CW) else for (r in o.parts) { val g = line * .05f; p.addRoundRect(r.left - g, r.top - g, r.right + g, r.bottom + g, line * .5f, line * .5f, android.graphics.Path.Direction.CW) }
+        c.drawPath(p, Paint(Paint.ANTI_ALIAS_FLAG).apply { maskFilter = android.graphics.BlurMaskFilter((line * (if (o.round) .55f else .85f)).coerceAtLeast(1f / f), android.graphics.BlurMaskFilter.Blur.NORMAL) }); o.cloud = b; return b }
 
     // ---- where both stopped
 
