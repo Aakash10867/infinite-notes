@@ -524,7 +524,7 @@ class PageView(context: Context, private val store: Store) :
             val dark = Papers.dark(if (o.page == null) this@PageView.tint else stack!!.pages.first { it.id == o.page }.let { if (it.pdf != null) -1 else it.tint }); light.color = Face.colour(o.who); light.alpha = (a.coerceIn(0f, 1f) * 255).toInt(); light.blendMode = if (dark) android.graphics.BlendMode.SCREEN else android.graphics.BlendMode.MULTIPLY; canvas.drawBitmap(b, null, spot, light) }
         private fun drawLook(canvas: Canvas) { val o = lit ?: return; val now = SystemClock.uptimeMillis(); val t = (now - o.since).coerceAtLeast(0); val inside = lookInSight()
             if (inside && o.seen == 0L && t > 0) { o.seen = now; post { onLook() } }
-            val done = if (o.left > 0 && o.seen > 0) max(o.left, o.seen) + LINGER else Long.MAX_VALUE; if (now > done + 700) { lit = null; post { onLook() }; return }
+            val done = if (o.left > 0 && o.seen > 0) max(o.left, o.seen) + LINGER else Long.MAX_VALUE / 2; if (now > done + 700) { lit = null; post { onLook() }; return }
             // It rises, breathes twice so that the eye finds it, and then stays calm.
             val rise = Ui.EASE.getInterpolation((t / 380f).coerceAtMost(1f)); val breath = if (t < 3200) .24f * kotlin.math.sin(t / 1600f * 2 * Math.PI).toFloat() * (1 - t / 3200f) else 0f; val a = (.66f + breath) * rise * (if (now > done) 1 - (now - done) / 700f else 1f)
             val m = ((now - changed) / 150f).coerceAtMost(1f); val b = paler; if (b != null && m < 1) { drawCloud(canvas, b, a * (1 - m)); drawCloud(canvas, o, a * m) } else { paler = null; drawCloud(canvas, o, a) }
