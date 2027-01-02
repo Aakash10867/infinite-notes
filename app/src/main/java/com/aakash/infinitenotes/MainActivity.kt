@@ -675,11 +675,15 @@ class MainActivity : Activity(), PenDesk {
     private var newsView: LinearLayout? = null
     /** "3 new" leads from one to the next. What lies on pages nobody has reached here is only counted. */
     private fun news() { val n = page.news.size; val far = page.ahead; val v = newsView
-        if (n + far == 0 || reader) { if (v != null) { newsView = null; v.animate().alpha(0f).translationY(-18 * dp).setStartDelay(500).setDuration(200).withEndAction { area.removeView(v) }.start() }; return }
+        if (n > 0 || hintFor != page.note) hintFor = null; v?.removeCallbacks(hintOver)
+        if (n + far == 0 || reader || n == 0 && hintFor == page.note) { if (v != null) { newsView = null; v.animate().alpha(0f).translationY(-18 * dp).setStartDelay(500).setDuration(200).withEndAction { area.removeView(v) }.start() }; return }
         val box = v ?: LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; background = Ui.ripple(Ui.round(0xF02F2F32.toInt(), 20 * dp), 20 * dp); elevation = 8 * dp; setPadding(px(14), 0, px(16), 0); springy(.95f); addView(ImageView(this@MainActivity), LinearLayout.LayoutParams(px(18), px(18)).apply { marginEnd = px(7) }); addView(label("", 14.5f, Color.WHITE, true)); addView(label("", 14.5f, 0xFFA9A9AE.toInt(), true))
             setOnClickListener { if (page.news.isNotEmpty()) page.visitNews() else animate().translationX(7 * dp).setDuration(60).withEndAction { animate().translationX(0f).setDuration(260).setInterpolator(android.view.animation.OvershootInterpolator(4f)).start() }.start() } }.also { newsView = it; area.addView(it, FrameLayout.LayoutParams(-2, px(40), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = px(12) }); it.alpha = 0f; it.translationY = -24 * dp; it.animate().alpha(1f).translationY(0f).setDuration(Spring.MOVE.time).setInterpolator(Spring.MOVE).start() }
         (box.getChildAt(0) as ImageView).apply { setImageResource(if (n == 0) R.drawable.ic_lock else R.drawable.ic_stars); imageTintList = android.content.res.ColorStateList.valueOf(if (n == 0) 0xFFA9A9AE.toInt() else 0xFFFFC93C.toInt()) }
-        (box.getChildAt(1) as TextView).text = if (n > 0) "$n new" else ""; (box.getChildAt(2) as TextView).text = if (far > 0) (if (n > 0) "  +" else "") + "$far further on" else ""; box.contentDescription = "$n new, $far further on" }
+        (box.getChildAt(1) as TextView).text = if (n > 0) "$n new" else ""; (box.getChildAt(2) as TextView).text = if (far > 0) (if (n > 0) "  +" else "") + "$far further on" else ""; box.contentDescription = "$n new, $far further on"; if (n == 0) box.postDelayed(hintOver, 4500) }
+    /** What lies further on is mentioned once, and then out of the way. */
+    private var hintFor: String? = null
+    private val hintOver = Runnable { hintFor = page.note; news() }
 
     private fun more(anchor: View) = Panel.menu(frame, anchor, listOfNotNull(
         if (narrow) Choice(if (page.reading) "Write" else "Reading mode") { read(!page.reading) } else null, if (narrow) Choice("Full screen") { fullScreen(true) } else null,
