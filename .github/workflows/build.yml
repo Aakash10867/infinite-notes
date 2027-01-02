@@ -1,7 +1,7 @@
 name: APK
 on:
   push:
-    branches-ignore: [builds]
+    branches-ignore: [builds, 'probe-*']
   workflow_dispatch:
 # A newer push replaces an unfinished older build, so an old result never overwrites a new one.
 concurrency: { group: apk, cancel-in-progress: true }

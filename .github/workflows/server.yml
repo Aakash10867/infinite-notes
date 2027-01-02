@@ -1,0 +1,12 @@
+# Only the tests' own server, for trying it alone on a branch named probe-something.
+name: Server
+on: { push: { branches: ['probe-*'] } }
+permissions: { contents: read }
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/server/run.sh
+      - if: always()
+        run: docker logs live 2>&1 | grep -v "^$" | cut -c1-400 | tail -60

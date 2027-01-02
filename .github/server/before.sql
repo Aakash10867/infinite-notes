@@ -1,5 +1,6 @@
 -- What Supabase has by itself, as far as our rules need it. Only for the tests' own server.
 create role anon nologin; create role authenticated nologin; create role authenticator login password 'test' noinherit; grant anon, authenticated to authenticator;
+create role service_role nologin bypassrls; create role supabase_admin login superuser replication bypassrls password 'test'; create role dashboard_user nologin; create schema _realtime; create schema realtime;
 create schema auth; create schema storage; create schema extensions; create extension pgcrypto schema extensions;
 create table auth.users(id uuid primary key default gen_random_uuid(), raw_user_meta_data jsonb);
 create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb $$;
